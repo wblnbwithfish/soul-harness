@@ -58,8 +58,27 @@ export function createV2Controller(options: V2ControllerOptions): V2Controller {
     current = next;
     options.onState(next);
   };
+  const flushPulls = (): void => {
+    if (transport === null || openedProtocol !== V2_PROTOCOL) return;
+    const requests = current.pullRequests;
+    if (requests.length === 0) return;
+    try {
+      for (const request of requests) {
+        transport.send(JSON.stringify({ type: 'pull', personaIds: [request.personaId] }));
+      }
+      publish(
+        reduceV2(current, {
+          type: 'pull_sent',
+          personaIds: requests.map((request) => request.personaId),
+        }),
+      );
+    } catch {
+      publish(reduceV2(current, { type: 'transport_error' }));
+    }
+  };
   const dispatch = (action: V2Action): void => {
     publish(reduceV2(current, action));
+    flushPulls();
   };
   const sendAuth = (): void => {
     if (openedProtocol !== V2_PROTOCOL || transport === null || authSent) return;

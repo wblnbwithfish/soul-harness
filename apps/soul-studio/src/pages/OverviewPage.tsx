@@ -3,7 +3,13 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { describeApiError, type StudioApi } from '../api/client';
 import type { Readiness, StatusView } from '../api/types';
 import { formatTime, objectText, text } from '../components/format';
-import { calibratedCount, pendingCount, v2ErrorMessage, type V2State } from '../ws/state';
+import {
+  calibratedCount,
+  pausedCount,
+  pendingCount,
+  v2ErrorMessage,
+  type V2State,
+} from '../ws/state';
 
 interface OverviewPageProps {
   readonly api: StudioApi;
@@ -107,14 +113,52 @@ export function OverviewPage({ api, v2 }: OverviewPageProps): ReactNode {
                 <dd>{v2.phase}</dd>
                 <dt>calibrated Personas</dt>
                 <dd>{calibratedCount(v2)}</dd>
+                <dt>paused Personas</dt>
+                <dd>{pausedCount(v2)}</dd>
                 <dt>pending events</dt>
                 <dd>{pendingCount(v2)}</dd>
                 <dt>error</dt>
                 <dd>{v2ErrorMessage(v2.error)}</dd>
               </dl>
+              {Object.keys(v2.personas).length === 0 ? (
+                <p className="muted">尚无已校准 Persona。</p>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Persona</th>
+                        <th>校准</th>
+                        <th>暂停原因</th>
+                        <th>lastApplied</th>
+                        <th>pending</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(v2.personas).map(([personaId, persona]) => (
+                        <tr key={personaId}>
+                          <td className="mono">{personaId}</td>
+                          <td>
+                            <span className="badge">
+                              {persona.calibrated
+                                ? '已校准'
+                                : persona.recovering
+                                  ? '校准中'
+                                  : '不完整'}
+                            </span>
+                          </td>
+                          <td>{persona.pausedReason ?? '—'}</td>
+                          <td>{persona.lastApplied}</td>
+                          <td>{(v2.pending[personaId] ?? []).length}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <p className="hint">
-                E3 只完成首帧、Snapshot 分页与 H+C6 原子校准；同步期间的 event_status 只进入有界
-                pending，不应用、不丢弃。live Push/watermark 排出属于 E4。
+                live Push 按 Persona 严格应用；gap/C6 不一致会暂停该 Persona 并局部 Pull。 没有
+                H/C6/scope 或暂停时不显示“实时已校准”。
               </p>
             </article>
             <article className="panel panel-wide">

@@ -12,6 +12,10 @@ import type { StatusView } from '../api/types';
 
 export const V2_PROTOCOL = 'soul.ws.v2';
 export const MAX_PENDING_PER_PERSONA = 256;
+export const MAX_PULL_ATTEMPTS = 3;
+
+export type V2PauseReason =
+  'gap' | 'membership_inconsistent' | 'stale_boundary' | 'overflow' | 'pull_exhausted';
 
 export type V2Phase =
   | 'idle'
@@ -36,10 +40,15 @@ export type V2ErrorCode =
 
 export interface V2PersonaState {
   readonly events: Readonly<Record<string, WsV2EventRow>>;
+  readonly members: Readonly<Record<string, true>>;
+  readonly tombstones: Readonly<Record<string, true>>;
   readonly h: number;
   readonly c6: WsV2C6Boundary;
   readonly lastApplied: number;
   readonly calibrated: boolean;
+  readonly pausedReason: V2PauseReason | null;
+  readonly recovering: boolean;
+  readonly pullAttempts: number;
 }
 
 interface StagingPersona {
@@ -52,7 +61,14 @@ interface StagingPersona {
 
 interface Staging {
   readonly snapshotId: string;
+  readonly mode: 'initial' | 'local';
+  readonly targets: readonly string[];
   readonly pages: Readonly<Record<string, StagingPersona>>;
+}
+
+export interface V2PullRequest {
+  readonly personaId: string;
+  readonly attempt: number;
 }
 
 export interface V2State {
@@ -61,6 +77,7 @@ export interface V2State {
   readonly personas: Readonly<Record<string, V2PersonaState>>;
   readonly staging: Staging | null;
   readonly pending: Readonly<Record<string, readonly WsV2EventStatus[]>>;
+  readonly pullRequests: readonly V2PullRequest[];
   readonly error: V2ErrorCode | null;
   readonly generation: number;
 }
@@ -72,6 +89,7 @@ export type V2Action =
   | { readonly type: 'protocol_error' }
   | { readonly type: 'transport_error' }
   | { readonly type: 'transport_closed'; readonly code: number; readonly reason: string }
+  | { readonly type: 'pull_sent'; readonly personaIds: readonly string[] }
   | { readonly type: 'stop' };
 
 export const V2_ERROR_MESSAGES: Readonly<Record<V2ErrorCode, string>> = {
@@ -96,6 +114,7 @@ export const INITIAL_V2_STATE: V2State = Object.freeze({
   personas: Object.freeze({}),
   staging: null,
   pending: Object.freeze({}),
+  pullRequests: Object.freeze([]),
   error: null,
   generation: 0,
 });
@@ -109,6 +128,7 @@ function fail(state: V2State, error: V2ErrorCode): V2State {
     phase: error === 'unsupported_v2' ? 'unsupported' : 'failed',
     personas,
     staging: null,
+    pullRequests: [],
     error,
   };
 }
@@ -185,24 +205,197 @@ function sameC6(left: WsV2C6Boundary, right: WsV2C6Boundary): boolean {
   );
 }
 
+function emptyMembers(
+  events: Readonly<Record<string, WsV2EventRow>>,
+): Readonly<Record<string, true>> {
+  return Object.freeze(
+    Object.fromEntries(Object.keys(events).map((eventId) => [eventId, true as const])),
+  );
+}
+
+function applyStatusRow(persona: V2PersonaState, message: WsV2EventStatus): V2PersonaState {
+  const current = persona.events[message.eventId];
+  const events =
+    current === undefined
+      ? persona.events
+      : {
+          ...persona.events,
+          [message.eventId]: {
+            ...current,
+            status: message.status,
+            statusReason: message.statusReason,
+          } as WsV2EventRow,
+        };
+  return {
+    ...persona,
+    events,
+    lastApplied: message.sequence,
+  };
+}
+
+function appendPending(state: V2State, message: WsV2EventStatus): V2State {
+  const current = state.pending[message.personaId] ?? [];
+  if (current.some((item) => item.sequence === message.sequence)) return state;
+  const next = [...current, message].sort((left, right) => left.sequence - right.sequence);
+  if (next.length > MAX_PENDING_PER_PERSONA) {
+    return state.phase === 'live'
+      ? pausePersona(state, message.personaId, 'overflow')
+      : fail(state, 'pending_overflow');
+  }
+  return {
+    ...state,
+    pending: { ...state.pending, [message.personaId]: next },
+  };
+}
+
+function requestPull(state: V2State, personaId: string): V2State {
+  const persona = state.personas[personaId];
+  if (persona === undefined) return state;
+  if (state.pullRequests.some((request) => request.personaId === personaId)) return state;
+  if (persona.pullAttempts >= MAX_PULL_ATTEMPTS) {
+    return {
+      ...state,
+      personas: {
+        ...state.personas,
+        [personaId]: {
+          ...persona,
+          calibrated: false,
+          pausedReason: 'pull_exhausted',
+          recovering: false,
+        },
+      },
+    };
+  }
+  return {
+    ...state,
+    personas: {
+      ...state.personas,
+      [personaId]: {
+        ...persona,
+        calibrated: false,
+        pausedReason: persona.pausedReason ?? 'gap',
+        recovering: true,
+        pullAttempts: persona.pullAttempts + 1,
+      },
+    },
+    pullRequests: [...state.pullRequests, { personaId, attempt: persona.pullAttempts + 1 }],
+  };
+}
+
+function pausePersona(state: V2State, personaId: string, reason: V2PauseReason): V2State {
+  const persona = state.personas[personaId];
+  if (persona === undefined) return state;
+  const paused: V2State = {
+    ...state,
+    personas: {
+      ...state.personas,
+      [personaId]: {
+        ...persona,
+        calibrated: false,
+        pausedReason: reason,
+        recovering: true,
+      },
+    },
+  };
+  return requestPull(paused, personaId);
+}
+
+interface DrainResult {
+  readonly persona: V2PersonaState;
+  readonly pending: readonly WsV2EventStatus[];
+  readonly gap: boolean;
+}
+
+function drainPending(persona: V2PersonaState, pending: readonly WsV2EventStatus[]): DrainResult {
+  let current = persona;
+  let cursor = 0;
+  // Drop anything the new calibration or the live cursor already covers.
+  while (cursor < pending.length && (pending[cursor]?.sequence ?? 0) <= current.lastApplied) {
+    cursor += 1;
+  }
+  let nextPending = pending.slice(cursor);
+  while (nextPending.length > 0) {
+    const first = nextPending[0];
+    if (first === undefined) break;
+    if (first.sequence !== current.lastApplied + 1) break;
+    current = applyStatusRow(current, first);
+    nextPending = nextPending.slice(1);
+  }
+  if (nextPending.length > 0) {
+    const first = nextPending[0];
+    if (first !== undefined && first.sequence > current.lastApplied + 1) {
+      return { persona: current, pending: nextPending, gap: true };
+    }
+  }
+  return { persona: current, pending: nextPending, gap: false };
+}
+
+function applyDrain(state: V2State, personaId: string, persona: V2PersonaState): V2State {
+  const result = drainPending(persona, state.pending[personaId] ?? []);
+  const next: V2State = {
+    ...state,
+    personas: { ...state.personas, [personaId]: result.persona },
+    pending: { ...state.pending, [personaId]: result.pending },
+  };
+  return result.gap ? pausePersona(next, personaId, 'gap') : next;
+}
+
 function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2State {
-  if (state.phase !== 'authenticating' && state.phase !== 'syncing') {
+  const local = state.phase === 'live';
+  if (!local && state.phase !== 'authenticating' && state.phase !== 'syncing') {
     return fail(state, 'protocol_error');
   }
   if (typeof message.snapshotId !== 'string' || message.snapshotId.length === 0) {
-    return fail(state, 'snapshot_invalid');
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
   }
   if (!isPersonaId(message.personaId)) return fail(state, 'snapshot_invalid');
-  if (!isNonNegativeInteger(message.watermark)) return fail(state, 'snapshot_invalid');
-  if (!isC6(message.c6)) return fail(state, 'snapshot_invalid');
-  if (!isScope(message.scope) || !message.scope.complete) return fail(state, 'snapshot_invalid');
-  if (!isPage(message.page)) return fail(state, 'snapshot_invalid');
+  if (!isNonNegativeInteger(message.watermark)) {
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
+  }
+  if (!isC6(message.c6)) {
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
+  }
+  if (!isScope(message.scope) || !message.scope.complete) {
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
+  }
+  if (!isPage(message.page)) {
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
+  }
   if (!Array.isArray(message.events) || !message.events.every(isEventRow)) {
-    return fail(state, 'snapshot_invalid');
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'snapshot_invalid');
   }
 
+  const mode = state.staging?.mode ?? (local ? 'local' : 'initial');
+  const targets = state.staging?.targets ?? (local ? [message.personaId] : []);
+  if (local) {
+    const persona = state.personas[message.personaId];
+    if (persona === undefined || persona.pausedReason === null) {
+      return fail(state, 'protocol_error');
+    }
+    if (state.staging !== null && !targets.includes(message.personaId)) {
+      return pausePersona(
+        { ...state, staging: null },
+        targets[0] ?? message.personaId,
+        'stale_boundary',
+      );
+    }
+  }
   if (state.staging !== null && state.staging.snapshotId !== message.snapshotId) {
-    return fail(state, 'stale_snapshot');
+    return local
+      ? pausePersona({ ...state, staging: null }, message.personaId, 'stale_boundary')
+      : fail(state, 'stale_snapshot');
   }
 
   const existing = state.staging?.pages[message.personaId];
@@ -214,7 +407,9 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
       existing.scope.terminalCutoffAt !== message.scope.terminalCutoffAt ||
       existing.scope.terminalMaxItems !== message.scope.terminalMaxItems
     ) {
-      return fail(state, 'snapshot_invalid');
+      return local
+        ? pausePersona({ ...state, staging: null }, message.personaId, 'membership_inconsistent')
+        : fail(state, 'snapshot_invalid');
     }
   }
 
@@ -227,6 +422,8 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
   };
   const staging: Staging = {
     snapshotId: message.snapshotId,
+    mode,
+    targets: local ? targets : [],
     pages: {
       ...(state.staging?.pages ?? {}),
       [message.personaId]: page,
@@ -234,7 +431,7 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
   };
   return {
     ...state,
-    phase: 'syncing',
+    phase: state.phase === 'live' ? 'live' : 'syncing',
     staging,
   };
 }
@@ -248,13 +445,23 @@ function reduceSnapshotComplete(state: V2State, message: WsV2SnapshotComplete): 
   ) {
     return { ...state, phase: 'live', personas: {}, staging: null, error: null };
   }
-  if (state.phase !== 'syncing' || state.staging === null) {
+  const staging = state.staging;
+  if (staging === null || (state.phase !== 'syncing' && state.phase !== 'live')) {
     return fail(state, 'protocol_error');
   }
-  if (message.snapshotId !== state.staging.snapshotId) {
-    return fail(state, 'stale_snapshot');
+  const local = staging.mode === 'local';
+  const failLocal = (personaId: string): V2State =>
+    pausePersona({ ...state, staging: null }, personaId, 'stale_boundary');
+  if (message.snapshotId !== staging.snapshotId) {
+    return local && staging.targets[0] !== undefined
+      ? failLocal(staging.targets[0])
+      : fail(state, 'stale_snapshot');
   }
-  if (!Array.isArray(message.personas)) return fail(state, 'snapshot_invalid');
+  if (!Array.isArray(message.personas)) {
+    return local && staging.targets[0] !== undefined
+      ? failLocal(staging.targets[0])
+      : fail(state, 'snapshot_invalid');
+  }
   const completeIds = new Set<string>();
   for (const entry of message.personas) {
     if (
@@ -262,40 +469,93 @@ function reduceSnapshotComplete(state: V2State, message: WsV2SnapshotComplete): 
       !isPersonaId(entry['personaId']) ||
       !isNonNegativeInteger(entry['watermark'])
     ) {
-      return fail(state, 'snapshot_invalid');
+      return local && staging.targets[0] !== undefined
+        ? failLocal(staging.targets[0])
+        : fail(state, 'snapshot_invalid');
     }
-    if (completeIds.has(entry['personaId'])) return fail(state, 'snapshot_invalid');
+    if (completeIds.has(entry['personaId'])) {
+      return local && staging.targets[0] !== undefined
+        ? failLocal(staging.targets[0])
+        : fail(state, 'snapshot_invalid');
+    }
     completeIds.add(entry['personaId']);
-    const page = state.staging.pages[entry['personaId']];
+    const page = staging.pages[entry['personaId']];
     if (page === undefined || !page.complete || page.watermark !== entry['watermark']) {
-      return fail(state, 'snapshot_invalid');
+      return local && staging.targets[0] !== undefined
+        ? failLocal(staging.targets[0])
+        : fail(state, 'snapshot_invalid');
     }
   }
-  for (const personaId of Object.keys(state.staging.pages)) {
-    if (!completeIds.has(personaId)) return fail(state, 'snapshot_invalid');
+  for (const personaId of Object.keys(staging.pages)) {
+    if (!completeIds.has(personaId)) {
+      return local && staging.targets[0] !== undefined
+        ? failLocal(staging.targets[0])
+        : fail(state, 'snapshot_invalid');
+    }
+  }
+
+  if (local) {
+    if (staging.targets.length !== 1) {
+      return fail(state, 'protocol_error');
+    }
+    const personaId = staging.targets[0];
+    if (personaId === undefined || completeIds.size !== 1) return fail(state, 'protocol_error');
+    const page = staging.pages[personaId];
+    if (page === undefined) return fail(state, 'protocol_error');
+    const replaced: V2PersonaState = {
+      events: page.events,
+      members: emptyMembers(page.events),
+      tombstones: {},
+      h: page.watermark,
+      c6: page.c6,
+      lastApplied: page.watermark,
+      calibrated: true,
+      pausedReason: null,
+      recovering: false,
+      pullAttempts: 0,
+    };
+    const merged: V2State = {
+      ...state,
+      phase: 'live',
+      staging: null,
+      personas: { ...state.personas, [personaId]: replaced },
+      pullRequests: state.pullRequests.filter((request) => request.personaId !== personaId),
+      error: null,
+    };
+    return applyDrain(merged, personaId, replaced);
   }
 
   const personas: Record<string, V2PersonaState> = {};
   for (const entry of message.personas) {
     const personaId = entry['personaId'];
-    const page = state.staging.pages[personaId];
+    const page = staging.pages[personaId];
     if (page === undefined) return fail(state, 'snapshot_invalid');
     personas[personaId] = {
       events: page.events,
+      members: emptyMembers(page.events),
+      tombstones: {},
       h: page.watermark,
       c6: page.c6,
       lastApplied: page.watermark,
       calibrated: true,
+      pausedReason: null,
+      recovering: false,
+      pullAttempts: 0,
     };
   }
-
-  return {
+  let next: V2State = {
     ...state,
     phase: 'live',
     personas,
     staging: null,
+    pullRequests: [],
     error: null,
   };
+  for (const personaId of Object.keys(personas)) {
+    const persona = personas[personaId];
+    if (persona !== undefined) next = applyDrain(next, personaId, persona);
+  }
+  return next;
 }
 
 function reduceEventStatus(state: V2State, message: WsV2EventStatus): V2State {
@@ -312,14 +572,86 @@ function reduceEventStatus(state: V2State, message: WsV2EventStatus): V2State {
   ) {
     return fail(state, 'protocol_error');
   }
-  const current = state.pending[message.personaId] ?? [];
-  if (current.some((item) => item.sequence === message.sequence)) return state;
-  const next = [...current, message].sort((left, right) => left.sequence - right.sequence);
-  if (next.length > MAX_PENDING_PER_PERSONA) return fail(state, 'pending_overflow');
+
+  const persona = state.personas[message.personaId];
+  if (
+    state.phase !== 'live' ||
+    persona === undefined ||
+    !persona.calibrated ||
+    persona.pausedReason !== null
+  ) {
+    return appendPending(state, message);
+  }
+  if (message.sequence <= persona.lastApplied) {
+    // Duplicate or late notification: never move the UI or lastApplied backwards.
+    return state;
+  }
+  if (message.sequence > persona.lastApplied + 1) {
+    const paused = pausePersona(state, message.personaId, 'gap');
+    return appendPending(paused, message);
+  }
+  const applied = applyStatusRow(persona, message);
+  const next: V2State = {
+    ...state,
+    personas: { ...state.personas, [message.personaId]: applied },
+  };
+  return applyDrain(next, message.personaId, applied);
+}
+
+function reduceMembership(state: V2State, message: unknown): V2State {
+  if (state.phase !== 'live') return state;
+  if (!isRecord(message) || !isPersonaId(message['personaId'])) {
+    return fail(state, 'protocol_error');
+  }
+  const personaId = message['personaId'];
+  const persona = state.personas[personaId];
+  if (persona === undefined) return state;
+  if (
+    persona.pausedReason !== null ||
+    !persona.calibrated ||
+    !isC6(message['c6']) ||
+    !sameC6(persona.c6, message['c6']) ||
+    (message['kind'] !== 'enter' && message['kind'] !== 'exit') ||
+    typeof message['memberId'] !== 'string' ||
+    message['memberId'].length === 0
+  ) {
+    return pausePersona(state, personaId, 'membership_inconsistent');
+  }
+  const memberId = message['memberId'];
+  const members: Record<string, true> = { ...persona.members };
+  const tombstones: Record<string, true> = { ...persona.tombstones };
+  if (message['kind'] === 'enter') {
+    members[memberId] = true;
+    delete tombstones[memberId];
+  } else {
+    delete members[memberId];
+    if (message['tombstone'] === true) tombstones[memberId] = true;
+  }
   return {
     ...state,
-    pending: { ...state.pending, [message.personaId]: next },
+    personas: {
+      ...state.personas,
+      [personaId]: { ...persona, members, tombstones },
+    },
   };
+}
+
+function reduceInvalidation(state: V2State, message: unknown): V2State {
+  if (state.phase !== 'live') return state;
+  if (!isRecord(message) || !isPersonaId(message['personaId'])) {
+    return fail(state, 'protocol_error');
+  }
+  const personaId = message['personaId'];
+  if (state.personas[personaId] === undefined) return state;
+  const reason =
+    message['reason'] === 'membership_inconsistent' ||
+    message['reason'] === 'stale_boundary' ||
+    message['reason'] === 'overflow'
+      ? message['reason']
+      : 'gap';
+  const staging =
+    state.staging !== null && state.staging.targets.includes(personaId) ? null : state.staging;
+  return pausePersona({ ...state, staging }, personaId, reason);
 }
 
 function reduceServerMessage(state: V2State, message: unknown): V2State {
@@ -346,9 +678,9 @@ function reduceServerMessage(state: V2State, message: unknown): V2State {
     case 'event_status':
       return reduceEventStatus(state, message as unknown as WsV2EventStatus);
     case 'projection_membership':
+      return reduceMembership(state, message);
     case 'projection_invalidation':
-      // C6 live handling is E4; E3 must not apply it.
-      return state;
+      return reduceInvalidation(state, message);
     case 'error':
       return fail(state, 'server_error');
     case 'shutting_down':
@@ -385,8 +717,15 @@ export function reduceV2(state: V2State, action: V2Action): V2State {
       }
       if (state.phase === 'closed') return state;
       return { ...state, phase: 'closed', error: 'closed', staging: null };
+    case 'pull_sent':
+      return {
+        ...state,
+        pullRequests: state.pullRequests.filter(
+          (request) => !action.personaIds.includes(request.personaId),
+        ),
+      };
     case 'stop':
-      return { ...state, phase: 'idle', staging: null };
+      return { ...state, phase: 'idle', staging: null, pullRequests: [] };
   }
 }
 
@@ -398,6 +737,10 @@ export function pendingCount(state: V2State): number {
 /** Number of Personas that completed the E3 snapshot calibration. */
 export function calibratedCount(state: V2State): number {
   return Object.values(state.personas).filter((persona) => persona.calibrated).length;
+}
+
+export function pausedCount(state: V2State): number {
+  return Object.values(state.personas).filter((persona) => persona.pausedReason !== null).length;
 }
 
 // Kept private to the reducer; exported only for type-level clarity in tests.
