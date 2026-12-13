@@ -19,7 +19,14 @@ function sourceFiles(): string[] {
   return result;
 }
 
-describe('Studio E1 boundaries', () => {
+function sourceFor(predicate: (path: string) => boolean): string {
+  return sourceFiles()
+    .filter(predicate)
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+}
+
+describe('Studio boundaries', () => {
   it('has no production dependency on Daemon, Runtime, Persistence or adapter-sdk', () => {
     const pkg = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
@@ -28,21 +35,20 @@ describe('Studio E1 boundaries', () => {
       name.startsWith('@soul-harness/'),
     );
     expect(workspaceDeps).toStrictEqual(['@soul-harness/contracts']);
-    const source = sourceFiles()
-      .map((file) => readFileSync(file, 'utf8'))
-      .join('\n');
+    const source = sourceFor(() => true);
     expect(source).not.toMatch(/node:sqlite|@soul-harness\/(persistence|runtime|adapter-sdk)/u);
     expect(source).not.toMatch(/archive_records|archive_decisions|archive_conflict_records/u);
   });
 
-  it('does not open WebSocket, innerHTML, cookies or localStorage in E1', () => {
-    const source = sourceFiles()
-      .map((file) => readFileSync(file, 'utf8'))
-      .join('\n');
-    expect(source).not.toMatch(/new\s+WebSocket/u);
-    expect(source).not.toMatch(/dangerouslySetInnerHTML/u);
-    expect(source).not.toMatch(/document\.cookie/u);
-    expect(source).not.toMatch(/localStorage\s*\./u);
-    expect(source).not.toMatch(/[?&]token=/u);
+  it('only the ws module opens WebSocket and never requests v1', () => {
+    const nonWs = sourceFor((file) => !file.includes(`${join('src', 'ws')}`));
+    const ws = sourceFor((file) => file.includes(`${join('src', 'ws')}`));
+    expect(nonWs).not.toMatch(/new\s+WebSocket/u);
+    expect(ws).toMatch(/new\s+WebSocket/u);
+    expect(sourceFor(() => true)).not.toMatch(/soul\.ws\.v1/u);
+    expect(sourceFor(() => true)).not.toMatch(/dangerouslySetInnerHTML/u);
+    expect(sourceFor(() => true)).not.toMatch(/document\.cookie/u);
+    expect(sourceFor(() => true)).not.toMatch(/localStorage\s*\./u);
+    expect(sourceFor(() => true)).not.toMatch(/[?&]token=/u);
   });
 });

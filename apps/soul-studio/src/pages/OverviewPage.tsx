@@ -3,9 +3,11 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { describeApiError, type StudioApi } from '../api/client';
 import type { Readiness, StatusView } from '../api/types';
 import { formatTime, objectText, text } from '../components/format';
+import { calibratedCount, pendingCount, v2ErrorMessage, type V2State } from '../ws/state';
 
 interface OverviewPageProps {
   readonly api: StudioApi;
+  readonly v2: V2State;
 }
 
 interface Loaded {
@@ -14,7 +16,7 @@ interface Loaded {
   readonly live: string;
 }
 
-export function OverviewPage({ api }: OverviewPageProps): ReactNode {
+export function OverviewPage({ api, v2 }: OverviewPageProps): ReactNode {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -97,6 +99,23 @@ export function OverviewPage({ api }: OverviewPageProps): ReactNode {
                 <dt>taskDispatch</dt>
                 <dd>{text(data.status.capabilities.taskDispatch)}</dd>
               </dl>
+            </article>
+            <article className="panel panel-wide">
+              <h2>WS v2 校准</h2>
+              <dl>
+                <dt>phase</dt>
+                <dd>{v2.phase}</dd>
+                <dt>calibrated Personas</dt>
+                <dd>{calibratedCount(v2)}</dd>
+                <dt>pending events</dt>
+                <dd>{pendingCount(v2)}</dd>
+                <dt>error</dt>
+                <dd>{v2ErrorMessage(v2.error)}</dd>
+              </dl>
+              <p className="hint">
+                E3 只完成首帧、Snapshot 分页与 H+C6 原子校准；同步期间的 event_status 只进入有界
+                pending，不应用、不丢弃。live Push/watermark 排出属于 E4。
+              </p>
             </article>
             <article className="panel panel-wide">
               <h2>Stimulus 入站</h2>

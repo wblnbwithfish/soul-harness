@@ -227,7 +227,7 @@ PersonaState {
 2. `auth.token` 来自内存/已批准的存储；不从 URL/Cookie 读取。
 3. `subscription.personaIds` 可选；首版建议**不传**，订阅 Token 可访问的全部 Persona，避免把“收窄”误做成权限系统。
 4. 收到 `hello` 前不渲染“已连接”；收到 `snapshot` 前不依赖状态。
-5. 认证失败（1008/unauthorized）→ 显示固定错误；清空 Token？由 Owner 决定；不自动重试登录。
+5. **认证失败（1008/unauthorized）** → **保留 `TokenStore` 中的 token，不清空**；显示固定错误；**不自动重试登录**，由用户显式重连或重新输入。理由：静默清空用户凭据不可预期；清空与否属于 UX，而不是安全边界（token 本就由用户持有）。
 
 ### 6.5 Snapshot 分页与 H+C6 原子校准
 
@@ -484,6 +484,8 @@ UI 只消费导出的 view model，不直接改 protocol state。
 - staging、分页、H/C6 校验、原子提交；
 - 单元测试覆盖缺 H、缺 C6、scope false、页面不齐；
 - 验收：真实 Daemon 首帧认证；首屏事件投影来自完整校准；无部分替换。
+
+**E3 状态（2026-12-13）：** reducer + 可注入 transport、v2-only 首帧认证、staging 校验、H+C6 原子提交、syncing pending 已实现；单测覆盖缺 H/缺 C6/scope false/页面不齐/C6 冲突/snapshotId 过期/重复页/syncing pending/失败不部分替换。**自动真实 Daemon E2E 顺延 E5（Playwright）**：Studio 测试不能新增 daemon workspace 依赖，且 root test 阶段不能保证 daemon build 产物先于测试。**本地手工 smoke（未提交、未纳入 CI）已用构建后的 Daemon 验证 hello/snapshot/event_snapshot/snapshot_complete；不把它写成自动 E2E 已完成。**
 
 ### E4 — 实时 Push / pending / gap / C6
 
