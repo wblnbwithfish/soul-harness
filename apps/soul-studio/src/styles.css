@@ -1,0 +1,266 @@
+:root {
+  color: #e9edf3;
+  background: #0f131a;
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  line-height: 1.5;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+}
+a {
+  color: #8ec5ff;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid #263041;
+  background: #121823;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 650;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 0.45rem;
+  background: #2d6cdf;
+  color: white;
+  font-weight: 800;
+}
+.topbar nav {
+  display: flex;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+.nav-link {
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.4rem;
+  color: #a9b5c8;
+  text-decoration: none;
+}
+.nav-link:hover,
+.nav-link-active {
+  color: #e9edf3;
+  background: #1e2838;
+}
+.main {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+h1 {
+  margin: 0.15rem 0 1rem;
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+}
+h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1rem;
+  color: #c8d3e4;
+}
+.eyebrow {
+  margin: 0;
+  color: #7e8ca2;
+  font-size: 0.78rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.muted,
+.hint {
+  color: #8e9caf;
+}
+.hint {
+  font-size: 0.85rem;
+}
+.error {
+  color: #ff9a9a;
+}
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.panel {
+  border: 1px solid #263041;
+  border-radius: 0.7rem;
+  background: #141b27;
+  padding: 1rem;
+}
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+.panel-wide {
+  grid-column: 1 / -1;
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+dt {
+  color: #8e9caf;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.86rem;
+}
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid #30405a;
+  border-radius: 999px;
+  background: #1b2637;
+  font-size: 0.8rem;
+}
+.button {
+  border: 1px solid #3569c4;
+  border-radius: 0.45rem;
+  background: #2d6cdf;
+  color: white;
+  padding: 0.48rem 0.9rem;
+}
+.button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.button-quiet {
+  background: transparent;
+  color: #c8d3e4;
+  border-color: #35445c;
+}
+.link-button {
+  border: 0;
+  background: none;
+  color: #8ec5ff;
+  padding: 0;
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid #263041;
+  border-radius: 0.7rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #141b27;
+}
+th,
+td {
+  padding: 0.65rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid #222c3c;
+}
+th {
+  color: #9eacc0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+tr:last-child td {
+  border-bottom: 0;
+}
+.inline-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 0 0 1.2rem;
+}
+.inline-form input,
+.inline-form select,
+.connection input {
+  min-width: 15rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #35445c;
+  border-radius: 0.4rem;
+  background: #0f1520;
+  color: #e9edf3;
+}
+.actions {
+  margin-top: 1rem;
+}
+.stack {
+  display: grid;
+  gap: 0.65rem;
+}
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #c8d3e4;
+}
+.checkbox-row input {
+  min-width: auto;
+}
+.base-url {
+  color: #8e9caf;
+  font-size: 0.85rem;
+}
+.connection {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+}
+.connection-card {
+  width: min(440px, 100%);
+  padding: 1.6rem;
+  border: 1px solid #263041;
+  border-radius: 0.8rem;
+  background: #141b27;
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topbar nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+  .inline-form input,
+  .inline-form select {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+}

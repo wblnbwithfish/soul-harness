@@ -145,12 +145,12 @@ Owner 选定前，后续批不把 Persona create 写成已定范围。
 
 | 方案 | 利 | 弊 | 建议 |
 |---|---|---|---|
-| **仅内存**（推荐） | 刷新即失效；XSS 可窃取窗口最小；无持久副本 | 刷新/新标签需重新粘贴 | 首版推荐 |
-| `sessionStorage` | 同标签刷新可保留；关闭标签即清除 | 同源 XSS 可读；需 Owner 对“浏览器持久化 Token”作信任确认 | 待 Owner 决定 |
+| **仅内存**（严格模式） | 刷新即失效；XSS 可窃取窗口最小；无持久副本 | 刷新/新标签需重新粘贴 | 可选严格模式 |
+| **`sessionStorage`** | 同标签刷新可保留；关闭标签即清除 | 同源 XSS 可读；需依赖 CSP/无第三方脚本 | **已裁决：默认** |
 | `localStorage` | 跨标签/重启保留 | 长期明文持久化，风险最高 | 不建议 |
 | Cookie / URL query | — | **TRUST-BOUNDARIES 已冻结禁止** | 禁止 |
 
-**【Owner 待定】** 是否允许 `sessionStorage`。若不批准，按“仅内存”实现；不自行冻结。
+**【已裁决】** O3：默认使用 `sessionStorage`；取消“仅在此标签页记住”即严格内存模式。
 
 ### 5.3 不泄漏规则
 
@@ -455,11 +455,11 @@ UI 只消费导出的 view model，不直接改 protocol state。
 - `OVERVIEW.md` §3：Studio 走 Daemon 本地 API，不得接触 Archive；
 - 本文与 E0 设计遵循 **API-only**，不采用“Studio 裸 SQL”。
 
-**处理：**
+**处理（O8 已裁决，2026-12-13）：**
 
-- 本 E0 **不修改** PLAN 原文；只登记为遗留表述；
-- Owner 待确认：C2 是否改为“Studio 只经 Daemon API”；确认前，不得把该旧句当作 Studio 实现授权；
-- 这不阻塞 API-only 设计，但阻塞“裸 SQL Studio”方案。
+- PLAN §5.2 C2 的旧句已窄修为“Studio 只读查询只经 Daemon API”，不再走裸 SQL；
+- 本节保留为冲突登记，不再有未决项；
+- E1 与后续批次均按 API-only 实施。
 
 ---
 
@@ -469,7 +469,7 @@ UI 只消费导出的 view model，不直接改 protocol state。
 
 - app 骨架、路由、布局、Connection/Token；
 - Overview（HTTP status/health）、Personas 列表、Events 列表/详情；
-- Token 内存处理、错误固定文案、无 DB；
+- Token 默认 `sessionStorage`（可选仅内存严格模式）、错误固定文案、无 DB；
 - 验收：能登录、能读 Overview/Personas/Events；不触碰 DB/Archive；无 Token 泄漏。
 
 ### E2 — Persona create / 最小写路径
@@ -537,20 +537,22 @@ UI 只消费导出的 view model，不直接改 protocol state。
 
 ---
 
-## 13. 【Owner 待定】汇总
+## 13. 【已裁决】汇总（2026-12-13）
 
-| # | 事项 | 选项/默认建议 |
+**已裁决（Owner 委托审查方，2026-12-13）：O1–O10 按下表执行，不再作为待定项。**
+
+| # | 事项 | 裁决 |
 |---|---|---|
-| O1 | 页面范围 | A（推荐）/ B / C；见 §3.2 |
-| O2 | WS 状态机归属 | app 内（推荐）/ 新 client 包（需改 MODULES） |
-| O3 | Token 存储 | 仅内存（推荐）/ `sessionStorage`（需信任确认）/ 其他拒绝 |
-| O4 | 技术栈 | Vite+React（推荐）/ Vite+Svelte / Vite+Vanilla |
-| O5 | Runtime/Settings | 延后（推荐）/ 首版包含 |
-| O6 | Persona 写操作 | 仅 create（推荐）/ 严格只读 / 含生命周期 |
-| O7 | 订阅范围 | 默认全部可访问（推荐）/ 页面明确多选 Persona 后收窄 |
-| O8 | C2 旧句 | 确认 API-only（推荐）/ 保留旧句但另立 ADR |
-| O9 | 浏览器目标 | 最新 Chromium/Firefox（建议）；是否含 Safari 待定 |
-| O10 | 生产托管 | 非本批；由 SH-012 或后续批决定 |
+| O1 | 页面范围 | **A**：Overview + Personas（含 create）+ Events + Connection；Runtime/Settings 延后 |
+| O2 | WS 状态机归属 | **app 内** `apps/soul-studio/src/ws/`；不新增 client 包 |
+| O3 | Token 存储 | **`sessionStorage` 默认**；取消“仅在此标签页记住”即严格内存模式；`localStorage` 仍禁止 |
+| O4 | 技术栈 | **Vite + React + TypeScript** |
+| O5 | Runtime/Settings | **延后**；本批不做独立 Runtime/Settings 页 |
+| O6 | Persona 写操作 | **仅 create**；生命周期写入不在 E1 |
+| O7 | 订阅范围 | **默认全部可访问**；首版不在 UI 收窄 Persona 订阅 |
+| O8 | C2 旧句 | **确认 API-only**；PLAN §5.2 C2 旧句已窄修为只经 Daemon API |
+| O9 | 浏览器目标 | **最新 Chromium/Firefox**；Safari 不在本批验收 |
+| O10 | 生产托管 | **非本批**；由 SH-012 或后续批决定 |
 
 ---
 
@@ -572,7 +574,7 @@ UI 只消费导出的 view model，不直接改 protocol state。
 
 | 风险 | 缓解 |
 |---|---|
-| Token 被 XSS 窃取 | 仅内存默认；无第三方脚本；CSP；不写 DOM/日志；sessionStorage 需 Owner 批准 |
+| Token 被 XSS 窃取 | `sessionStorage` 默认＋严格内存模式；无第三方脚本；CSP；不写 DOM/日志 |
 | 旧 Snapshot 覆盖新 Push | staging + pending + H+C6 原子提交；不得逐页合并 |
 | 把未校准状态显示为 live | `calibrated` 显式；缺 H/C6/scope 不提交；UI 标注“校准中” |
 | C6 成员变化误判 | 独立 C6 版本/epoch；不匹配即暂停；不把 exit 当 Event status 删除 |

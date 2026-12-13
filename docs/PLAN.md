@@ -135,7 +135,7 @@ Soul Harness 是一个**独立运行的认知运行时**，不依赖 DSH、Minec
 | # | 冲突点 | 旧状态 | **决议** |
 |---|---|---|---|
 | C1 | Node 版本 | DOCX 写 Node 26.x；本机只有 24.x | 统一为 **Node 24 LTS**，`>=24.15.0 <25`；精确版本以实测为准，不在实现任务里临时升级 |
-| C2 | ORM | 111.md 写"Drizzle 可按需采用"；DOCX 未定 | **第一版不用 ORM**，`node:sqlite` + 薄仓储层。Studio 只读查询亦先走裸 SQL |
+| C2 | ORM | 111.md 写"Drizzle 可按需采用"；DOCX 未定 | **第一版不用 ORM**，`node:sqlite` + 薄仓储层。Studio 只读查询只经 Daemon API |
 | C3 | 命名风格 | DOCX 线协议 snake_case；111.md TS 接口 camelCase | 线协议 **camelCase**，数据库列 **snake_case**；映射由 **Persistence 层**负责（见 §5.3） |
 | C4 | 数据库数量 | DOCX 强制四库；111.md 允许 P1 单库 | **P1 单数据库 + 逻辑隔离**，但**不得声称具备物理隔离**；物理隔离的启用条件见 §6 |
 | C5 | 工期 | DOCX：30–36 周（5–7 人）；111.md 无工期 | 保留 **30–36 周作为原始多人团队估算**。本项目实际由两人 + 双 AI 推进，**该数字不是承诺**，进度以阶段验收为准 |
@@ -400,6 +400,16 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 - Daemon 只做传输与授权，不承载认知；事件进入现有进程内 Ingress。
 
 完整设计、分批与测试矩阵见 [`docs/P2-SH010-ADAPTER-PLAN.md`](P2-SH010-ADAPTER-PLAN.md)。E1–E6 已按该决议实现（PR #58–#65），F-01 为状态修复（PR #68）；Owner 验收已签署（2026-12-11，PASS）；**CA-OPEN-16 仍 OPEN**。该决议不改变 SH-009 的冻结结论；CA-OPEN-16 之外的新信任模型须重新上报。
+
+### CA-OPEN-17 — 浏览器凭证 bootstrap / 短时凭证交换（登记，未裁决）
+
+**【登记】** 下一可用 CA-OPEN 编号为 **CA-OPEN-17**。本项只登记问题，不构成设计、授权或能力声明。
+
+- **问题**：Studio 当前要求用户显式粘贴全局管理 Bearer，浏览器持有长期管理凭证的风险较高；需要评估一次性/短时凭证交换或等价的安全 bootstrap。
+- **前置解冻**：现行 TRUST-BOUNDARIES 的 **no Token bootstrap / no Cookie Token** 边界必须先由 Owner 明确解冻或修订；否则不得实现任何 bootstrap、Cookie 或 URL 凭证路径。
+- **参考模式**：DSH 的 write-only secret 输入 ＋ 引用（reference）模式；优先避免把长期凭证持久化在浏览器。
+- **决策点**：**SH-012 或之后**由 Owner 裁决；E1/E2 及 SH-011 实现批次不得自行引入 bootstrap 或 Cookie。
+- **状态**：登记未裁决；不写实现，不宣称可用。
 
 ### P3 记忆网络
 
