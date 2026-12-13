@@ -353,6 +353,8 @@ PersonaState {
 - pending 有界；超限时显示降级，不静默丢弃已显示状态。
 - 不把“连接还开着”当成“状态完整”；只有成功校准且无 gap 才显示“已校准”。
 
+**E5a 状态（2026-12-13）：** transport close（1006/1011/1001/1003/1009 等）进入 `reconnecting`，指数退避（500ms 起，封顶 8s，最多 6 次）后重新 `auth` 并等待**新 Snapshot**；旧 staging/pending/cursor/投影全部丢弃，旧连接消息按 generation 丢弃。1013 进入降级重连（`slow_client`，1s 起、同一上限），UI 显示“重连中/不可用”，有界重试，不无限。1008 仍不自动重试。E5a 不含 Playwright/真实 Daemon E2E（E5b）。
+
 ### 6.13 状态机单测边界
 
 纯状态模块应可在无浏览器/无 WebSocket 下测试：
@@ -506,6 +508,16 @@ UI 只消费导出的 view model，不直接改 protocol state。
 - Playwright 真实 Daemon E2E；
 - 验收：完整测试矩阵；CA-OPEN-15 真实客户端证据；CA-OPEN-16 状态/事件可见性补充证据。
 - **不自行关闭** CA-OPEN-15/16；关闭由 Owner 裁决。
+
+### E5a — 重连退避 / 1013 / 单元与组件矩阵
+
+- transport close → 有界指数退避重连 → 重新 auth + 新 Snapshot；
+- 旧 staging/pending/cursor/投影丢弃；旧连接消息按 generation 丢弃；
+- 1013 降级重连，UI `重连中`，有界重试；
+- `stale_snapshot` / `snapshot_too_large` / `notification_unavailable` 处理；
+- Personas/Events 空态/错误态组件测试。
+
+**E5a 状态（2026-12-13）：** 重连、1013、三错误码与矩阵缺口已实现；Studio 单测/组件、类型检查、lint、build 通过。本机 root 全量测试出现既有 SQLite/进程测试超时（与 Studio diff 无关），最终以 CI 为准。**Playwright/真实 Daemon E2E/验收记录不在本批（E5b）**。
 
 ---
 

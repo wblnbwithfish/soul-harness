@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { Route } from '../routing/route';
 import { routeHash } from '../routing/route';
-import type { V2State } from '../ws/state';
+import { v2PhaseLabel, type V2State } from '../ws/state';
 
 interface LayoutProps {
   readonly route: Route;
@@ -51,7 +51,7 @@ export function Layout({ route, children, v2, onDisconnect }: LayoutProps): Reac
           ))}
         </nav>
         <span className="v2-badge" title="soul.ws.v2 连接状态">
-          v2: {v2.phase}
+          v2: {v2PhaseLabel(v2.phase)}
         </span>
         <button type="button" className="button button-quiet" onClick={onDisconnect}>
           断开

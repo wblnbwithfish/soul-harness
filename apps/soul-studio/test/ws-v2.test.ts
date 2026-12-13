@@ -407,6 +407,47 @@ describe('Studio WS v2 E4 live behavior', () => {
     expect(state.pullRequests[0]?.personaId).toBe(PERSONA);
   });
 
+  it('handles stale_snapshot by dropping staging and re-pulling only that Persona', () => {
+    let state = twoLive();
+    state = liveEvent(state, PERSONA, 3);
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: page({ snapshotId: 'snap-local' }),
+    });
+    expect(state.staging?.mode).toBe('local');
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: { type: 'error', code: 'stale_snapshot', snapshotId: 'snap-local' },
+    });
+    expect(state.staging).toBeNull();
+    expect(state.error).toBe('stale_snapshot');
+    expect(state.personas[PERSONA]?.pausedReason).toBe('stale_boundary');
+    expect(state.pullRequests[0]?.personaId).toBe(PERSONA);
+    expect(state.personas[PERSONA_B]?.calibrated).toBe(true);
+  });
+
+  it('handles snapshot_too_large without replacing a live projection', () => {
+    const state = reduceV2(twoLive(), {
+      type: 'server_message',
+      message: { type: 'error', code: 'snapshot_too_large' },
+    });
+    expect(state.phase).toBe('live');
+    expect(state.error).toBe('snapshot_too_large');
+    expect(state.staging).toBeNull();
+    expect(state.personas[PERSONA]?.calibrated).toBe(true);
+  });
+
+  it('handles notification_unavailable by uncalibrating without faking live', () => {
+    const state = reduceV2(twoLive(), {
+      type: 'server_message',
+      message: { type: 'error', code: 'notification_unavailable' },
+    });
+    expect(state.error).toBe('notification_unavailable');
+    expect(state.personas[PERSONA]?.calibrated).toBe(false);
+    expect(state.personas[PERSONA_B]?.calibrated).toBe(false);
+    expect(state.phase).toBe('live');
+  });
+
   it('caps local Pull attempts per Persona and marks it unavailable', () => {
     let state = twoLive();
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -440,6 +481,86 @@ describe('Studio WS v2 E4 live behavior', () => {
     expect(state.personas[PERSONA_B]?.calibrated).toBe(true);
   });
 });
+
+function reconnectHarness(): {
+  readonly controller: ReturnType<typeof createV2Controller>;
+  readonly transports: Array<{
+    readonly handlers: V2TransportHandlers;
+    readonly sent: string[];
+    readonly closed: number[];
+  }>;
+  readonly timers: Array<{ readonly callback: () => void; readonly delay: number }>;
+  readonly runTimer: () => void;
+} {
+  const transports: Array<{
+    handlers: V2TransportHandlers;
+    sent: string[];
+    closed: number[];
+  }> = [];
+  const timers: Array<{ callback: () => void; delay: number }> = [];
+  const controller = createV2Controller({
+    token: 'secret-token-123',
+    url: wsUrl('http://127.0.0.1:18700'),
+    transportFactory: (_url, _protocol, handlers) => {
+      const record = { handlers, sent: [] as string[], closed: [] as number[] };
+      transports.push(record);
+      return {
+        send(data: string) {
+          record.sent.push(data);
+        },
+        close(code: number) {
+          record.closed.push(code);
+        },
+      };
+    },
+    onState: () => undefined,
+    timers: {
+      setTimeout(callback, delayMs) {
+        timers.push({ callback, delay: delayMs });
+        return timers.length - 1;
+      },
+      clearTimeout() {
+        // The fake retains fired timers; tests inspect them by index.
+      },
+    },
+  });
+  controller.start();
+  return {
+    controller,
+    transports,
+    timers,
+    runTimer: () => {
+      const timer = timers.shift();
+      if (timer === undefined) throw new Error('no retry timer');
+      timer.callback();
+    },
+  };
+}
+
+function completeCurrent(
+  handler: V2TransportHandlers,
+  snapshotId: string,
+  personaId: PersonaId = PERSONA,
+): void {
+  handler.onMessage(JSON.stringify({ type: 'hello', protocol: 'soul.ws.v2' }));
+  handler.onMessage(JSON.stringify({ type: 'snapshot', status: {} }));
+  handler.onMessage(
+    JSON.stringify(
+      page({
+        snapshotId,
+        personaId,
+        c6: personaId === PERSONA ? C6 : C6_B,
+      }),
+    ),
+  );
+  handler.onMessage(
+    JSON.stringify({
+      type: 'snapshot_complete',
+      snapshotId,
+      personas: [{ personaId, watermark: 1 }],
+    }),
+  );
+}
 
 describe('Studio WS v2 controller', () => {
   function harness(protocol = 'soul.ws.v2'): {
@@ -534,6 +655,81 @@ describe('Studio WS v2 controller', () => {
       type: 'pull',
       personaIds: [PERSONA],
     });
+  });
+
+  it('reconnects with backoff, drops old state and requires a fresh Snapshot', () => {
+    const h = reconnectHarness();
+    const first = h.transports[0];
+    expect(first).toBeDefined();
+    if (first === undefined) return;
+    first.handlers.onOpen('soul.ws.v2');
+    completeCurrent(first.handlers, 'snap-old');
+    expect(h.controller.state().phase).toBe('live');
+
+    first.handlers.onClose(1006, 'network');
+    expect(h.controller.state().phase).toBe('reconnecting');
+    expect(h.controller.state().personas).toStrictEqual({});
+    expect(h.controller.state().pending).toStrictEqual({});
+    expect(h.controller.state().staging).toBeNull();
+    expect(h.timers[0]?.delay).toBe(500);
+
+    h.runTimer();
+    expect(h.transports).toHaveLength(2);
+    const second = h.transports[1];
+    if (second === undefined) return;
+    second.handlers.onOpen('soul.ws.v2');
+    expect(JSON.parse(second.sent[0] ?? '{}')).toStrictEqual({
+      type: 'auth',
+      token: 'secret-token-123',
+    });
+
+    // Old handlers are permanently invalidated by the connection epoch.
+    first.handlers.onMessage(
+      JSON.stringify({
+        type: 'event_status',
+        personaId: PERSONA,
+        eventId: row(2).eventId,
+        sequence: 2,
+        status: 'accepted',
+        statusReason: null,
+      }),
+    );
+    expect(h.controller.state().personas).toStrictEqual({});
+
+    completeCurrent(second.handlers, 'snap-new');
+    expect(h.controller.state().phase).toBe('live');
+    expect(h.controller.state().personas[PERSONA]?.calibrated).toBe(true);
+    expect(h.controller.state().personas[PERSONA]?.events).not.toHaveProperty(row(2).eventId);
+  });
+
+  it('backs off boundedly and handles 1013 as a degraded reconnect', () => {
+    const h = reconnectHarness();
+    const first = h.transports[0];
+    if (first === undefined) return;
+    first.handlers.onOpen('soul.ws.v2');
+    first.handlers.onClose(1013, 'slow_client');
+    expect(h.controller.state().phase).toBe('reconnecting');
+    expect(h.controller.state().error).toBe('slow_client');
+    expect(h.timers[0]?.delay).toBe(1_000);
+
+    const delays: number[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      h.runTimer();
+      const next = h.transports[h.transports.length - 1];
+      if (next === undefined) break;
+      next.handlers.onOpen('soul.ws.v2');
+      next.handlers.onClose(1006, 'network');
+      if (h.timers[0] !== undefined) delays.push(h.timers[0].delay);
+    }
+    expect(delays).toStrictEqual([1_000, 2_000, 4_000, 8_000, 8_000]);
+    h.runTimer();
+    const last = h.transports[h.transports.length - 1];
+    if (last === undefined) return;
+    last.handlers.onOpen('soul.ws.v2');
+    last.handlers.onClose(1006, 'network');
+    expect(h.controller.state().phase).toBe('failed');
+    expect(h.controller.state().error).toBe('reconnect_exhausted');
+    expect(h.timers).toHaveLength(0);
   });
 
   it('parses JSON and rejects malformed server frames as protocol errors', () => {
