@@ -320,6 +320,8 @@ PersonaState {
   - 不清空其他 Persona。
 - **C6 不完整时不得显示“实时已校准”**；UI 显示“校准中/不完整”。
 
+**E4 状态（2026-12-13）：** live `event_status` 严格按 Persona sequence 应用，幂等/迟到丢弃/不越过 `lastApplied+1`；校准后 pending 按 ≤H 丢、H+1 首、>H+1 保序排出；gap 暂停单 Persona 并发出局部 `pull.personaIds=[A]`；局部 Pull 只重设该 Persona 的 H/C6/lastApplied，B 不受阻；C6 enter/exit/tombstone、C6 mismatch、projection_invalidation 已接入；pending 有界，超预算暂停该 Persona。E4 **不含**重连退避、1013 处理与 Playwright 真实 Daemon E2E（E5）。
+
 ### 6.10 `stale_snapshot`、资源上限与错误
 
 | 服务端结果 | 客户端 |
@@ -477,6 +479,8 @@ UI 只消费导出的 view model，不直接改 protocol state。
 - `POST /v1/personas`；创建反馈、列表刷新、错误映射；
 - 可选 start/stop 留待后续；
 - 验收：创建后可见；失败不伪造成功；无 DB。
+
+**E2 账目（2026-12-13）：** Persona create 已并入 E1 交付（PR #71），不再单独开 E2 PR；本节保留为功能范围记录。
 
 ### E3 — v2 首帧 + Snapshot H+C6 校准
 

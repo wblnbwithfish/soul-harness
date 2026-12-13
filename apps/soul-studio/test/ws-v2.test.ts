@@ -20,6 +20,7 @@ import {
 import { INITIAL_V2_STATE, MAX_PENDING_PER_PERSONA, reduceV2, type V2State } from '../src/ws/state';
 
 const PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as PersonaId;
+const PERSONA_B = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABD' as PersonaId;
 
 const SNAPSHOT = 'snap-1';
 const C6: WsV2C6Boundary = { version: 1, epoch: 1 };
@@ -79,7 +80,7 @@ function syncing(): V2State {
 }
 
 describe('Studio WS v2 reducer', () => {
-  it('commits a complete snapshot atomically and never applies Event status', () => {
+  it('commits a complete snapshot atomically and drains H+1 pending', () => {
     let state = syncing();
     expect(state.phase).toBe('syncing');
     state = reduceV2(state, {
@@ -101,11 +102,11 @@ describe('Studio WS v2 reducer', () => {
     expect(state.error).toBeNull();
     expect(state.personas[PERSONA]?.h).toBe(1);
     expect(state.personas[PERSONA]?.c6).toStrictEqual(C6);
-    expect(state.personas[PERSONA]?.lastApplied).toBe(1);
+    expect(state.personas[PERSONA]?.lastApplied).toBe(2);
     expect(state.personas[PERSONA]?.calibrated).toBe(true);
     expect(state.personas[PERSONA]?.events[row().eventId]?.status).toBe('accepted');
-    // E3 holds pending for E4; it must not apply the rejected status.
-    expect(state.pending[PERSONA]).toHaveLength(1);
+    // H+1 is applied after the atomic commit; no pending remains.
+    expect(state.pending[PERSONA]).toHaveLength(0);
   });
 
   it('rejects a missing H, missing C6, scope false, and incomplete pages', () => {
@@ -240,6 +241,206 @@ describe('Studio WS v2 reducer', () => {
   });
 });
 
+function twoLive(): V2State {
+  let state = started();
+  state = reduceV2(state, { type: 'server_message', message: page() });
+  state = reduceV2(state, {
+    type: 'server_message',
+    message: page({ personaId: PERSONA_B as PersonaId, c6: C6_B }),
+  });
+  state = reduceV2(state, {
+    type: 'server_message',
+    message: complete({
+      personas: [
+        { personaId: PERSONA as PersonaId, watermark: 1 },
+        { personaId: PERSONA_B as PersonaId, watermark: 1 },
+      ],
+    }),
+  });
+  return state;
+}
+
+function liveEvent(
+  state: V2State,
+  personaId: string,
+  sequence: number,
+  status = 'accepted',
+): V2State {
+  return reduceV2(state, {
+    type: 'server_message',
+    message: {
+      type: 'event_status',
+      personaId,
+      eventId: row(1).eventId,
+      sequence,
+      status,
+      statusReason: null,
+    },
+  });
+}
+
+describe('Studio WS v2 E4 live behavior', () => {
+  it('applies live status strictly and ignores duplicate/late sequences', () => {
+    let state = twoLive();
+    state = liveEvent(state, PERSONA, 2, 'rejected');
+    expect(state.personas[PERSONA]?.lastApplied).toBe(2);
+    expect(state.personas[PERSONA]?.events[row().eventId]?.status).toBe('rejected');
+    const duplicate = liveEvent(state, PERSONA, 2, 'expired');
+    expect(duplicate).toBe(state);
+    const late = liveEvent(state, PERSONA, 1, 'expired');
+    expect(late).toBe(state);
+    expect(late.personas[PERSONA]?.lastApplied).toBe(2);
+  });
+
+  it('drains <=H, H+1 and >H+1 in order after calibration', () => {
+    let state = started();
+    state = reduceV2(state, { type: 'server_message', message: page() });
+    for (const sequence of [1, 2, 3]) {
+      state = liveEvent(state, PERSONA, sequence, sequence === 1 ? 'accepted' : 'rejected');
+    }
+    state = reduceV2(state, { type: 'server_message', message: complete() });
+    expect(state.phase).toBe('live');
+    expect(state.personas[PERSONA]?.lastApplied).toBe(3);
+    expect(state.pending[PERSONA]).toHaveLength(0);
+    expect(state.personas[PERSONA]?.events[row().eventId]?.status).toBe('rejected');
+  });
+
+  it('pauses one Persona on a gap and requests a local pull; B stays live', () => {
+    let state = twoLive();
+    const beforeB = state.personas[PERSONA_B];
+    state = liveEvent(state, PERSONA, 3);
+    expect(state.personas[PERSONA]?.calibrated).toBe(false);
+    expect(state.personas[PERSONA]?.pausedReason).toBe('gap');
+    expect(state.personas[PERSONA]?.recovering).toBe(true);
+    expect(state.pending[PERSONA]?.map((item) => item.sequence)).toStrictEqual([3]);
+    expect(state.pullRequests).toStrictEqual([{ personaId: PERSONA, attempt: 1 }]);
+    expect(state.personas[PERSONA_B]).toBe(beforeB);
+  });
+
+  it('recalibrates only the paused Persona from a local Pull', () => {
+    let state = twoLive();
+    const beforeB = state.personas[PERSONA_B];
+    state = liveEvent(state, PERSONA, 3);
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: page({
+        snapshotId: 'snap-local',
+        watermark: 3,
+        events: [row(1), row(2), row(3)],
+      }),
+    });
+    expect(state.staging?.mode).toBe('local');
+    expect(state.staging?.targets).toStrictEqual([PERSONA]);
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: {
+        type: 'snapshot_complete',
+        snapshotId: 'snap-local',
+        personas: [{ personaId: PERSONA as PersonaId, watermark: 3 }],
+      },
+    });
+    expect(state.phase).toBe('live');
+    expect(state.personas[PERSONA]?.calibrated).toBe(true);
+    expect(state.personas[PERSONA]?.lastApplied).toBe(3);
+    expect(state.personas[PERSONA]?.pausedReason).toBeNull();
+    expect(state.pending[PERSONA]).toHaveLength(0);
+    expect(state.personas[PERSONA_B]).toBe(beforeB);
+  });
+
+  it('applies C6 enter and exit without deleting the Event row', () => {
+    let state = twoLive();
+    const member = 'evt_membership_000000000000000001';
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: {
+        type: 'projection_membership',
+        personaId: PERSONA,
+        c6: C6,
+        kind: 'enter',
+        memberId: member,
+      },
+    });
+    expect(state.personas[PERSONA]?.members[member]).toBe(true);
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: {
+        type: 'projection_membership',
+        personaId: PERSONA,
+        c6: C6,
+        kind: 'exit',
+        memberId: member,
+        tombstone: true,
+      },
+    });
+    expect(state.personas[PERSONA]?.members[member]).toBeUndefined();
+    expect(state.personas[PERSONA]?.tombstones[member]).toBe(true);
+    expect(state.personas[PERSONA]?.events[row().eventId]).toBeDefined();
+  });
+
+  it('pauses on C6 mismatch and on projection invalidation', () => {
+    let state = twoLive();
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: {
+        type: 'projection_membership',
+        personaId: PERSONA,
+        c6: { ...C6, version: 2 },
+        kind: 'enter',
+        memberId: 'evt_membership_2',
+      },
+    });
+    expect(state.personas[PERSONA]?.pausedReason).toBe('membership_inconsistent');
+    expect(state.pullRequests[0]?.personaId).toBe(PERSONA);
+
+    state = twoLive();
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: {
+        type: 'projection_invalidation',
+        personaId: PERSONA,
+        c6: C6,
+        reason: 'stale_boundary',
+      },
+    });
+    expect(state.personas[PERSONA]?.calibrated).toBe(false);
+    expect(state.personas[PERSONA]?.pausedReason).toBe('stale_boundary');
+    expect(state.pullRequests[0]?.personaId).toBe(PERSONA);
+  });
+
+  it('caps local Pull attempts per Persona and marks it unavailable', () => {
+    let state = twoLive();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      state = reduceV2(state, {
+        type: 'server_message',
+        message: {
+          type: 'projection_invalidation',
+          personaId: PERSONA,
+          c6: C6,
+          reason: 'gap',
+        },
+      });
+      state = reduceV2(state, {
+        type: 'pull_sent',
+        personaIds: [PERSONA],
+      });
+    }
+    expect(state.personas[PERSONA]?.pausedReason).toBe('pull_exhausted');
+    expect(state.personas[PERSONA]?.recovering).toBe(false);
+    expect(state.personas[PERSONA_B]?.calibrated).toBe(true);
+  });
+
+  it('bounds live pending by pausing the Persona instead of growing without limit', () => {
+    let state = twoLive();
+    for (let index = 0; index < MAX_PENDING_PER_PERSONA + 1; index += 1) {
+      state = liveEvent(state, PERSONA, MAX_PENDING_PER_PERSONA + 2 + index);
+    }
+    expect(state.personas[PERSONA]?.pausedReason).toBe('overflow');
+    const count = (state.pending[PERSONA] ?? []).length;
+    expect(count).toBeLessThanOrEqual(MAX_PENDING_PER_PERSONA);
+    expect(state.personas[PERSONA_B]?.calibrated).toBe(true);
+  });
+});
+
 describe('Studio WS v2 controller', () => {
   function harness(protocol = 'soul.ws.v2'): {
     readonly controller: ReturnType<typeof createV2Controller>;
@@ -308,6 +509,31 @@ describe('Studio WS v2 controller', () => {
     expect(h.states.at(-1)?.phase).toBe('failed');
     expect(h.states.at(-1)?.error).toBe('auth_failed');
     expect(h.sent).toHaveLength(1);
+  });
+
+  it('sends a local pull when the reducer detects a gap', () => {
+    const h = harness();
+    h.handlers().onMessage(JSON.stringify({ type: 'hello', protocol: 'soul.ws.v2' }));
+    h.handlers().onMessage(JSON.stringify({ type: 'snapshot', status: {} }));
+    h.handlers().onMessage(JSON.stringify(page()));
+    h.handlers().onMessage(JSON.stringify(complete()));
+    h.handlers().onMessage(
+      JSON.stringify({
+        type: 'event_status',
+        personaId: PERSONA,
+        eventId: row(3).eventId,
+        sequence: 3,
+        status: 'accepted',
+        statusReason: null,
+      }),
+    );
+    expect(h.states.at(-1)?.personas[PERSONA]?.pausedReason).toBe('gap');
+    const pull = h.sent.find((item) => item.includes('"pull"'));
+    expect(pull).toBeDefined();
+    expect(JSON.parse(pull ?? '{}')).toStrictEqual({
+      type: 'pull',
+      personaIds: [PERSONA],
+    });
   });
 
   it('parses JSON and rejects malformed server frames as protocol errors', () => {
