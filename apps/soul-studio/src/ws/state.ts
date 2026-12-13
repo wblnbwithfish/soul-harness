@@ -13,6 +13,7 @@ import type { StatusView } from '../api/types';
 export const V2_PROTOCOL = 'soul.ws.v2';
 export const MAX_PENDING_PER_PERSONA = 256;
 export const MAX_PULL_ATTEMPTS = 3;
+export const MAX_RECONNECT_ATTEMPTS = 6;
 
 export type V2PauseReason =
   'gap' | 'membership_inconsistent' | 'stale_boundary' | 'overflow' | 'pull_exhausted';
@@ -23,6 +24,7 @@ export type V2Phase =
   | 'authenticating'
   | 'syncing'
   | 'live'
+  | 'reconnecting'
   | 'failed'
   | 'unsupported'
   | 'closed';
@@ -36,6 +38,10 @@ export type V2ErrorCode =
   | 'pending_overflow'
   | 'transport_error'
   | 'server_error'
+  | 'slow_client'
+  | 'snapshot_too_large'
+  | 'notification_unavailable'
+  | 'reconnect_exhausted'
   | 'closed';
 
 export interface V2PersonaState {
@@ -80,6 +86,7 @@ export interface V2State {
   readonly pullRequests: readonly V2PullRequest[];
   readonly error: V2ErrorCode | null;
   readonly generation: number;
+  readonly reconnectAttempt: number;
 }
 
 export type V2Action =
@@ -88,7 +95,14 @@ export type V2Action =
   | { readonly type: 'server_message'; readonly message: unknown }
   | { readonly type: 'protocol_error' }
   | { readonly type: 'transport_error' }
-  | { readonly type: 'transport_closed'; readonly code: number; readonly reason: string }
+  | {
+      readonly type: 'transport_closed';
+      readonly code: number;
+      readonly reason: string;
+      readonly willRetry: boolean;
+      readonly attempt: number;
+    }
+  | { readonly type: 'reconnect' }
   | { readonly type: 'pull_sent'; readonly personaIds: readonly string[] }
   | { readonly type: 'stop' };
 
@@ -101,11 +115,38 @@ export const V2_ERROR_MESSAGES: Readonly<Record<V2ErrorCode, string>> = {
   pending_overflow: '同步消息过多，连接已暂停',
   transport_error: 'v2 连接失败',
   server_error: 'Daemon 拒绝了 v2 校准',
+  slow_client: '连接过慢，正在降级重连',
+  snapshot_too_large: 'Snapshot 超出资源上限，当前投影未替换',
+  notification_unavailable: 'Daemon 通知服务不可用',
+  reconnect_exhausted: '重连次数已达上限，请手动重连',
   closed: 'v2 连接已关闭',
 };
 
 export function v2ErrorMessage(error: V2ErrorCode | null): string {
   return error === null ? '—' : V2_ERROR_MESSAGES[error];
+}
+
+export function v2PhaseLabel(phase: V2Phase): string {
+  switch (phase) {
+    case 'reconnecting':
+      return '重连中';
+    case 'connecting':
+      return '连接中';
+    case 'authenticating':
+      return '认证中';
+    case 'syncing':
+      return '同步中';
+    case 'live':
+      return '实时';
+    case 'unsupported':
+      return '不支持 v2';
+    case 'failed':
+      return '不可用';
+    case 'closed':
+      return '已关闭';
+    case 'idle':
+      return '未连接';
+  }
 }
 
 export const INITIAL_V2_STATE: V2State = Object.freeze({
@@ -117,6 +158,7 @@ export const INITIAL_V2_STATE: V2State = Object.freeze({
   pullRequests: Object.freeze([]),
   error: null,
   generation: 0,
+  reconnectAttempt: 0,
 });
 
 function fail(state: V2State, error: V2ErrorCode): V2State {
@@ -681,8 +723,40 @@ function reduceServerMessage(state: V2State, message: unknown): V2State {
       return reduceMembership(state, message);
     case 'projection_invalidation':
       return reduceInvalidation(state, message);
-    case 'error':
+    case 'error': {
+      const code = message['code'];
+      if (code === 'stale_snapshot') {
+        if (state.staging?.mode === 'local' && state.staging.targets[0] !== undefined) {
+          return pausePersona(
+            { ...state, staging: null, error: 'stale_snapshot' },
+            state.staging.targets[0],
+            'stale_boundary',
+          );
+        }
+        return { ...state, staging: null, error: 'stale_snapshot' };
+      }
+      if (code === 'snapshot_too_large') {
+        return {
+          ...state,
+          staging: null,
+          error: 'snapshot_too_large',
+          phase: state.phase === 'live' ? 'live' : 'failed',
+        };
+      }
+      if (code === 'notification_unavailable') {
+        return {
+          ...state,
+          error: 'notification_unavailable',
+          personas: Object.fromEntries(
+            Object.entries(state.personas).map(([id, persona]) => [
+              id,
+              { ...persona, calibrated: false },
+            ]),
+          ),
+        };
+      }
       return fail(state, 'server_error');
+    }
     case 'shutting_down':
       return { ...state, phase: 'closed', error: 'closed' };
     default:
@@ -713,10 +787,44 @@ export function reduceV2(state: V2State, action: V2Action): V2State {
       return fail(state, 'transport_error');
     case 'transport_closed':
       if (state.phase === 'authenticating' && action.code === 1008) {
-        return { ...state, phase: 'failed', error: 'auth_failed', staging: null };
+        return {
+          ...state,
+          phase: 'failed',
+          error: 'auth_failed',
+          staging: null,
+          pullRequests: [],
+        };
       }
-      if (state.phase === 'closed') return state;
-      return { ...state, phase: 'closed', error: 'closed', staging: null };
+      if (action.code === 1000) {
+        return { ...state, phase: 'closed', error: 'closed', staging: null, pullRequests: [] };
+      }
+      if (!action.willRetry) {
+        return {
+          ...state,
+          phase: 'failed',
+          error: 'reconnect_exhausted',
+          staging: null,
+          pullRequests: [],
+        };
+      }
+      return {
+        ...state,
+        phase: 'reconnecting',
+        status: null,
+        personas: {},
+        staging: null,
+        pending: {},
+        pullRequests: [],
+        error: action.code === 1013 ? 'slow_client' : 'closed',
+        reconnectAttempt: action.attempt,
+      };
+    case 'reconnect':
+      return {
+        ...INITIAL_V2_STATE,
+        phase: 'connecting',
+        generation: state.generation + 1,
+        reconnectAttempt: state.reconnectAttempt,
+      };
     case 'pull_sent':
       return {
         ...state,
@@ -725,7 +833,13 @@ export function reduceV2(state: V2State, action: V2Action): V2State {
         ),
       };
     case 'stop':
-      return { ...state, phase: 'idle', staging: null, pullRequests: [] };
+      return {
+        ...state,
+        phase: 'idle',
+        staging: null,
+        pullRequests: [],
+        reconnectAttempt: 0,
+      };
   }
 }
 

@@ -56,7 +56,18 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function installFetch(): ReturnType<typeof vi.fn> {
+interface FetchOptions {
+  readonly personas?: readonly unknown[];
+  readonly events?: readonly unknown[];
+  readonly personasStatus?: number;
+  readonly eventsStatus?: number;
+}
+
+function installFetch(options: FetchOptions = {}): ReturnType<typeof vi.fn> {
+  const personas = options.personas ?? [PERSONA];
+  const events = options.events ?? [EVENT];
+  const personasStatus = options.personasStatus ?? 200;
+  const eventsStatus = options.eventsStatus ?? 200;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -70,15 +81,20 @@ function installFetch(): ReturnType<typeof vi.fn> {
         201,
       );
     }
-    if (url.endsWith('/v1/personas?limit=50')) return json({ personas: [PERSONA] });
+    if (url.endsWith('/v1/personas?limit=50')) {
+      if (personasStatus !== 200) return json({ error: { message: 'server' } }, personasStatus);
+      return json({ personas });
+    }
     if (url.endsWith(`/v1/personas/${PERSONA_ID}`)) return json({ persona: PERSONA });
     if (url.endsWith('/v1/personas/psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABD')) {
       return json({
         persona: { ...PERSONA, id: 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABD', displayName: 'B' },
       });
     }
-    if (url.endsWith(`/v1/personas/${PERSONA_ID}/events?limit=50`))
-      return json({ events: [EVENT] });
+    if (url.endsWith(`/v1/personas/${PERSONA_ID}/events?limit=50`)) {
+      if (eventsStatus !== 200) return json({ error: { message: 'server' } }, eventsStatus);
+      return json({ events });
+    }
     if (url.endsWith(`/v1/personas/${PERSONA_ID}/events/${EVENT_ID}`)) {
       return json({ event: EVENT });
     }
@@ -144,5 +160,49 @@ describe('Studio E1 shell', () => {
     await user.click(screen.getByRole('button', { name: '查看' }));
     await screen.findByRole('heading', { name: EVENT_ID });
     expect(screen.getByText('仅展示 Event 元数据；不渲染正文、摘要或 Archive 内容。')).toBeTruthy();
+  });
+
+  it('shows the Personas empty state', async () => {
+    installFetch({ personas: [] });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText('管理 Token'), TOKEN);
+    await user.click(screen.getByRole('button', { name: '连接' }));
+    await user.click(screen.getByRole('link', { name: 'Personas' }));
+    expect(await screen.findByText('还没有 Persona。')).toBeTruthy();
+  });
+
+  it('shows a fixed Personas error state', async () => {
+    installFetch({ personasStatus: 500 });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText('管理 Token'), TOKEN);
+    await user.click(screen.getByRole('button', { name: '连接' }));
+    await user.click(screen.getByRole('link', { name: 'Personas' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Daemon 返回了无法处理的响应');
+  });
+
+  it('shows the Events empty state', async () => {
+    installFetch({ events: [] });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText('管理 Token'), TOKEN);
+    await user.click(screen.getByRole('button', { name: '连接' }));
+    await user.click(screen.getByRole('link', { name: 'Events' }));
+    await user.selectOptions(await screen.findByLabelText('Persona'), PERSONA_ID);
+    expect(await screen.findByText('该 Persona 没有 Event。')).toBeTruthy();
+  });
+
+  it('shows a fixed Events error state', async () => {
+    installFetch({ eventsStatus: 500 });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText('管理 Token'), TOKEN);
+    await user.click(screen.getByRole('button', { name: '连接' }));
+    await user.click(screen.getByRole('link', { name: 'Events' }));
+    await user.selectOptions(await screen.findByLabelText('Persona'), PERSONA_ID);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Daemon 返回了无法处理的响应');
   });
 });

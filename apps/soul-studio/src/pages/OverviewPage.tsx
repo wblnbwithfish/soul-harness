@@ -8,6 +8,7 @@ import {
   pausedCount,
   pendingCount,
   v2ErrorMessage,
+  v2PhaseLabel,
   type V2State,
 } from '../ws/state';
 
@@ -110,7 +111,7 @@ export function OverviewPage({ api, v2 }: OverviewPageProps): ReactNode {
               <h2>WS v2 校准</h2>
               <dl>
                 <dt>phase</dt>
-                <dd>{v2.phase}</dd>
+                <dd>{v2PhaseLabel(v2.phase)}</dd>
                 <dt>calibrated Personas</dt>
                 <dd>{calibratedCount(v2)}</dd>
                 <dt>paused Personas</dt>
