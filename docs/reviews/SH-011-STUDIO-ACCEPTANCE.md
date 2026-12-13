@@ -96,7 +96,8 @@
 - Studio unit/component：45 passed；
 - Playwright real-daemon E2E：2 passed（UI 校准/重连；首帧/paging/H+C6/live/stale/too_large）；
 - `format:check` / `lint` / `typecheck` / `build` / `check:consumer`：pass；
-- root `pnpm test` 本机出现 1 个既有 SQLite 测试 5s 超时（不同文件复现），与 Studio diff 无关；以 CI 全链为准；
+- root `pnpm test` 本机出现 1 个既有 SQLite 测试 5s 超时（不同文件复现），与 Studio diff 无关；
+- CI #363/#364：**success**，包含 Install Playwright Chromium 与 Studio E2E (real daemon) 步骤；
 - E2E 产物：trace/screenshot/video 关闭，`preserveOutput=never`，临时 state 文件 teardown 删除；未检出 token 明文。
 
 ## 8. Owner 签署
