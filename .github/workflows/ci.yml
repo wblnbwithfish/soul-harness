@@ -11,7 +11,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +42,12 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @soul-harness/soul-studio exec playwright install --with-deps chromium
+
+      - name: Studio E2E (real daemon)
+        run: pnpm --filter @soul-harness/soul-studio run test:e2e
 
       - name: Cross-package consumer check
         run: pnpm run check:consumer

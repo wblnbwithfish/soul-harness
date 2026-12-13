@@ -200,8 +200,16 @@ function isScope(value: unknown): value is WsV2Scope {
     (value['terminalCutoffAt'] === null ||
       (typeof value['terminalCutoffAt'] === 'number' &&
         Number.isFinite(value['terminalCutoffAt']))) &&
-    isNonNegativeInteger(value['terminalMaxItems'])
+    (isNonNegativeInteger(value['terminalMaxItems']) ||
+      isNonNegativeInteger(value['terminalItems']))
   );
+}
+
+function normalizeScope(value: WsV2Scope & { readonly terminalItems?: number }): WsV2Scope {
+  return {
+    ...value,
+    terminalMaxItems: value.terminalMaxItems ?? value.terminalItems ?? 0,
+  };
 }
 
 function isPage(
@@ -419,6 +427,7 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
       : fail(state, 'snapshot_invalid');
   }
 
+  const scope = normalizeScope(message.scope);
   const mode = state.staging?.mode ?? (local ? 'local' : 'initial');
   const targets = state.staging?.targets ?? (local ? [message.personaId] : []);
   if (local) {
@@ -446,8 +455,8 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
       existing.watermark !== message.watermark ||
       !sameC6(existing.c6, message.c6) ||
       existing.scope.complete !== message.scope.complete ||
-      existing.scope.terminalCutoffAt !== message.scope.terminalCutoffAt ||
-      existing.scope.terminalMaxItems !== message.scope.terminalMaxItems
+      existing.scope.terminalCutoffAt !== scope.terminalCutoffAt ||
+      existing.scope.terminalMaxItems !== scope.terminalMaxItems
     ) {
       return local
         ? pausePersona({ ...state, staging: null }, message.personaId, 'membership_inconsistent')
@@ -459,7 +468,7 @@ function reduceEventSnapshot(state: V2State, message: WsV2EventSnapshot): V2Stat
     events: mergeRows(existing?.events ?? {}, message.events),
     watermark: message.watermark,
     c6: message.c6,
-    scope: message.scope,
+    scope,
     complete: existing?.complete === true || message.page.hasMore === false,
   };
   const staging: Staging = {
