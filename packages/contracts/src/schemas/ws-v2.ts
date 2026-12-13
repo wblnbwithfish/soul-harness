@@ -29,14 +29,14 @@ const c6Schema = {
 const scopeSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['complete', 'olderTerminalOmitted', 'terminalCutoffAt', 'terminalMaxItems'],
+  required: ['complete', 'olderTerminalOmitted', 'terminalCutoffAt', 'terminalItems'],
   properties: {
     complete: { type: 'boolean' },
     olderTerminalOmitted: { type: 'boolean' },
     terminalCutoffAt: {
       anyOf: [{ type: 'integer', minimum: 0 }, { type: 'null' }],
     },
-    terminalMaxItems: { type: 'integer', minimum: 0 },
+    terminalItems: { type: 'integer', minimum: 0 },
   },
 } as const;
 

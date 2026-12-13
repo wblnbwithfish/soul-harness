@@ -1,7 +1,10 @@
 ﻿import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { wsV2EventSnapshotSchema } from '@soul-harness/contracts';
 import type {
   AdapterId,
   EventId,
@@ -47,6 +50,21 @@ const URL = `ws://127.0.0.1:${PORT}/v1/ws`;
 const noop = { debug() {}, info() {}, warn() {}, error() {} };
 const timers = { setTimeout: () => 0, clearTimeout: () => {} };
 const verifier: ApiTokenVerifier = { verify: (candidate) => candidate === TOKEN };
+/**
+ * Test-only reuse of the contracts package's Ajv devDependency. This does not
+ * add an Ajv/runtime dependency to the daemon.
+ */
+interface AjvValidator {
+  (data: unknown): boolean;
+  errors?: unknown;
+}
+type AjvConstructor = new (options?: Record<string, unknown>) => {
+  compile(schema: unknown): AjvValidator;
+};
+const contractsRequire = createRequire(
+  fileURLToPath(new globalThis.URL('../../../packages/contracts/package.json', import.meta.url)),
+);
+const Ajv = contractsRequire('ajv') as AjvConstructor;
 
 const stores: Store[] = [];
 const dirs: string[] = [];
@@ -685,6 +703,23 @@ describe('soul.ws.v2', () => {
       code: 'stale_snapshot',
     });
     expect(socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('emits event_snapshot wire conforming to the contracts scope schema', async () => {
+    const store = makeStore();
+    commit(store, EVENT);
+    const { services } = await makeServices(store);
+    await makeServer(services);
+    const { socket, messages } = await openV2();
+    const auth = await authenticate(socket, messages);
+    const validate = new Ajv({ strict: true }).compile(wsV2EventSnapshotSchema);
+    expect(auth.pages.length).toBeGreaterThan(0);
+    for (const page of auth.pages) {
+      expect(validate(page), JSON.stringify(validate.errors)).toBe(true);
+      const scope = page['scope'] as Record<string, unknown>;
+      expect(typeof scope['terminalItems']).toBe('number');
+      expect(scope).not.toHaveProperty('terminalMaxItems');
+    }
   });
 
   it('continues the same snapshot from an opaque cursor', async () => {

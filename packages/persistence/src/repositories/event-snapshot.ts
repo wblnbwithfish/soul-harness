@@ -16,6 +16,7 @@ import type {
   PersonaId,
   SessionId,
   StatusReason,
+  WsV2Scope,
 } from '@soul-harness/contracts';
 import { NON_TERMINAL_EVENT_STATUSES, isPersonaId } from '@soul-harness/contracts';
 
@@ -40,12 +41,7 @@ export interface ReadEventSnapshotInput {
   readonly now: number;
 }
 
-export interface EventSnapshotScope {
-  readonly complete: boolean;
-  readonly terminalCutoffAt: number;
-  readonly terminalItems: number;
-  readonly olderTerminalOmitted: boolean;
-}
+export type EventSnapshotScope = WsV2Scope;
 
 /** A status row only; no summary, archive reference or body. */
 export interface EventSnapshotRow {

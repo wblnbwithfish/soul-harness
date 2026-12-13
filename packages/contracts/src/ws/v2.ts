@@ -32,11 +32,18 @@ export interface WsV2C6Boundary {
   readonly invalidationToken?: string;
 }
 
+/**
+ * Scope uses the actual number of terminal rows included in this snapshot.
+ *
+ * The `terminalMaxItems` → `terminalItems` rename is a defect fix, not a
+ * breaking protocol change: the daemon never emitted a wire payload that
+ * validated against the previous `terminalMaxItems` schema.
+ */
 export interface WsV2Scope {
   readonly complete: boolean;
   readonly olderTerminalOmitted: boolean;
   readonly terminalCutoffAt: number | null;
-  readonly terminalMaxItems: number;
+  readonly terminalItems: number;
 }
 
 export interface WsV2Page {

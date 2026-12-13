@@ -29,7 +29,7 @@ const SCOPE: WsV2Scope = {
   complete: true,
   olderTerminalOmitted: false,
   terminalCutoffAt: null,
-  terminalMaxItems: 10,
+  terminalItems: 10,
 };
 
 function row(sequence = 1): WsV2EventRow {
@@ -190,18 +190,9 @@ describe('Studio WS v2 reducer', () => {
     expect(Object.keys(state.personas[PERSONA]?.events ?? {})).toHaveLength(1);
   });
 
-  it('accepts the daemon terminalItems scope alias without rejecting the page', () => {
+  it('accepts the canonical terminalItems scope', () => {
     let state = started();
-    state = reduceV2(state, {
-      type: 'server_message',
-      message: page({
-        scope: {
-          ...SCOPE,
-          terminalMaxItems: undefined,
-          terminalItems: 10,
-        } as unknown as WsV2Scope,
-      }),
-    });
+    state = reduceV2(state, { type: 'server_message', message: page() });
     state = reduceV2(state, { type: 'server_message', message: complete() });
     expect(state.phase).toBe('live');
     expect(state.error).toBeNull();

@@ -88,7 +88,7 @@
     "complete": true,
     "olderTerminalOmitted": false,
     "terminalCutoffAt": 1760000000000,
-    "terminalMaxItems": 500
+    "terminalItems": 42
   },
   "events": [
     { "eventId": "evt_...", "status": "accepted", "statusReason": null, "sequence": 41 }
@@ -100,6 +100,8 @@
 ```json
 { "type": "snapshot_complete", "snapshotId": "snp_...", "personas": [{ "personaId": "psn_...", "watermark": 42 }] }
 ```
+
+> **命名与语义裁决（2026-12-13，Owner 委托审查方）：** `scope` 保持**实际条数**语义（`personaTerminal.length`，含硬上限收缩后的实际值），wire 字段名定为 **`terminalItems`**；`terminalMaxItemsPerPersona` 只是配置 cap，不出现在 `scope`。ADR-003 原本将字段名留给实现，本注记只收口 §3 示例与命名，不改 ADR。该改名是**缺陷修**而非 breaking change：服务端此前从未发出过符合旧 schema 的 wire。
 
 ```json
 { "type": "event_status", "personaId": "psn_...", "eventId": "evt_...", "status": "expired", "statusReason": "ttl_expired", "sequence": 43 }
