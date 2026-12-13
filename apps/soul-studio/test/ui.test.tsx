@@ -91,6 +91,21 @@ function installFetch(): ReturnType<typeof vi.fn> {
 beforeEach(() => {
   sessionStorage.clear();
   window.location.hash = '';
+  vi.stubGlobal(
+    'WebSocket',
+    class FakeWebSocket {
+      static readonly OPEN = 1;
+      static readonly CLOSED = 3;
+      readyState = 0;
+      protocol = 'soul.ws.v2';
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((event: { code: number; reason: string }) => void) | null = null;
+      send(): void {}
+      close(): void {}
+    },
+  );
 });
 
 afterEach(() => {

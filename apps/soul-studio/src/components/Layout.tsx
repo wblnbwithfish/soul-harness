@@ -2,10 +2,12 @@ import type { ReactNode } from 'react';
 
 import type { Route } from '../routing/route';
 import { routeHash } from '../routing/route';
+import type { V2State } from '../ws/state';
 
 interface LayoutProps {
   readonly route: Route;
   readonly children: ReactNode;
+  readonly v2: V2State;
   readonly onDisconnect: () => void;
 }
 
@@ -21,7 +23,7 @@ function active(page: string, route: Route): boolean {
   return route.page === 'overview';
 }
 
-export function Layout({ route, children, onDisconnect }: LayoutProps): ReactNode {
+export function Layout({ route, children, v2, onDisconnect }: LayoutProps): ReactNode {
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -48,6 +50,9 @@ export function Layout({ route, children, onDisconnect }: LayoutProps): ReactNod
             </a>
           ))}
         </nav>
+        <span className="v2-badge" title="soul.ws.v2 连接状态">
+          v2: {v2.phase}
+        </span>
         <button type="button" className="button button-quiet" onClick={onDisconnect}>
           断开
         </button>

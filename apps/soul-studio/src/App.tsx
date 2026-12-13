@@ -11,6 +11,7 @@ import { PersonaDetailPage } from './pages/PersonaDetailPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { navigate } from './routing/route';
 import { useRoute } from './routing/use-route';
+import { useV2Session } from './ws/use-v2-session';
 
 function baseUrl(): string {
   return (import.meta.env['VITE_SOUL_API_BASE'] as string | undefined) ?? 'http://127.0.0.1:18700';
@@ -30,6 +31,7 @@ export function App(): ReactNode {
   const store = useMemo(() => new TokenStore(), []);
   const [token, setToken] = useState<string | null>(() => store.load());
   const route = useRoute();
+  const v2 = useV2Session(token, baseUrl());
   const api: StudioApi | null = useMemo(
     () => (token === null ? null : createApi(token, { baseUrl: baseUrl() })),
     [token],
@@ -55,7 +57,7 @@ export function App(): ReactNode {
   function content(): ReactNode {
     switch (route.page) {
       case 'overview':
-        return <OverviewPage api={api as StudioApi} />;
+        return <OverviewPage api={api as StudioApi} v2={v2} />;
       case 'personas':
         return <PersonasPage api={api as StudioApi} />;
       case 'persona':
@@ -76,7 +78,7 @@ export function App(): ReactNode {
   }
 
   return (
-    <Layout route={route} onDisconnect={disconnect}>
+    <Layout route={route} v2={v2} onDisconnect={disconnect}>
       {content()}
     </Layout>
   );
