@@ -519,6 +519,16 @@ UI 只消费导出的 view model，不直接改 protocol state。
 
 **E5a 状态（2026-12-13）：** 重连、1013、三错误码与矩阵缺口已实现；Studio 单测/组件、类型检查、lint、build 通过。本机 root 全量测试出现既有 SQLite/进程测试超时（与 Studio diff 无关），最终以 CI 为准。**Playwright/真实 Daemon E2E/验收记录不在本批（E5b）**。
 
+### E5b — Playwright 真实 Daemon E2E / 验收记录 / doc 收口
+
+- Playwright 外部 devDependency；globalSetup 启动已构建 Daemon（临时 data dir、固定 token、真实 WS v2）；globalTeardown 清理；
+- Studio preview webServer；独立 `test:e2e`；CI Build 后安装 Chromium＋运行 E2E；root test 顺序不变；
+- E2E 覆盖：首帧 auth、分页 Snapshot、H+C6、live Push、stale_snapshot、snapshot_too_large、Studio 校准、断线重连新 Snapshot/旧状态丢弃；
+- gap/局部 Pull、C6 invalidation、1013、notification_unavailable 无稳定外部旋钮，记录为限制，由 reducer/controller 单测覆盖；
+- 验收记录：`docs/reviews/SH-011-STUDIO-ACCEPTANCE.md`；Owner 签署留空。
+
+**E5b 状态（2026-12-13）：** E2E 基础设施与核心矩阵已实现并纳入 CI；验收记录三态清晰，不代签 Owner；CA-OPEN-15 主证据指向本 E2E，CA-OPEN-16 仍由 SH-010＋F-01 承担，二者均不自行关闭。
+
 ---
 
 ## 12. 【本次建议】测试矩阵
@@ -540,6 +550,13 @@ UI 只消费导出的 view model，不直接改 protocol state。
 | 回归 | v1 仍 status-only，不被 Studio 修改 | daemon tests unchanged |
 | 证据 | CA-OPEN-15 真实客户端端到端 | E5 结果 |
 | 证据 | CA-OPEN-16 的 status/event 可见性补充 | E5 + SH-010 既有证据，不单独关闭 |
+
+**E5b 矩阵状态（2026-12-13）**：
+
+- 单元/组件行：PASS（Studio reducer/controller、Personas/Events 空态/错误态）；
+- 真实 Daemon E2E 行：首帧 auth、分页 Snapshot、H+C6、live Push、stale_snapshot、snapshot_too_large、Studio 校准、断线重连新 Snapshot/旧状态丢弃 PASS；
+- gap/局部 Pull、C6 invalidation、1013、notification_unavailable：**无稳定外部旋钮，记录为 E2E 限制**；对应逻辑由 reducer/controller 单测覆盖；
+- Playwright 不替代 Owner 对 CA-OPEN-15/16 的关闭裁决。
 
 **真实 Daemon E2E 要求**：
 

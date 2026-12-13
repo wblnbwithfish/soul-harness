@@ -190,6 +190,24 @@ describe('Studio WS v2 reducer', () => {
     expect(Object.keys(state.personas[PERSONA]?.events ?? {})).toHaveLength(1);
   });
 
+  it('accepts the daemon terminalItems scope alias without rejecting the page', () => {
+    let state = started();
+    state = reduceV2(state, {
+      type: 'server_message',
+      message: page({
+        scope: {
+          ...SCOPE,
+          terminalMaxItems: undefined,
+          terminalItems: 10,
+        } as unknown as WsV2Scope,
+      }),
+    });
+    state = reduceV2(state, { type: 'server_message', message: complete() });
+    expect(state.phase).toBe('live');
+    expect(state.error).toBeNull();
+    expect(state.personas[PERSONA]?.calibrated).toBe(true);
+  });
+
   it('supports an empty snapshot complete without any page', () => {
     const state = reduceV2(started(), {
       type: 'server_message',
