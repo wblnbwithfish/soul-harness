@@ -72,7 +72,10 @@ describe('personas repository', () => {
       updatedAt: NOW,
     });
     expect(repos.personas.getById(PERSONA)).toStrictEqual(created);
-  });
+    // Observed >5 s in a loaded full-repo run at the SQLite fixture/open
+    // boundary; normally tens of ms. Assertions and repository behavior are
+    // unchanged.
+  }, 30_000);
 
   it('returns null for an unknown persona', () => {
     const { repos } = setup();

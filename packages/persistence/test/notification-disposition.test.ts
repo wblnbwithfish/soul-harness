@@ -174,7 +174,10 @@ describe('resync calibration', () => {
     expect(rows(store, 'SELECT resolved_at FROM event_notification_gaps')).toMatchObject([
       { resolved_at: NOW + 2 },
     ]);
-  });
+    // Observed >5 s under loaded full-repo runs while the resync/audit path
+    // opens and migrates a fresh SQLite fixture; normally this is well under
+    // one second. Assertions and semantics are unchanged.
+  }, 30_000);
 
   it('rejects a mismatch and never partially advances the cursor', () => {
     const store = openFixture();

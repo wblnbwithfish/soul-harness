@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@soul-harness/adapter-sdk": "workspace:*",
-    "@types/node": "^24.19.2"
+    "@types/node": "^24.19.2",
+    "ajv": "^8.17.1"
   }
 }

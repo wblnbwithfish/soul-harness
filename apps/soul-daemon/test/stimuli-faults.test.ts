@@ -327,7 +327,10 @@ describe('E6 fault and security closure', () => {
     const slowResult = await slow;
     expect(slowResult.status).toBe(202);
     expect(eventCount(h.store)).toBe(2);
-  });
+    // Deliberate slow-Persona admission race: the test holds one request open
+    // while issuing fast/overflow requests. A loaded runner can exceed the 5 s
+    // default before the release point; assertions are unchanged.
+  }, 30_000);
 
   it('revokes a capability immediately at the HTTP boundary', async () => {
     const h = await makeServer();
