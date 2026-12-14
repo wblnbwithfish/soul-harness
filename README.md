@@ -17,11 +17,11 @@ Monorepo 根工程化已完成（SH-005）。
 
 **SH-009 本地管理 API 已落地：** E1–E4、E5.P0、E5A 已分别完成并通过独立复审；E5B 文档同步已提交，等待独立复审。**SH-009 整批尚未正式验收。** Daemon 当前在 `RUNNING` 时已装配 Persona Recovery、Runtime Recovery、Ingress、Scheduler、本地 HTTP/WebSocket/Health 与 Token 保护。Scheduler Handler Map 仍为空，`taskDispatch=unavailable_no_handlers`，不会派发真实任务。
 
-**P2 内部通知基础设施与 WS v2 服务端均已实现并验收；SH-010 事件接入已实现并验收；CA-OPEN-16 仍 OPEN。** CA-OPEN-01 P2 的 E1–E6b（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见验收记录 §5）。WS v2 **服务端**（E1–E7，PR #42–#54）已实现，各批独立审查 PASS；Owner 整批验收已签署（2026-12-10，PASS）；仅 CA-OPEN-15 关闭延后，待真实客户端端到端；**CA-OPEN-15 仍 OPEN**。
+**P2 内部通知基础设施、WS v2 服务端、SH-010 与 SH-011 Studio 均已实现并验收；CA-OPEN-15 / CA-OPEN-16 已 CLOSED（2026-12-14，Owner 委托）。** CA-OPEN-01 P2 的 E1–E6b（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见验收记录 §5）。WS v2 **服务端**（E1–E7，PR #42–#54）已实现，各批独立审查 PASS；Owner 整批验收已签署（2026-12-10，PASS）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；真实客户端 E2E 与 SH-011 验收为主证据）**。
 
-**SH-010（CA-OPEN-16）已实现并验收：** E1–E6 已合并于 PR #58–#65，F-01 状态修复为 PR #68；各批独立审查 PASS；**Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解）**。已实现 adapter-sdk（stimulus 校验/nonce/client）、Adapter Registry（SQLite 0005）与 capability 生命周期（强制 30 天 TTL/轮换/吊销）、adapters 管理路由（管理 Bearer）、`POST /v1/stimuli`（capability-gated，非匿名开放）、`soul-cli adapter send`、Mock/E2E、审计（0006＋stimulus 元数据日志）。RUNNING 的 `eventIngress` 为 `available_adapter_http`，status 与 `daemon_running` 日志一致；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`（bus 本体无直接 transport）。**CA-OPEN-16 仍 OPEN，关闭待 Owner 裁决。** 验收记录见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)。
+**SH-010（CA-OPEN-16）已实现并验收：** E1–E6 已合并于 PR #58–#65，F-01 状态修复为 PR #68；各批独立审查 PASS；**Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解）**。已实现 adapter-sdk（stimulus 校验/nonce/client）、Adapter Registry（SQLite 0005）与 capability 生命周期（强制 30 天 TTL/轮换/吊销）、adapters 管理路由（管理 Bearer）、`POST /v1/stimuli`（capability-gated，非匿名开放）、`soul-cli adapter send`、Mock/E2E、审计（0006＋stimulus 元数据日志）。RUNNING 的 `eventIngress` 为 `available_adapter_http`，status 与 `daemon_running` 日志一致；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`（bus 本体无直接 transport）。**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性）。** 验收记录见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)。
 
-P2 整阶段未完成：剩余 **SH-011 Studio、SH-012 集成验收**。内部通知、WS v2 服务端与 SH-010 的独立审查 PASS 不等于 P2 整阶段完成，也不等于 SH-008E / SH-009 已验收。WS v2 验收记录见 [`docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md`](docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)。
+SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 整批验收已签署 2026-12-14 PASS；保留项＝E2E 四场景限制/既有 flake/CSP/ajv 卫生；[Studio 验收记录](docs/reviews/SH-011-STUDIO-ACCEPTANCE.md)）。P2 整阶段未完成：**仅剩 SH-012 集成验收**。内部通知、WS v2 服务端、SH-010 或 SH-011 的验收不等于 P2 整阶段完成，也不等于 SH-008E / SH-009 已验收。WS v2 服务端验收记录见 [`docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md`](docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)。
 
 **P1 Runtime 仍不具备认知循环。** 没有主观记忆生成、思维循环、扫描 A/B、检查点装载/写出或真实任务 Handler。本地管理 API 仍是管理与状态查询；外部 Stimulus 入站只有 capability-gated `POST /v1/stimuli`，它不是匿名或通用 transport。**不得把 SH-008E 的等待最终签署写成“已验收”，也不得把 SH-009 的单批复审写成整批验收。**
 
@@ -29,7 +29,7 @@ P2 整阶段未完成：剩余 **SH-011 Studio、SH-012 集成验收**。内部�
 |---|---|---|
 | P0 | 主计划、ADR、信任边界、数据模型、生命周期、模块边界、身份协议、协作规范 | 文档主体已完成（SH-001 → SH-003.2）；**`packages/contracts` 已实现（SH-004）** |
 | P1 | Monorepo 骨架、Daemon 生命周期、Persistence、最小 API | **Monorepo（SH-005）**、**Persistence（SH-006A–D）**、**Daemon 生命周期（SH-007A）**、**SH-008D 整批验收** 已完成。SH-008E 的 E1–E5、AUDIT-001、E6 已实施/合并，整批等待最终独立验收签署。SH-009 E1–E4、E5.P0、E5A 已通过独立复审，E5B 文档同步已提交，等待独立复审，整批未验收。Daemon 已装配 Persona / Runtime Recovery、Ingress、Scheduler 与本地 HTTP/WS/Health；Scheduler Handler Map 为空，P1 认知循环未运行 |
-| P2 | 内部 Event 状态通知（E1–E6b）；WS v2 服务端（E1–E7）；SH-010 Adapter SDK / 事件接入 | 通知：已实现并验收（PR #33–#39；2026-12-05 PASS）。WS v2 服务端：E1–E7 已实现并验收（2026-12-10 PASS），**CA-OPEN-15 仍 OPEN**。SH-010：E1–E6 已实现（PR #58–#65）＋F-01（PR #68）；各批独立审查 PASS；Owner 验收已签署（2026-12-11 PASS；ingress flake 由 PR #66 缓解）；**CA-OPEN-16 仍 OPEN**。剩余 **SH-011 Studio、SH-012 集成验收**；P2 整阶段未完成 |
+| P2 | 内部 Event 状态通知（E1–E6b）；WS v2 服务端（E1–E7）；SH-010 Adapter SDK / 事件接入；SH-011 Studio | 通知：已实现并验收（PR #33–#39；2026-12-05 PASS）。WS v2 服务端：E1–E7 已实现并验收（2026-12-10 PASS）；**CA-OPEN-15 CLOSED（2026-12-14）**。SH-010：E1–E6（PR #58–#65）＋F-01（PR #68）；Owner 验收已签署（2026-12-11 PASS）；**CA-OPEN-16 CLOSED（2026-12-14）**。SH-011 Studio：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验）已实现并验收（PR #71–#76；各批独立审查 PASS；2026-12-14 PASS；保留项见 Studio 验收记录）。剩余 **SH-012 集成验收**；P2 整阶段未完成 |
 | P3+ | 记忆网络、激活、自主认知、遗忘、睡眠梦境、外部适配 | 未开始 |
 
 目录和文档存在**不代表**功能完成。任何"已实现"必须以测试与验收记录为凭。
@@ -60,6 +60,7 @@ P2 整阶段未完成：剩余 **SH-011 Studio、SH-012 集成验收**。内部�
 .
 ├─ apps/
 │  ├─ soul-daemon/            # 生命周期、Runtime 装配、本地 HTTP/WS/Health、Token、adapter 管理/入站。无认知循环
+│  ├─ soul-studio/            # 最小 Studio（SH-011）：Connection/Overview/Personas/Events＋v2 客户端；只经 Daemon API
 │  └─ soul-cli/               # 最小 adapter send（SH-010 E4）；无 DB/管理 Bearer
 ├─ packages/
 │  ├─ contracts/              # 协议契约包（SH-004，零运行时依赖）
@@ -77,7 +78,7 @@ P2 整阶段未完成：剩余 **SH-011 Studio、SH-012 集成验收**。内部�
 └─ vitest.config.ts           # 统一测试入口（projects: packages/*、apps/*）
 ```
 
-`soul-studio` 尚未创建。**不存在 Soul Studio 应用**；`127.0.0.1:18701` 只是 Studio 预留开发端口。`soul-cli` 已创建最小版本，只提供 `adapter send`（SH-010 E4）。
+`apps/soul-studio` 已实现最小版本（SH-011，PR #71–#76）：Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋`soul.ws.v2` 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；F-01R 对齐 wire `scope.terminalItems` actual＋出站 schema 校验；只经 Daemon HTTP/WS，不碰 DB/Archive，无 bootstrap/Cookie（CA-OPEN-17 仍登记未裁决）。`127.0.0.1:18701` 是开发/预览端口。`soul-cli` 已创建最小版本，只提供 `adapter send`（SH-010 E4）。
 
 | 包 | 内容 | 状态 |
 |---|---|---|
@@ -85,7 +86,8 @@ P2 整阶段未完成：剩余 **SH-011 Studio、SH-012 集成验收**。内部�
 | [packages/persistence](packages/persistence/README.md) | SQLite（WAL、单写入者）、Migration、事务协调器、六表 Repository、字段映射、Runtime checkpoint envelope 存取；其后另有 SH-008P 的分页与条件写原语、SH-008C 所用的会话复用与 P1 信封提交，以及 SH-008D D1 任务状态机 | **SH-006A–D 已完成**。后续提交不另计为 SH-006 验收。不重建 Runtime；无显式 `PRAGMA wal_checkpoint` |
 | [packages/runtime](packages/runtime/README.md) | 六类核心 ID 与辅助 ID（`tsk` / `cnf`）分配；进程内 Persona 生命周期；进程内 P1 Ingress；P1 `recoverRuntime`；进程内 Scheduler。无裸 SQL | **SH-008D 已完成并通过独立复审与整批验收。** 无扫描 A/B、无检查点编排。SH-008E 已把 Persona Recovery / Runtime Recovery / Ingress / Scheduler 装配到 Daemon；Scheduler Handler Map 仍为空 |
 | [packages/adapter-sdk](packages/adapter-sdk/README.md) | stimulus 校验、nonce、capability client、`./testing` mock；测试用内存 Registry 替身 | **已实现（SH-010 E1/E5）**；主 index 不导出 testing；不持有生产 Registry，不做 Daemon 授权 |
-| [apps/soul-daemon](apps/soul-daemon/README.md) | 配置、结构化日志、数据目录、单实例锁、SQLite/Migration、Persona/Runtime Recovery、Ingress、空 Handler Scheduler、本地 HTTP/WebSocket/Health、Token 文件、Persona 管理、通知 Dispatcher/Retention/Operations/Projection、WS v2 服务端、adapter 管理/入站 | **SH-007A 生命周期完成；SH-008E 装配已实施/合并，整批等待最终独立验收签署；SH-009 E1–E4、E5.P0、E5A 已通过独立复审，整批未验收。WS v2 服务端 E1–E7 已实现并验收（2026-12-10 PASS）。SH-010 已实现并验收（E1–E6 PR #58–#65，F-01 PR #68；Owner 2026-12-11 PASS）；CA-OPEN-16 仍 OPEN。** Scheduler 不派发任务；`POST /v1/stimuli` 是 capability-gated adapter 入站，不是匿名/管理 API；无认知循环 |
+| [apps/soul-studio](apps/soul-studio/README.md) | Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/Snapshot 校准/live/gap/C6/重连）＋真实 Daemon E2E | **已实现并验收（SH-011；E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项见验收记录）**；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决） |
+| [apps/soul-daemon](apps/soul-daemon/README.md) | 配置、结构化日志、数据目录、单实例锁、SQLite/Migration、Persona/Runtime Recovery、Ingress、空 Handler Scheduler、本地 HTTP/WebSocket/Health、Token 文件、Persona 管理、通知 Dispatcher/Retention/Operations/Projection、WS v2 服务端、adapter 管理/入站 | **SH-007A 生命周期完成；SH-008E 装配已实施/合并，整批等待最终独立验收签署；SH-009 E1–E4、E5.P0、E5A 已通过独立复审，整批未验收。WS v2 服务端 E1–E7 已实现并验收（2026-12-10 PASS）。SH-010 已实现并验收（E1–E6 PR #58–#65，F-01 PR #68；Owner 2026-12-11 PASS）；CA-OPEN-16 CLOSED（2026-12-14）。** Scheduler 不派发任务；`POST /v1/stimuli` 是 capability-gated adapter 入站，不是匿名/管理 API；无认知循环 |
 | [apps/soul-cli](apps/soul-cli/README.md) | 最小 `adapter send`：文件/stdin 输入、capability env/文件、SDK send | **已实现（SH-010 E4）**；不读 DB、不读管理 Bearer、capability 不进 argv |
 
 ## 旧系统

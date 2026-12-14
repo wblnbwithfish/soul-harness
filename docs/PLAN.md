@@ -385,10 +385,14 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 
 通过标准：外部事件能进入 Daemon 并关联正确 Persona；WebSocket v2 能在权威 Snapshot 之后推送已提交 Event 状态，并支持断线重连后的 Snapshot 校准；不可信来源拿不到权限。
 
-**当前进度：** ADR-002（内部 Event 通知）与 ADR-003（WebSocket Hybrid）已经批准。内部通知机制（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已实现并通过独立审查，代码合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见 [`docs/reviews/CA-OPEN-01-P2-ACCEPTANCE.md`](reviews/CA-OPEN-01-P2-ACCEPTANCE.md) §5）。WS v2 **服务端**（E1–E7）已实现，各批独立审查 PASS，Owner 整批验收已签署（2026-12-10，PASS；[验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)）；**CA-OPEN-15 仍 OPEN**，关闭待真实客户端端到端。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01 状态修复（PR #68）；各批独立审查 PASS，Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解；[验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)）；**CA-OPEN-16 仍 OPEN，关闭待 Owner 裁决**。RUNNING 的 `eventIngress=available_adapter_http`（status 与 `daemon_running` 日志一致）；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`。P2 整阶段未完成：剩余 SH-011 Studio、SH-012 集成验收。不得把内部通知、v2 服务端或 SH-010 的验收写成 P2 整阶段完成。
+**当前进度：** ADR-002（内部 Event 通知）与 ADR-003（WebSocket Hybrid）已经批准。内部通知机制（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已实现并通过独立审查，代码合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见 [`docs/reviews/CA-OPEN-01-P2-ACCEPTANCE.md`](reviews/CA-OPEN-01-P2-ACCEPTANCE.md) §5）。WS v2 **服务端**（E1–E7）已实现，各批独立审查 PASS，Owner 整批验收已签署（2026-12-10，PASS；[验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；证据链＝CA-OPEN-15 服务端验收＋SH-011 Studio 验收＋真实 Daemon E2E；[服务端验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01 状态修复（PR #68）；各批独立审查 PASS，Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解；[验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性，[SH-010 验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。RUNNING 的 `eventIngress=available_adapter_http`（status 与 `daemon_running` 日志一致）；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`。SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项＝E2E 四场景限制/既有 flake/CSP/ajv 卫生）。P2 整阶段未完成：**仅剩 SH-012 集成验收**。不得把内部通知、v2 服务端、SH-010 或 SH-011 的验收写成 P2 整阶段完成。
 
 
-### CA-OPEN-16 — Adapter 身份与入站传输（已确认决议）
+### CA-OPEN-15 — WebSocket 状态同步（CLOSED）
+
+**状态：CLOSED（2026-12-14，Owner 委托）。** 证据链：WS v2 服务端 E1–E7 已验收（2026-12-10 PASS，[验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)）；SH-011 Studio 真实客户端 E2E 已验收（2026-12-14 PASS，含首帧 auth、分页 Snapshot、H+C6、live Push、重连/丢旧、stale/too_large，以及 F-01R wire `scope.terminalItems` 对齐＋出站 schema 校验；[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）。关闭不等于 P2 整阶段完成。
+
+### CA-OPEN-16 — Adapter 身份与入站传输（CLOSED 2026-12-14）
 
 **【已确认决议】** Owner 于 2026-12-10 确认 A 框架：
 
@@ -399,7 +403,7 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 - `receivedAt` 只由 Ingress 生成；归一化 `soul.stimulus.v1` 供 Runtime 消费。
 - Daemon 只做传输与授权，不承载认知；事件进入现有进程内 Ingress。
 
-完整设计、分批与测试矩阵见 [`docs/P2-SH010-ADAPTER-PLAN.md`](P2-SH010-ADAPTER-PLAN.md)。E1–E6 已按该决议实现（PR #58–#65），F-01 为状态修复（PR #68）；Owner 验收已签署（2026-12-11，PASS）；**CA-OPEN-16 仍 OPEN**。该决议不改变 SH-009 的冻结结论；CA-OPEN-16 之外的新信任模型须重新上报。
+完整设计、分批与测试矩阵见 [`docs/P2-SH010-ADAPTER-PLAN.md`](P2-SH010-ADAPTER-PLAN.md)。E1–E6 已按该决议实现（PR #58–#65），F-01 为状态修复（PR #68）；Owner 验收已签署（2026-12-11，PASS）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性）**。该决议不改变 SH-009 的冻结结论；CA-OPEN-16 之外的新信任模型须重新上报。
 
 ### CA-OPEN-17 — 浏览器凭证 bootstrap / 短时凭证交换（登记，未裁决）
 
@@ -586,8 +590,8 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-008D D4 | 集成与文档收尾 | **已完成，独立复审与整批验收通过（D4 `8c10f39`，D4.R1 `4f290e8`）。** 把 Recovery / Scheduler 纳入 consumer-check 的编译期与构建产物运行期验证（含同 Store lease 双向互斥、stop 完成前 lease 不提前释放），并同步 PLAN、RUNTIME-LIFECYCLE 与 runtime README。Daemon 装配已由 SH-008E 的 E1–E5、AUDIT-001、E6 实施/合并；SH-008E 整批仍等待最终独立验收签署 |
 | SH-008E | Daemon 装配 | **E1–E5、AUDIT-001、E6 已实施/合并；整批等待最终独立验收签署。** Persona Recovery、Runtime Recovery、Ingress、Scheduler 已接入 `apps/soul-daemon` 的 `RECOVERING` / `READY`。Scheduler 仍使用空 Handler Map，不派发任务。它不是 SH-009，也不等于 SH-008 整批验收 |
 | SH-009 | 实现本地 API 与 WebSocket | **E1–E4、E5.P0、E5A 已分别完成并通过独立复审；E5B 文档同步已提交，等待独立复审；整批尚未验收。** 已实现本地 HTTP/WebSocket/Health、Bearer Token、Persona 管理与状态查询。管理 API 不是外部 Stimulus transport |
-| SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 仍 OPEN**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
-| SH-011 | 实现 Soul Studio 最小界面 | 未开始 |
+| SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14）**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
+| SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决）；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | 未开始 |
 
 ### SH-008 代码、审查与验收
