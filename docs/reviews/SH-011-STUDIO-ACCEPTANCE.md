@@ -8,7 +8,7 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 代码 | E1 `#71`、E3 `#72`、E4 `#73`、E5a `#74` 已合并；E5b 本 PR | PR 与 CI |
+| 代码 | E1 `#71`、E3 `#72`、E4 `#73`、E5a `#74`、E5b `#75`、F-01R `#76` 已合并 | PR 与 CI |
 | 审查 | 各批按交付检查 PASS；GitHub PR 未记录独立 review | 本记录与 PR |
 | Owner 签署 | **待签署** | 下方签署表 |
 
@@ -24,7 +24,8 @@
 - 断线重连、有界退避、1013 降级、旧状态丢弃；
 - 有界 pending、固定错误文案；
 - Playwright 真实 Daemon E2E 基础设施与核心矩阵；
-- 单元/组件矩阵（reducer、controller、Personas/Events 空态与错误态）。
+- 单元/组件矩阵（reducer、controller、Personas/Events 空态与错误态）；
+- F-01R：`event_snapshot.scope` 与 contracts 对齐（`terminalItems`，actual 语义）＋出站 schema 校验（测试级）。
 
 不包含：
 
@@ -42,7 +43,8 @@
 | E3 | `#72` | 已合并 | PASS（按批次交付检查） |
 | E4 | `#73` | 已合并 | PASS（按批次交付检查） |
 | E5a | `#74` | 已合并 | PASS（按批次交付检查） |
-| E5b | 本 PR | 待合并 | 待 Owner 合并与签署 |
+| E5b | `#75` | 已合并 | PASS（按批次交付检查） |
+| F-01R | `#76` | 已合并 | PASS（按批次交付检查） |
 
 说明：GitHub PR 页面未记录独立 review 事件；“PASS”指批次交付检查通过，不替代 Owner 签署。
 
@@ -83,11 +85,16 @@
 
 `SOUL_NOTIFICATION_V2_*` / `SOUL_NOTIFICATION_PROJECTION_*` 可调容量，但不能从 API 稳定制造乱序/gap/慢客户端；因此不把限制写成已完成。
 
+### 保留项
+
+- **Ajv 卫生**：Ajv 仅在 contracts 测试与 Daemon 出站校验测试中复用 contracts 的 devDependency；Daemon runtime 未新增 Ajv 依赖，未加入运行时出站校验；后续保持 test-only。
+- **CSP**：本批未设置或验证 CSP；生产托管与 CSP 头不在 SH-011 范围内，后续批次处理。
+
 ## 6. CA-OPEN 边界
 
 | 事项 | 状态 |
 |---|---|
-| CA-OPEN-15 真实客户端端到端 | 主证据指向本 E2E；**不自行关闭**，待 Owner 独立验收 |
+| CA-OPEN-15 真实客户端端到端 | 主证据指向本 E2E；wire conform（F-01R）；**不自行关闭**，待 Owner 独立验收 |
 | CA-OPEN-16 status/event 可见性 | 由 SH-010 ＋ F-01 承担；Studio 只补 status/event 可见性，**不单独关闭** |
 | CA-OPEN-17 bootstrap/Cookie | 未裁决；本批不实施 |
 
