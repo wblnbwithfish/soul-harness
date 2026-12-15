@@ -1,9 +1,8 @@
 ﻿import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { Ajv } from 'ajv';
 import { wsV2EventSnapshotSchema } from '@soul-harness/contracts';
 import type {
   AdapterId,
@@ -51,20 +50,9 @@ const noop = { debug() {}, info() {}, warn() {}, error() {} };
 const timers = { setTimeout: () => 0, clearTimeout: () => {} };
 const verifier: ApiTokenVerifier = { verify: (candidate) => candidate === TOKEN };
 /**
- * Test-only reuse of the contracts package's Ajv devDependency. This does not
- * add an Ajv/runtime dependency to the daemon.
+ * Ajv is an explicit daemon test devDependency (not a runtime dependency).
+ * The real event_snapshot wire is validated against the contracts schema.
  */
-interface AjvValidator {
-  (data: unknown): boolean;
-  errors?: unknown;
-}
-type AjvConstructor = new (options?: Record<string, unknown>) => {
-  compile(schema: unknown): AjvValidator;
-};
-const contractsRequire = createRequire(
-  fileURLToPath(new globalThis.URL('../../../packages/contracts/package.json', import.meta.url)),
-);
-const Ajv = contractsRequire('ajv') as AjvConstructor;
 
 const stores: Store[] = [];
 const dirs: string[] = [];

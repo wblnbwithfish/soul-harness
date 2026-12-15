@@ -164,7 +164,10 @@ describe('sessions are persona-scoped', () => {
 
     expect(repos(store).sessions.getById({ personaId: A, id: SESSION_B })).toBeNull();
     expect(repos(store).sessions.getById({ personaId: B, id: SESSION_B })?.personaId).toBe(B);
-  });
+    // Reproduced as a 5 s timeout in a full-repo run: the fresh SQLite
+    // fixture open/seed can be starved on a loaded runner. Normally well under
+    // one second; assertions and persona-scope semantics are unchanged.
+  }, 30_000);
 
   it('A cannot close B, and B still closes its own session', () => {
     const store = openFixture();

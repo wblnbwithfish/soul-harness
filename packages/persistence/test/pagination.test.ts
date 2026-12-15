@@ -159,7 +159,10 @@ describe('personas.listPage', () => {
     expect(idsOf(rows)).toStrictEqual(IDS);
     // Fewer rows than the limit is the end-of-scan signal.
     expect(rows.length).toBeLessThan(50);
-  });
+    // Observed >5 s in a loaded full-repo run while opening/seeding the
+    // SQLite pair; normally well under one second. No pagination assertion
+    // or production behavior changes.
+  }, 30_000);
 
   it('A2 stops after a full page by returning an empty page', () => {
     const { a } = openPair();

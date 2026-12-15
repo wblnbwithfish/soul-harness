@@ -51,19 +51,26 @@ describe('transaction control is unreachable from a callback', () => {
     '-- line comment\nROLLBACK',
   ];
 
-  it.each(controlStatements)('rejects %j', (sql) => {
-    const store = openMigratedStore();
+  it.each(controlStatements)(
+    'rejects %j',
+    (sql) => {
+      const store = openMigratedStore();
 
-    expect(
-      codeOf(() =>
-        withWrite(store, (tx) => {
-          tx.prepare(sql);
-        }),
-      ),
-    ).toBe('statement_blocked');
+      expect(
+        codeOf(() =>
+          withWrite(store, (tx) => {
+            tx.prepare(sql);
+          }),
+        ),
+      ).toBe('statement_blocked');
 
-    expect(countRows(store, 'personas')).toBe(0);
-  });
+      expect(countRows(store, 'personas')).toBe(0);
+      // A loaded full-repo run can starve the fresh SQLite open/write path past
+      // the 5 s default (observed on the COMMIT case); normally tens of ms.
+      // The assertions and transaction semantics are unchanged.
+    },
+    30_000,
+  );
 
   it('rolls back earlier statements in the same transaction', () => {
     const store = openMigratedStore();
