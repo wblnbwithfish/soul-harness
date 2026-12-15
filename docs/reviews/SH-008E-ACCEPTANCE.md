@@ -1,7 +1,7 @@
 # SH-008E Daemon 装配整批验收记录（补签）
 
 - **日期**：2026-12-16
-- **状态**：**待 Owner 签署**
+- **状态**：**已签署（PASS，2026-12-16）**
 - **记录基线**：Gitee `main` `db98fd1c85cac014db1e742e608c03c2ba764b6c`
 - **性质**：补签记录；不修改任何代码、ADR、PLAN、架构文档、Migration 或既有验收/审查记录。
 
@@ -11,9 +11,9 @@
 |---|---|---|
 | 代码 | **已合并**：E1–E6＋AUDIT-001，PR #9–#22 | 历史合并记录与当前 Gitee `main` |
 | 独立审查 | **PASS**：各子批历史复审＋本轮代码级补签复核 | §4、§5 |
-| Owner 验收 | **待签署** | §8，签署表留空 |
+| Owner 验收 | **已签署（PASS，2026-12-16）** | §8 |
 
-> 本记录不把“代码已合并”当成“已验收”；Owner 签署前，SH-008E 整批仍为待验收。
+> 本记录不把“代码已合并”当成“已验收”；Owner 已于 2026-12-16 签署 PASS。
 
 ## 2. 范围
 
@@ -57,7 +57,7 @@
 | 8 | **测试**：§12 中由 Daemon 入口验证的用例；daemon/runtime/根检查绿；真实进程 SIGTERM/SIGKILL/双实例；`scan_query_budget_exceeded` 未覆盖前不算本项通过 | 测试文件核对：`daemon.test.ts`、`recovery.test.ts`、`ready.test.ts`、`ready-failure.test.ts`、`phases.test.ts`、`process.test.ts`、`config.test.ts`；真实进程测试存在；`scan_query_budget_exceeded` 仍未覆盖 | PASS（按既定口径，见证据边界）；不声称 `scan_query_budget_exceeded` 已覆盖 |
 | 9 | **文档**：daemon README 与实现一致；状态/能力/限制明确；不改其他设计文档；O-0 已完成 | PR #21/#22；README 与 phases/status 说明；未把阶段合并写成整批验收 | PASS |
 | 10 | **不夸大**：不声称 HTTP/健康、检查点、Handler 认知、跨进程 lease、运行期监督已完成；不把 `scheduler: running` 写成可派发 | `phases.ts`/`status` 能力字段与测试；`taskDispatch=unavailable_no_handlers`、`eventIngress` 在 SH-008E 当时未接 transport（SH-010 后补） | PASS（保留项见 §6） |
-| 11 | **独立复审**：实施报告≠复审结论；CI 以远端为准，不接受“本地通过”替代 | 子批历史独立复审 PASS；本轮做代码级补签复核；不进行新鲜全量复跑；原始 CI 在 GitHub（已封） | PASS（历史＋本轮静态核验）；Owner 待签署 |
+| 11 | **独立复审**：实施报告≠复审结论；CI 以远端为准，不接受“本地通过”替代 | 子批历史独立复审 PASS；本轮做代码级补签复核；不进行新鲜全量复跑；原始 CI 在 GitHub（已封） | PASS（历史＋本轮静态核验）；Owner 已签署（2026-12-16） |
 
 ## 5. 本轮代码级补签复核
 
@@ -93,7 +93,9 @@
 
 | 角色 | 姓名 | 结论 | 日期 | 备注 |
 |---|---|---|---|---|
-| Owner |  |  |  | **待签署** |
+| Owner | wblnn | PASS | 2026-12-16 | Owner 书面确认；证据边界见 §6（代码级补签复核＋历史子批复审＋后续批次稳定性；无新鲜全量复跑）；保留项照记录 |
 | 验收人 |  |  |  |  |
 
-> 本表留空；不代签、不预填 PASS。
+**本表内容按 Owner 2026-12-16 的书面确认落盘；审查方未自行作出验收决定。**
+
+> 证据边界见 §6：代码级补签复核＋历史子批复审＋后续批次稳定性；无新鲜全量复跑。保留项照记录，不修改。
