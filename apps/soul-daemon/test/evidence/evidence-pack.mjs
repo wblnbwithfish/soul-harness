@@ -30,6 +30,7 @@ function usage() {
       '',
       'Options:',
       '  --out <dir>            required; evidence output directory (prefer outside repo)',
+      '  --batch <label>        evidence batch label (default: SH-012 E1)',
       '  --baseline <sha>       expected HEAD; mismatch is recorded and exits 2',
       '  --command <shell>      add a command (repeatable); overrides default commands',
       '  --with-e2e             add the Studio real-Daemon E2E command',
@@ -48,6 +49,7 @@ function usage() {
 function parseArgs(argv) {
   const options = {
     out: null,
+    batch: 'SH-012 E1',
     baseline: null,
     commands: [],
     withE2e: false,
@@ -64,6 +66,7 @@ function parseArgs(argv) {
       return argv[index];
     };
     if (arg === '--out') options.out = next();
+    else if (arg === '--batch') options.batch = next();
     else if (arg === '--baseline') options.baseline = next();
     else if (arg === '--command') options.commands.push(next());
     else if (arg === '--with-e2e') options.withE2e = true;
@@ -279,7 +282,7 @@ function main() {
   const baselineMatch = options.baseline === null ? null : options.baseline === head;
   const manifest = {
     schema: 'sh012-evidence-pack/v1',
-    batch: 'SH-012 E1',
+    batch: options.batch,
     startedAt,
     finishedAt,
     repository: {
