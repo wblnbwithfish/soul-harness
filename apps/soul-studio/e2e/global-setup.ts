@@ -84,7 +84,7 @@ export default async function globalSetup(): Promise<void> {
       SOUL_TASK_MAX_ATTEMPTS: '3',
       SOUL_TASK_RETRY_BACKOFF_MS: '1000',
       SOUL_NOTIFICATION_V2_PAGE_SIZE: '1',
-      SOUL_NOTIFICATION_V2_MAX_ITEMS_PER_SNAPSHOT: '3',
+      SOUL_NOTIFICATION_V2_MAX_ITEMS_PER_SNAPSHOT: '5',
       SOUL_NOTIFICATION_V2_DISCONNECT_GRACE_MS: '3000',
     },
     stdio: 'ignore',
