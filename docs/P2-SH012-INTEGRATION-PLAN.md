@@ -315,4 +315,35 @@ CLI / Mock Adapter
 - [`docs/architecture/TRUST-BOUNDARIES.md`](architecture/TRUST-BOUNDARIES.md) — 信任边界；
 - [`docs/reviews/`](reviews/) — 已签署验收/审查记录（只读）。
 
+---
+
+## 13. E1 状态注记（2026-12-16）
+
+`【事实】` E1 开工基线为 Gitee `main` `690957225bf715a02e016e94376103d87d6f68a9`。
+
+`【已确认决议】` 前置闭环已由 Owner 完成/确认：
+
+- SH-008E 整批验收：2026-12-16 签署 PASS（PR #4，`docs/reviews/SH-008E-ACCEPTANCE.md`）；
+- SH-009 整批验收：2026-12-16 签署 PASS（PR #4，`docs/reviews/SH-009-ACCEPTANCE.md`）；
+- SH-007B：Owner 选择 **A2**，并入 SH-012，不再单独开验收节点。
+
+`【事实】` E1 的验收基座位于 `apps/soul-daemon/test/evidence/`：
+
+- `evidence-pack.mjs`：记录精确 SHA、porcelain、命令完整输出、token 脱敏与 M8 snapshot；
+- `README.md`：独立复跑流程、M8 `git bundle` 哈希与恢复方式、O-3 结论；
+- E1 运行时的 `--baseline` 固定为上面的开工 SHA。
+
+`【事实】` O-3 的测试侧结论（未改生产 `src`，未把 fixture 放入生产构建）：
+
+- **gap**：可实现。通过公开的 notification subscriber disable/retention/enable/resync 路径触发；E1 fixture 使用现有 `SOUL_NOTIFICATION_PROJECTION_MAX_REORDER=0` 配置，使两条跳过的通知在真实 Daemon 上产生 gap（`projection_invalidation`，reason=`gap`）；
+- **1013**：可实现。32 个已认证 v2 槽位耗尽后，第 33 个 auth 得到 close `1013 server_busy`；E1 用升级节奏避开 HTTP 429，不引入新生产语义。慢读 TCP/backpressure 版本未在 E1 实现；
+- **C6 invalidation**：未找到稳定的纯测试侧外部触发；需要生产 fault seam 或内部状态注入，停止上报，列入 Owner 决策；
+- **notification_unavailable**：未找到健康的公开 API 触发；需要生产 fault seam 或人工 DB 破坏，停止上报，列入 Owner 决策。
+
+`【本次建议】` E1 完成后停止，等待独立审查与 Owner 验收；不得把 E1 基座/两个可实现 fixture 写成 E2 授权，也不得把 C6/unavailable 写成已覆盖。C6/unavailable 的后续路线由 Owner 决定（接受既有 reducer/controller 证据、另批授权生产 fault seam，或记非目标/限制）。
+
+`【事实】` 本 E1 不修改生产 `src`、contracts/runtime/persistence 语义、Migration、已签署记录、ADR；不 auto-merge。
+
+---
+
 > 本文结束。**再次声明：这不是 SH-012 的实施授权，也不替 Owner 决定 §3 的前置选项。**
