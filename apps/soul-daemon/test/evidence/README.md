@@ -27,8 +27,9 @@ Run from the repository root:
 
 ```powershell
 node apps/soul-daemon/test/evidence/evidence-pack.mjs `
-  --out F:\6\sh012-e1-evidence `
-  --baseline 690957225bf715a02e016e94376103d87d6f68a9 `
+  --out F:\6\sh012-e2-evidence `
+  --batch "SH-012 E2" `
+  --baseline 199517d48e59f49e46fcfb6bee3ac137512a6d21 `
   --with-e2e
 ```
 
@@ -44,7 +45,8 @@ show up in `git status --porcelain`. The pack records:
   `git bundle verify` output.
 
 Default commands are `pnpm run check`; `--with-e2e` appends
-`pnpm --filter @soul-harness/soul-studio run test:e2e`. `--command` can replace
+`pnpm --filter @soul-harness/soul-studio run test:e2e`. `--batch` labels the
+manifest (default `SH-012 E1`; E2 used `SH-012 E2`). `--command` can replace
 the defaults, and `--no-bundle` skips the snapshot.
 
 ### Token redaction

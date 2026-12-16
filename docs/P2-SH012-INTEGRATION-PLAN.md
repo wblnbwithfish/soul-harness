@@ -172,10 +172,12 @@ CLI / Mock Adapter
 
 | 场景 | 当前证据 | `【本次建议】` SH-012 处置 | 状态 |
 |---|---|---|---|
-| gap → 单 Persona 暂停 → 局部 Pull | SH-011 reducer/controller 单测 | **P2 核心语义**；建议 SH-012 必须补真实 Daemon E2E；若没有 test-only fault fixture，须由 Owner 决定“接受既有单测证据并记录限制”或“授权测试级 fixture”；不得改生产语义 | `【Owner 待定】` |
-| C6 invalidation（membership_inconsistent / stale_boundary） | SH-011 reducer 单测 | 同上；必须明确是 SH-012 必测还是接受限制 | `【Owner 待定】` |
-| 1013 慢客户端 → 暂停/退避重连 | SH-011 controller 单测 | 建议至少一次真实 Daemon 1013/退避集成证据；若无既有旋钮且 Owner 不授权 test-only fixture，列为 SH-012 非目标并保留限制 | `【Owner 待定】` |
-| `notification_unavailable` | SH-011 reducer 单测 | 与 1013 同类：建议补测试级故障路径；否则列为非目标/保留项 | `【Owner 待定】` |
+| gap → 单 Persona 暂停 → 局部 Pull | SH-011 reducer/controller 单测 | **P2 核心语义**；E1 已用公开管理/保留路径实现真实 Daemon gap fixture，见 E1 状态注记 | `【已确认决议】E1 已实现测试侧触发` |
+| C6 invalidation（membership_inconsistent / stale_boundary） | SH-011 reducer 单测 | 接受既有 reducer/controller 证据并记录为限制；不新增生产 fault seam | `【已确认决议】Owner 2026-12-16：接受限制` |
+| 1013 慢客户端 → 暂停/退避重连 | SH-011 controller 单测 | E1 已用 32-slot exhaustion 覆盖真实 Daemon 1013 close-code 路径；慢读 TCP/backpressure 版本列非目标 | `【已确认决议】Owner 2026-12-16：慢读 1013 非目标` |
+| `notification_unavailable` | SH-011 reducer 单测 | 接受既有 reducer/controller 证据并记录为限制；不新增生产 fault seam | `【已确认决议】Owner 2026-12-16：接受限制` |
+
+`【已确认决议】Owner 2026-12-16`：C6 invalidation 与 `notification_unavailable` 接受既有 reducer/controller 证据并记录为限制；慢读客户端 TCP/backpressure 版本的 1013 为 SH-012 非目标。E1 的 test-only gap 与 32-slot 1013 close-code fixture 保留。
 
 `【本次建议】` 严禁为了“补齐 E2E”修改 Daemon 生产语义；若必须修改生产源码才能触发，停止并按真实缺陷/新批次上报。测试级 fixture 是否允许、放在哪个包、是否可进入生产构建，必须由 Owner 明确授权。
 
@@ -267,9 +269,9 @@ CLI / Mock Adapter
 |---|---|---|---|
 | **O-1** | SH-008E、SH-009 整批验收如何前置 | A：先分别补签；B：并入 SH-012；C：混合（见 §3） | `【Owner 待定】` |
 | **O-2** | SH-007B 是否单列 | A1 单列；A2 并入 SH-012；B 全部合并（见 §3.3） | `【Owner 待定】` |
-| **O-3** | E5b 四场景是否必须在 SH-012 用真实 Daemon 补证 | 逐项：必须/接受既有单测并记录限制/非目标；是否允许 test-only fixture | `【Owner 待定】` |
+| **O-3** | E5b 四场景是否必须在 SH-012 用真实 Daemon 补证 | C6/unavailable 接受既有证据并记录限制；慢读 1013 为非目标；gap/1013 close-code 已由 E1 test-only fixture 覆盖 | `【已确认决议】Owner 2026-12-16` |
 | **O-4** | CSP、生产托管、CA-OPEN-17 的边界 | 建议均不作 SH-012 默认目标；保持未关闭/未裁决 | `【Owner 待定】` |
-| **O-5** | SH-012 独立审查/复跑人和验收记录形式 | 需 Owner 指定；证据口径见 §7 | `【Owner 待定】` |
+| **O-5** | SH-012 独立审查/复跑人和验收记录形式 | **A**：self-reported E2E＋代码级核验＋证据包（补 E1 漏项） | `【已确认决议】Owner 2026-12-16：A` |
 | **O-6** | STAB-01 是否合并后再冻结基线 | 实际 `main=1e20c5a`；若期望 STAB 合并态，先合并并更新 SHA | `【Owner 待定】` |
 | **O-7** | E1…En 的实施授权 | 本文不是实施授权；每批须单独授权 | `【Owner 待定】` |
 
@@ -343,6 +345,29 @@ CLI / Mock Adapter
 `【本次建议】` E1 完成后停止，等待独立审查与 Owner 验收；不得把 E1 基座/两个可实现 fixture 写成 E2 授权，也不得把 C6/unavailable 写成已覆盖。C6/unavailable 的后续路线由 Owner 决定（接受既有 reducer/controller 证据、另批授权生产 fault seam，或记非目标/限制）。
 
 `【事实】` 本 E1 不修改生产 `src`、contracts/runtime/persistence 语义、Migration、已签署记录、ADR；不 auto-merge。
+
+---
+
+## 14. E2 状态注记（2026-12-16）
+
+`【事实】` E2 开工基线为 Gitee `main` `199517d48e59f49e46fcfb6bee3ac137512a6d21`。
+
+`【已确认决议】` Owner 2026-12-16 落盘：
+
+- O-5 = **A**：SH-012 采用 self-reported E2E＋代码级核验＋证据包，补 E1 漏项；
+- O-3／§6.1：C6 invalidation 与 `notification_unavailable` **接受限制**；慢读客户端 1013 **为非目标**；E1 的 gap／32-slot 1013 close-code fixture 保留。
+
+`【事实】` E2 实现与真实 E2E（仅测试侧）：
+
+- **M2**：`apps/soul-studio/e2e/e2-persona-independence.spec.ts` 的 M2 测试。Studio UI 创建 Persona 后列表/详情可见；真实 Daemon HTTP 完成 list/get、start/suspend/resume/stop 合法转换、未知/非法输入固定错误；status 保持 `taskDispatch=unavailable_no_handlers`、`scheduler.dispatchesTasks=false`。
+- **M4**：同一 spec 的 M4 测试。关闭真实 Studio context 后，真实 Daemon 仍为 RUNNING（pid 不变），独立真实 WS v2 probe 继续完成 Pull/Snapshot，HTTP probe 继续 200；重开 Studio 重新 auth/Snapshot。
+- **M5**：`apps/soul-daemon/test/e2-m5-untrusted.test.ts` 使用真实 Daemon。无/错管理 Token→401；无/错 capability→401；越权 persona/source→403；Host/Origin→403；WS 首帧 auth 拒绝；管理 Bearer 与 Adapter capability 隔离；日志/URL 不含 token。
+- **证据包**：复用 `apps/soul-daemon/test/evidence/evidence-pack.mjs`，使用 `--batch "SH-012 E2"`、`--baseline 199517d48e59...`；真实 E2E 结果为本地 self-reported，不冒充独立 CI。
+- **本地自报（2026-12-16）**：`pnpm run check` exit 0；Studio Playwright E2E 4 passed；M5 真实 Daemon 测试 1 passed；evidence-pack 的两条命令均 exit 0，M8 snapshot verify exit 0。
+
+`【事实】` M2/M4/M5 均使用真实 Daemon/真实 Studio/真实协议 probe；不 mock 协议，不直接改 SQLite 造状态；trace/screenshot/video 关闭、`preserveOutput=never`、临时 state teardown。
+
+`【本次建议】` E2 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E3。E2 的 diff 仅 `apps/soul-daemon/test/**`、`apps/soul-studio/e2e/**` 与本计划的状态/决议注记；未改生产 `src`、contracts/runtime/persistence 语义、Migration、已签署记录、ADR；不 auto-merge。
 
 ---
 
