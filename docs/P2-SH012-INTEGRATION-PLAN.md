@@ -371,4 +371,29 @@ CLI / Mock Adapter
 
 ---
 
+---
+
+## 16. F-02 注记（2026-12-16）
+
+`【事实】` F-02 开工基线为 Gitee `main` `3666d206027a5dcebe2b24938e957170bfd4dd3e`；E3 未合并，main 未动。
+
+`【事实】` E3 M6 在真实 Daemon 上发现审计缺陷：`apps/soul-daemon/src/api/routes/stimuli.ts` 调用的 `adapter_stimulus_accepted` / `adapter_stimulus_denied` 未进入 logger 白名单，真实日志输出为 `invalid_event`；`adapterId` 与 `source` 被无条件写成 `[redacted]`；`duplicate` 字段被丢弃。根因是 SH-010 的 Adapter registry 落地后，logger 的审计事件/字段/脱敏边界没有同步更新，而不是审计调用本身缺失。
+
+`【事实】` F-02 仅修改 logger 审计边界：
+
+- `ALLOWED_EVENTS` 增加 `adapter_stimulus_accepted`、`adapter_stimulus_denied`；
+- `sanitizeRecord` 对 `adapterId` / `source` 改用 contracts 的 `isAdapterId` / `isSourceId` 校验：匹配才记录原值，非法形状仍为 `[redacted]`；废除“registry 不存在所以无条件 redact”的旧前提；
+- `ALLOWED_LOG_KEYS` 增加 `duplicate`；
+- `ALLOWED_REASONS` 增加 `unauthorized`、`invalid_stimulus`、`forbidden_scope`、`ingress_rejected`、`backpressure`（`rate_limited` 原已存在）。
+
+`【事实】` 新增真实 logger 测试 `apps/soul-daemon/test/logger-stimulus-audit.test.ts`：`createLogger`＋捕获 sink，走真实 sanitize 路径；断言 accepted/denied 事件名、`adapterId`/`source` 原值、`reason`、`duplicate`；并断言 token/正文/capability/secret/error stack 仍不可见，非法形状 adapterId/source 仍为 `[redacted]`。
+
+`【事实】` SH-010 已签署记录中关于 stimulus 审计的声称不完整；F-02 修复该缺陷，但按 F-01R 先例不改动 SH-010 的历史签署记录。E3 尚需在 F-02 合并后恢复验证，不能把 F-02 当作 E3 已完成。
+
+`【事实】` F-02 本地自报（2026-12-16）：`pnpm run check` exit 0；新增真实 logger 审计测试 2 passed，既有 logger 测试全部通过；未改已签署记录。
+
+`【本次建议】` F-02 完成后停止，等待独立审查与 Owner 验收；不得据此宣称 E3 或 SH-012 完成，也不得扩大修改到 logger 以外的生产代码。
+
+---
+
 > 本文结束。**再次声明：这不是 SH-012 的实施授权，也不替 Owner 决定 §3 的前置选项。**
