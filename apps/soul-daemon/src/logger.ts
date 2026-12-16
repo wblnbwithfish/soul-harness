@@ -13,9 +13,10 @@
  * are redacted too.
  *
  * A matching name is not enough for a value that can come from outside the
- * process. `source` and `adapterId` stay redacted until the adapter registry
- * exists — a shape check is not that registry. `adapterEventRef` is written
- * only as a short hash. `reason` and `code` must be fixed operational codes.
+ * process. `source` and `adapterId` are recorded only when their values pass
+ * the contracts validators; otherwise they stay redacted. `adapterEventRef` is
+ * written only as a short hash. `reason` and `code` must be fixed operational
+ * codes.
  * `event` must be one of the events this process actually emits; a lookalike
  * such as a forged `daemon_stopped` variant is replaced with `invalid_event`
  * and the original text is dropped. Every other string has to match the rule
@@ -30,6 +31,8 @@
  */
 
 import { createHash } from 'node:crypto';
+
+import { isAdapterId, isSourceId } from '@soul-harness/contracts';
 
 import type { LogLevel } from './config.js';
 
@@ -76,6 +79,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'dataDir',
   'databaseFile',
   'drained',
+  'duplicate',
   'attemptsDeleted',
   'epoch',
   'error',
@@ -164,6 +168,8 @@ const MAX_ARRAY = 20;
  * Kept here, not imported, so a caller cannot widen the set by passing a string.
  */
 const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
+  'adapter_stimulus_accepted',
+  'adapter_stimulus_denied',
   'boot_aborted',
   'boot_failed',
   'boot_started',
@@ -441,7 +447,7 @@ const ENUM_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['unit', new Set(['U1', 'U2', 'U3', 'U4', 'U4b', 'U5a', 'U5r', 'U6c', 'U6n', 'U6u'])],
 ]);
 
-/** Same shapes as the contracts patterns. Duplicated so this file does not import them. */
+/** Narrow shapes kept local for fields not covered by the authoritative adapter/source validators. */
 const ID_PATTERNS: ReadonlyMap<string, RegExp> = new Map([
   ['bootId', /^[A-Za-z0-9._:-]{1,64}$/u],
   ['eventId', /^evt_[0-9A-HJKMNP-TV-Z]{26}$/u],
@@ -557,9 +563,12 @@ function sanitizeRecord(record: Record<string, unknown>, depth: number): Record<
       // publish a secret that was placed in the key.
       continue;
     }
-    if (key === 'source' || key === 'adapterId') {
-      // No adapter registry is implemented. A pattern match is not registration.
-      result[key] = REDACTED;
+    if (key === 'adapterId') {
+      result[key] = typeof value === 'string' && isAdapterId(value) ? value : REDACTED;
+      continue;
+    }
+    if (key === 'source') {
+      result[key] = typeof value === 'string' && isSourceId(value) ? value : REDACTED;
       continue;
     }
     if (key === 'adapterEventRef') {
@@ -594,10 +603,13 @@ const ALLOWED_REASONS: ReadonlySet<string> = new Set([
   'archive_state_present',
   'archive_unavailable',
   'auth_failed',
+  'backpressure',
   'buffer_lost',
   'concurrent_modification',
   'explicit env config, no fallbacks',
   'in-process ingress only; no transport and no external input',
+  'ingress_rejected',
+  'invalid_stimulus',
   'invalid_task_row',
   'loopback API/WebSocket not implemented',
   'no health transport; status is available in-process only',
@@ -617,9 +629,11 @@ const ALLOWED_REASONS: ReadonlySet<string> = new Set([
   'runtime_not_implemented',
   'scan_query_budget_exceeded',
   'schema_invalid',
+  'forbidden_scope',
   'startup_failed',
   'stop_requested',
   'ttl_expired',
+  'unauthorized',
   'unexpected_event_status',
   'untrusted_source',
   'atomic, data-dir scoped, owner-checked release',

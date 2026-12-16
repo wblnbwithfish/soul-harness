@@ -162,7 +162,7 @@ describe('structured logging', () => {
     expect(record.error).toBe('[redacted]');
   });
 
-  it('does not log an external source, a raw adapter ref, or a free-text reason or event', () => {
+  it('logs controlled adapter/source values but not a raw adapter ref or free-text reason/event', () => {
     const { lines, logger } = capture();
     const source = 'minecraft.chat';
     const adapterId = 'minecraft';
@@ -182,15 +182,15 @@ describe('structured logging', () => {
     const first = JSON.parse(lines[0] as string) as Record<string, unknown>;
     const second = JSON.parse(lines[1] as string) as Record<string, unknown>;
     expect(first['event']).toBe('invalid_event');
-    expect(first['source']).toBe('[redacted]');
-    expect(first['adapterId']).toBe('[redacted]');
+    expect(first['source']).toBe(source);
+    expect(first['adapterId']).toBe(adapterId);
     expect(first['reason']).toBe('[redacted]');
     expect(first['phase']).toBe('RUNNING');
     expect(first['adapterEventRef']).toMatch(/^ref_[0-9a-f]{16}$/u);
     expect(second).toMatchObject({ event: 'phase_entered', reason: 'probe_budget_exceeded' });
     const text = lines.join('\n');
-    expect(text).not.toContain(source);
-    expect(text).not.toContain(adapterId);
+    expect(text).toContain(source);
+    expect(text).toContain(adapterId);
     expect(text).not.toContain(ref);
     expect(text).not.toContain('amber-otter');
 
