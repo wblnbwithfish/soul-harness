@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Soul Harness 2.0 — independent cognitive runtime (monorepo root).",
   "packageManager": "pnpm@11.7.0",
   "engines": {

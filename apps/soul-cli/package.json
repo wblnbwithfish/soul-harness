@@ -2,7 +2,7 @@
   "name": "@soul-harness/soul-cli",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Soul Harness CLI: minimal adapter send over the external stimulus transport. No database, no management Bearer.",
   "type": "module",
   "engines": {

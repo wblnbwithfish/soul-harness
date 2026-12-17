@@ -2,7 +2,7 @@
   "name": "@soul-harness/runtime",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Soul Harness runtime. SH-008A allocates identifiers. SH-008B manages in-process persona lifecycle. SH-008C accepts stimuli through an in-process P1 ingress. No scheduler, checkpoint orchestration, or HTTP.",
   "type": "module",
   "engines": {
