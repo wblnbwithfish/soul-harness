@@ -63,4 +63,4 @@
 | 日期 | 变更 | 影响 |
 |---|---|---|
 | 2026-12-18 | 初始梳理 | P2 扩展点：Adapter 管理 / Stimulus / WS v2 / Studio |
-| 2026-12-18 | 准确性修正 | `issueCapability` 为测试 helper，改以管理路由 issue/rotate/revoke 表述 |
+| 2026-12-18 | 准确性修正 | `issueCapability` 为测试 helper；capability 签发走管理路由；绑定为 sources[]/personaIds[]；TTL 默认/上限 30d 可更短；外部格式 `soul.stimulus.input.v1`；capabilityId 位于 `adapter` 下 |
