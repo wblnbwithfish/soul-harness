@@ -473,7 +473,7 @@ Fastify 的 404/405 统一收敛为 `not_found` 404；不返回框架默认错�
   - 无 Origin 的非浏览器客户端允许，但仍须 Token。
 - CORS：
   - 只对 allowlist Origin 返回 `Access-Control-Allow-Origin` 精确值；
-  - 允许方法 `GET, POST, OPTIONS`；
+  - 允许方法 `GET, POST, OPTIONS, DELETE`；
   - 允许头 `Authorization, Content-Type`；
   - 不允许 credentials / `*`；
   - `Vary: Origin`；
