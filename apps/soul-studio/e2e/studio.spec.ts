@@ -182,7 +182,7 @@ test('real daemon first-frame auth, paged Snapshot, H+C6 and live push', async (
 
     // Create enough extra active Events to exceed the test snapshot limit
     // regardless of whether E3 ran before this spec.
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < 6; index += 1) {
       await createStimulus(`e2e-protocol-too-large-${index}`);
     }
     probe.messages.length = 0;

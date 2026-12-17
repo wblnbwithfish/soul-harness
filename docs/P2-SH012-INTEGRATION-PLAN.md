@@ -155,7 +155,7 @@ CLI / Mock Adapter
 
 - **M1**：使用 `soul-cli adapter send` 与 Mock Adapter 两条入站路径；Adapter 只授权指定 `source`/`personaId`；事件进入 Ingress 后通过 HTTP Event Read 查询元数据；WS v2 在 Snapshot 后推送 `event_status`；Studio 的 Overview/Personas/Events 显示一致。不得通过 Studio 读 DB 或 Archive。
 - **M2**：Persona 生命周期只做既有 P1 API 支持的 create/start/suspend/resume/stop；不引入认知 Handler、不把 `scheduler: running` 写成可派发任务。
-- **M3**：重启前要有：已创建 Persona、已提交事件、已收到通知/WS 状态、Studio 已校准；重启后检查数据仍在、恢复幂等、重连新 Snapshot；检查锁/Store 释放。不得通过直接修改 SQLite 制造恢复状态。
+- **M3**：重启前要有：已创建 Persona、已提交事件、已收到通知/WS 状态、Studio 已校准；重启后检查数据仍在、恢复幂等、重连新 Snapshot；检查锁/Store 释放。不得通过直接修改 SQLite 制造恢复状态。范围修正（Owner 2026-12-18 选项 3）：`running` 任务 attempt 不变的恢复归 SH-008E 已验收 seeded 证据（`recovery.test.ts`＋`seedRunningTask`），不在 SH-012 真实造态范围；理由：P1 冻结设计无公开任务创建（`taskDispatch=unavailable_no_handlers`）。SH-008E 已签署记录不改。
 - **M4**：关闭 Studio 后，用一个独立的真实 WS v2 probe 或 HTTP 客户端继续验证 Daemon；重新打开 Studio 后应重新 auth/Snapshot。
 - **M5**：管理 Bearer 与 Adapter capability 不能互换；未授权 capability 不得到 202；错误响应不应回显 token 或正文；Host/Origin 与 WS 首帧鉴权分别覆盖。
 - **M6**：去重用同一个 capability + 同一 adapterEventRef；限流需读取既有 Adapter 配置/行为，不以修改生产配置绕过；审计只检查固定字段，不把正文写入日志。
@@ -274,6 +274,7 @@ CLI / Mock Adapter
 | **O-5** | SH-012 独立审查/复跑人和验收记录形式 | **A**：self-reported E2E＋代码级核验＋证据包（补 E1 漏项） | `【已确认决议】Owner 2026-12-16：A` |
 | **O-6** | STAB-01 是否合并后再冻结基线 | 实际 `main=1e20c5a`；若期望 STAB 合并态，先合并并更新 SHA | `【Owner 待定】` |
 | **O-7** | E1…En 的实施授权 | 本文不是实施授权；每批须单独授权 | `【Owner 待定】` |
+| **O-8** | M3 `running` 任务恢复是否在 SH-012 真实造态 | 归 SH-008E 已验收 seeded 证据（`recovery.test.ts`＋`seedRunningTask`）；E5 只覆盖可经真实生命周期造态的 SIGTERM/SIGKILL、Persona、活跃事件、持久化、重连 | `【已确认决议】Owner 2026-12-18：选项 3` |
 
 `【本次建议】` 先把 O-1/O-2/O-3/O-6 落盘，再授权 E1；在此之前不启动实现。
 
@@ -383,7 +384,7 @@ CLI / Mock Adapter
 
 `【事实】` E3 仅改测试侧 `apps/soul-daemon/test/**`、`apps/soul-studio/e2e/**`、`apps/soul-cli/test/**` 与本节状态注记；未改生产 `src`、contracts/runtime/persistence/adapter-sdk、Migration、已签署记录、ADR；不直接改 SQLite 造状态；不 mock 协议；trace/screenshot/video 关闭、`preserveOutput=never`、临时 state 与子进程均清理。
 
-`【事实】` E3 本地自报（2026-12-16）：`pnpm run check` exit 0；Studio Playwright E2E 5 passed（含 E3 M1 1 条）；E3 M6 真实 Daemon 测试 2 passed；复用 evidence-pack：`--out F:\6\sh012-e3-evidence-v2 --batch "SH-012 E3" --with-e2e`，check 与 E2E 两条命令均 exit 0；M8 snapshot SHA256 `468194c154d92ca85453f8d9783cc363981b3430ea6089f8390e8821c74e6c89`，verify exit 0，脱敏替换 0。
+`【事实】` E3 本地自报（2026-12-16）：`pnpm run check` exit 0；Studio Playwright E2E 5 passed（含 E3 M1 1 条）；E3 M6 真实 Daemon 测试 2 passed；复用 evidence-pack：`--out F:\6\sh012-artifacts\sh012-e3-evidence-v2 --batch "SH-012 E3" --with-e2e`，check 与 E2E 两条命令均 exit 0；M8 snapshot SHA256 `468194c154d92ca85453f8d9783cc363981b3430ea6089f8390e8821c74e6c89`，verify exit 0，脱敏替换 0。
 
 `【本次建议】` E3 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E4（M7 WS 故障）或 E5（M3 重启）；不 auto-merge。
 
@@ -435,10 +436,31 @@ CLI / Mock Adapter
 - **C6 invalidation / `notification_unavailable`**：按 Owner 已接受的限制处理；`apps/soul-daemon/test/api-ws-v2.test.ts` 的 in-process/reducer 与故障注入证据保留，不声称真实 E2E 覆盖；
 - **慢读客户端 1013**：非目标；E1 的 1013 是 32 个已认证槽位耗尽的 `server_busy`，不是慢读溢出。
 
-`【事实】` E4 本地自报（2026-12-16）：`pnpm run check` exit 0（107 test files passed；1338 passed、9 skipped）；E4 M7 真实 Daemon 协议测试 2 passed；E1 gap/1013 fixture 2 passed；Studio E5b Playwright E2E（`--with-e2e`）5 passed；evidence-pack `--out F:\6\sh012-e4-evidence --batch "SH-012 E4"` 的 check 与 E2E 均 exit 0，M8 snapshot SHA256 `e1c99d5d82304d4ea4ac40a4d59d626046aada48709838d7a20c85d407aa33d6`，verify exit 0，脱敏替换 0。
+`【事实】` E4 本地自报（2026-12-16）：`pnpm run check` exit 0（107 test files passed；1338 passed、9 skipped）；E4 M7 真实 Daemon 协议测试 2 passed；E1 gap/1013 fixture 2 passed；Studio E5b Playwright E2E（`--with-e2e`）5 passed；evidence-pack `--out F:\6\sh012-artifacts\sh012-e4-evidence --batch "SH-012 E4"` 的 check 与 E2E 均 exit 0，M8 snapshot SHA256 `e1c99d5d82304d4ea4ac40a4d59d626046aada48709838d7a20c85d407aa33d6`，verify exit 0，脱敏替换 0。
 
 `【事实】` E4 仅改测试侧 `apps/soul-daemon/test/**` 与本节状态注记；未改生产 `src`、contracts/runtime/persistence、Migration、已签署记录、ADR；不直接改 SQLite 造状态；不 mock 协议；token/正文不写入 URL、日志或产物；trace/screenshot/video 关闭、`preserveOutput=never`、临时 state 与子进程清理。
 
 `【本次建议】` E4 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E5（M3 重启）或扩大生产修改；不 auto-merge。
+
+---
+
+## 18. E5 状态注记（2026-12-18）
+
+`【事实】` E5 开工基线为 Gitee `main` `3172f5f10afbea39b4345c636246fa111c2eb3bf`。
+
+`【已确认决议】` Owner 2026-12-18 选项 3：M3 收窄为真实生命周期可覆盖部分。`running` 任务 attempt 不变的恢复归 SH-008E 已验收 seeded 证据（`recovery.test.ts`＋`seedRunningTask`），理由：P1 冻结设计无公开任务创建（`taskDispatch=unavailable_no_handlers`）。本批未复用 `seedRunningTask`，不改 SH-008E 已签署记录。
+
+`【事实】` 新增 `apps/soul-daemon/test/e5-restart-m3.test.ts`（真实 `dist/main.js` 基座，复用 process.test 真实进程约束）：
+
+- SIGTERM：使用 `MARKER_SIGNAL_RUNNER` 在测试写 marker 后于进程内触发真实 SIGTERM（Windows 无法跨进程投递 POSIX SIGTERM；沿用 process.test 既有测试夹具）；通过 API 创建 Persona、提交事件、建立 WS v2 订阅并取得 notification cursor；检查 `signal_received`→`scheduler_stopped`→`daemon_stopped` 顺序、退出码 0、无残留锁；重启后 Persona/事件/cursor 仍在，重连得到新 Snapshot。
+- SIGKILL：新增测试夹具 `apps/soul-daemon/test/fixtures/transition-kill-runner.mjs`，包装真实 `run()` 并在真实 Persona transition 提交 `STARTING` 后向自身发送 SIGKILL，留下合法 crash-state；未直接改 SQLite、未复用 `seedRunningTask`。重启 Recovery 将 Persona 归一为 `STOPPED`、将活跃事件置为 `expired`/`buffer_lost`，notification cursor 仍在；再次启动 Recovery `normalized=0`、`eventsExpired=0`、`tasksRequeued=0`，已收敛行不重复处理；重连得到新 Snapshot。
+- Studio：新增 `apps/soul-studio/e2e/e5-restart-recalibration.spec.ts`，真实 kill 全局 setup 的 Daemon 后用同一 data dir/token 重启，更新测试 state 的 pid 供 teardown 清理；Studio reload/re-auth 后重新显示 `实时` 与 `已校准`，token 不入 URL。
+- 测试侧基座维护：E5 重启会使活跃 Event 在 Recovery 中 expired，故 `studio.spec.ts` 的 `snapshot_too_large` 用例将额外 Event 数由 4 增至 6，保持重启后仍能触发该错误；未改生产语义。
+
+`【事实】` 本批仅改 `apps/soul-daemon/test/**`、`apps/soul-studio/e2e/**` 与本计划 §18／M3／§9 O-8 范围修正；未改生产 `src`、contracts/runtime/persistence、Migration、已签署记录、ADR；不直接改 SQLite 造恢复态；不 mock 协议；token/正文不入产物；trace/screenshot/video 关闭、`preserveOutput=never`、临时 data dir/state/子进程清理。
+
+`【事实】` E5 本地自报（2026-12-18）：`pnpm run check` exit 0（108 test files passed；1340 passed、9 skipped）；E5 真实 Daemon 重启/恢复测试 2 passed；Studio E2E 6 passed；evidence-pack `--out F:\6\sh012-artifacts\sh012-e5-evidence-v7 --batch "SH-012 E5" --with-e2e` 的 check 与 E2E 均 exit 0，M8 snapshot SHA256 `a528b4c1966d5dbae7401562039e20a77c7da8353a282d5859dee0a9594f5f95`，verify exit 0，脱敏替换 0。
+
+`【本次建议】` E5 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E6 收口或扩大生产修改；不 auto-merge。
 
 > 本文结束。**再次声明：这不是 SH-012 的实施授权，也不替 Owner 决定 §3 的前置选项。**
