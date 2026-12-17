@@ -1,0 +1,66 @@
+## Adapter 注册与 capability 生命周期（管理面）
+
+生产路由位于 `apps/soul-daemon/src/api/routes/adapter-management.ts`（rotate ≈ L107、revoke ≈ L120）。**均需管理 Bearer**（`Authorization: Bearer <management token>`），与 Adapter capability 隔离。**当前仅以下三条管理路由；无 `GET /v1/adapters` / list。**
+
+| 操作 | Method / Path | 请求体 | 成功响应 |
+|---|---|---|---|
+| 签发 issue | `POST /v1/adapters` | 注册字段（`adapterId`、`sources[]`、`personaIds[]`、`actor`、`reason`、`expiresAt?`；以代码为准） | `201`；`adapter`（含 `adapter.capabilityId`）＋初始 `capability` 明文（与 rotate 对称；以代码为准） |
+| 轮换 rotate | `POST /v1/adapters/:adapterId/rotate` | `{ actor, reason, operationId?, expiresAt? }` | `200`；`adapter`（`adapter.capabilityId` 更新、`status="active"`、`rotatedAt`、`version` 递增）＋ `capability`（**新签发明文** token） |
+| 吊销 revoke | `DELETE /v1/adapters/:adapterId` | `{ actor, reason, operationId? }` | `200`；`adapter`（`status="revoked"`、`revokedAt`、`version` 递增），**不返回明文 capability** |
+
+**关键约定：**
+- `capabilityId` 恒在 `adapter.capabilityId`，**无顶层 `capabilityId`**。
+- rotate 返回的 `capability` 是新明文 token；响应**不含** `capabilityHash`。
+- revoke **不返回**明文 capability；对已 `revoked` 的 adapter 重复 `DELETE` **幂等**，返回 `200` 与当前已吊销对象。
+- **绑定**：`(adapterId, sources[], personaIds[])`——`sources` / `personaIds` 为数组（可多值授权）。
+- **TTL**：`expiresAt` 可选；默认与上限均为 **30 天**，可配置更短。
+- **轮换重叠**：旧/新 capability 默认重叠 **24 小时**，可配置 0–24 小时。
+- 注：测试里的 `issueCapability(...)` 是 e2e/e3 便利 helper；生产签发走上列管理路由。
+- **反模式**：不在 URL / 日志 / 响应中暴露 capability；不用管理 Bearer 提交刺激；不用 SDK 签发。
+
+## Stimulus 提交（数据面）
+
+### `POST /v1/stimuli`
+
+- **用途**：外部事件入站（capability-gated）。
+- **约定**：
+  - 需有效 capability（`Authorization: Bearer`）。
+  - 无/错 capability → `401`；越权 persona/source → `403`。
+  - 校验 `soul.stimulus.v1` 结构（contracts JSON Schema）。
+  - 去重：同 `(adapterId, source, adapterEventRef)` 重投不新增事件；超限 `429`。
+  - Host/Origin 校验；错误响应不回显 token/正文。
+  - 审计：`adapter_stimulus_accepted` / `adapter_stimulus_denied`（adapterId/source/reason/duplicate 原值；正文仍脱敏）。
+- **Adapter SDK 构建块**：stimulus 校验、nonce 生成、capability client（具体方法名以 `packages/adapter-sdk` 代码为准）。
+- **反模式**：不是匿名开放端点；不是通用 transport；不绕过 capability。
+
+## WS v2 客户端
+
+### `soul.ws.v2` 协议
+
+- **用途**：消费已提交事件状态（Snapshot + Push + Pull）。
+- **约定**：
+  - 首帧必须 `auth`（否则 `1008 invalid_auth`）。
+  - 分页 `event_snapshot`（H / C6 / scope.terminalItems / watermark）。
+  - Snapshot 后 `event_status` Push；重连后新 Snapshot、丢旧 staging。
+  - 慢客户端 `1013`；旧快照 `stale_snapshot`；超预算 `snapshot_too_large`。
+- **反模式**：不绕过 Snapshot scope / C6 规则自动加入投影。
+
+## Studio
+
+### HTTP / WS v2 客户端
+
+- **用途**：Connection / Overview / Personas / Events 页面。
+- **约定**：
+  - 只读元数据；不读 Database/Archive/正文。
+  - token 存 `sessionStorage`（默认）；不入 URL / Cookie / 日志。
+  - API-only；不碰 DB 文件。
+- **反模式**：不渲染正文；不注入 Persona 状态。
+
+---
+
+## 变更历史
+
+| 日期 | 变更 | 影响 |
+|---|---|---|
+| 2026-12-18 | 初始梳理 | P2 扩展点：Adapter 管理 / Stimulus / WS v2 / Studio |
+| 2026-12-18 | 准确性修正 | `issueCapability` 为测试 helper；capability 签发走管理路由；绑定为 sources[]/personaIds[]；TTL 默认/上限 30d 可更短；外部格式 `soul.stimulus.input.v1`；capabilityId 位于 `adapter` 下 |
