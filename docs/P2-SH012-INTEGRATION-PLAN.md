@@ -371,6 +371,22 @@ CLI / Mock Adapter
 
 ---
 
+## 15. E3 状态注记（2026-12-16）
+
+`【事实】` E3 开工基线为 Gitee `main` `da41f79d8120520f2d71d7978bdaae911ccee195`（F-02 已合并；E3 未合并，main 未动）。
+
+`【事实】` M1 全链路（真实 Daemon＋真实 CLI/Mock＋真实 WS/Studio）由 `apps/soul-studio/e2e/e3-stimulus-chain.spec.ts` 覆盖：管理 API 注册 Adapter 并取得 capability；真实 soul-cli 子进程和 adapter-sdk testing Mock 分别 POST `/v1/stimuli` 得到 202；HTTP Event Read 列表/详情可见且按 persona 隔离；WS v2 在 Snapshot 之后推送两条 `event_status`；Studio Overview/Personas/Events 与 Daemon 数据一致；API/WS/Studio 页面均不出现正文；Studio 页面只展示 Event 元数据。测试使用 `apps/soul-cli/test/helpers/send-cli.mjs`（真实 `runCli` 子进程）与 `send-mock.mjs`（真实 adapter-sdk Mock），capability 仅从环境变量读取，CLI 输入文件用后删除，Mock 正文不走 argv。
+
+`【事实】` M6 由 `apps/soul-daemon/test/e3-m6.test.ts` 覆盖：同一 capability＋adapterEventRef 重投 202→200、同 eventId、事件数仍为 1；真实 Daemon 使用既有 per-capability 限流配置触发 429；真实 logger 输出 `adapter_stimulus_accepted` / `adapter_stimulus_denied`、`adapterId`/`source` 原值、`reason`、`duplicate`，并确认日志不含正文或 capability。F-02 修复了此前 logger 审计白名单缺陷。
+
+`【事实】` 为在 E2 Playwright 基座上容纳 E3 的两条新 Event 且保留 snapshot-too-large 语义，仅调整测试侧配置：`SOUL_NOTIFICATION_V2_MAX_ITEMS_PER_SNAPSHOT` 3→5；`studio.spec.ts` 的 too-large 用例改为按需创建 4 条额外 Event，使该用例不依赖执行顺序。未改生产配置语义。
+
+`【事实】` E3 仅改测试侧 `apps/soul-daemon/test/**`、`apps/soul-studio/e2e/**`、`apps/soul-cli/test/**` 与本节状态注记；未改生产 `src`、contracts/runtime/persistence/adapter-sdk、Migration、已签署记录、ADR；不直接改 SQLite 造状态；不 mock 协议；trace/screenshot/video 关闭、`preserveOutput=never`、临时 state 与子进程均清理。
+
+`【事实】` E3 本地自报（2026-12-16）：`pnpm run check` exit 0；Studio Playwright E2E 5 passed（含 E3 M1 1 条）；E3 M6 真实 Daemon 测试 2 passed；复用 evidence-pack：`--out F:\6\sh012-e3-evidence-v2 --batch "SH-012 E3" --with-e2e`，check 与 E2E 两条命令均 exit 0；M8 snapshot SHA256 `468194c154d92ca85453f8d9783cc363981b3430ea6089f8390e8821c74e6c89`，verify exit 0，脱敏替换 0。
+
+`【本次建议】` E3 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E4（M7 WS 故障）或 E5（M3 重启）；不 auto-merge。
+
 ---
 
 ## 16. F-02 注记（2026-12-16）
