@@ -27,7 +27,7 @@ Run from the repository root:
 
 ```powershell
 node apps/soul-daemon/test/evidence/evidence-pack.mjs `
-  --out F:\6\sh012-e2-evidence `
+  --out F:\6\sh012-artifacts\sh012-e2-evidence `
   --batch "SH-012 E2" `
   --baseline 199517d48e59f49e46fcfb6bee3ac137512a6d21 `
   --with-e2e
