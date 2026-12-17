@@ -33,6 +33,6 @@ export function applyCors(reply: FastifyReply, origin: string | undefined): void
     return;
   }
   reply.header('Access-Control-Allow-Origin', origin);
-  reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE');
   reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
 }

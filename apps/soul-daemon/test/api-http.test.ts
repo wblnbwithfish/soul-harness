@@ -288,6 +288,31 @@ describe('HTTP Host / Origin / CORS', () => {
     }
   });
 
+  it('allows DELETE preflight for adapter management and rejects bad Origins', async () => {
+    const server = makeServer();
+    const allowed = await server.app.inject({
+      method: 'OPTIONS',
+      url: '/v1/adapters/demo',
+      headers: headers({
+        origin: 'http://127.0.0.1:18701',
+        'access-control-request-method': 'DELETE',
+      }),
+    });
+    expect(allowed.statusCode).toBe(204);
+    expect(allowed.headers['access-control-allow-origin']).toBe('http://127.0.0.1:18701');
+    expect(allowed.headers['access-control-allow-methods']).toContain('DELETE');
+
+    const rejected = await server.app.inject({
+      method: 'OPTIONS',
+      url: '/v1/adapters/demo',
+      headers: headers({
+        origin: 'http://evil.example',
+        'access-control-request-method': 'DELETE',
+      }),
+    });
+    expect(rejected.statusCode).toBe(403);
+  });
+
   it('handles allowed and rejected OPTIONS without requiring a token', async () => {
     const server = makeServer();
     const allowed = await server.app.inject({
