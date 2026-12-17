@@ -1,22 +1,22 @@
-# P2 事件接入与 WS — 扩展点
-
-> **状态**：当前已实现（SH-010、SH-011、CA-OPEN-15）。
-> **边界**：P2 无认知；Studio 只读元数据；Adapter 不注入状态。
-> **生产公开面优先**：本文只列生产路由/SDK。测试中出现的 `issueCapability(...)` 等是 e2e/e3 便利 helper，**不是对外扩展面**。
-> **签名以代码为准**：见 `packages/adapter-sdk/src/`、`apps/soul-daemon/src/api/`、`apps/soul-studio/src/ws/`。
-
 ## Adapter 注册与 capability 生命周期（管理面）
 
-- **生产路由**：adapters 管理路由（`apps/soul-daemon/src/api/routes/adapter-management.ts`）：
-  - **签发**（issue，`POST /v1/adapters`）
-  - **轮换**（rotate）
-  - **吊销**（revoke）
-- **约定**：
-  - 需**管理 Bearer**；与 Adapter capability 隔离。
-  - capability 绑定 `(adapterId, source, personaId)`；有效期 30 天（强制），过期需轮换。
-  - 不泄露正文；只记录元数据。
-- **注**：测试里的 `issueCapability(...)` 是 e2e/e3 便利 helper；生产签发走上列管理路由。
-- **反模式**：不在 URL / 日志 / 响应中暴露 capability；不用管理 Bearer 提交刺激。
+生产路由位于 `apps/soul-daemon/src/api/routes/adapter-management.ts`（rotate ≈ L107、revoke ≈ L120）。**均需管理 Bearer**（`Authorization: Bearer <management token>`），与 Adapter capability 隔离。**当前仅以下三条管理路由；无 `GET /v1/adapters` / list。**
+
+| 操作 | Method / Path | 请求体 | 成功响应 |
+|---|---|---|---|
+| 签发 issue | `POST /v1/adapters` | 注册字段（`adapterId`、`sources[]`、`personaIds[]`、`actor`、`reason`、`expiresAt?`；以代码为准） | `201`；`adapter`（含 `adapter.capabilityId`）＋初始 `capability` 明文（与 rotate 对称；以代码为准） |
+| 轮换 rotate | `POST /v1/adapters/:adapterId/rotate` | `{ actor, reason, operationId?, expiresAt? }` | `200`；`adapter`（`adapter.capabilityId` 更新、`status="active"`、`rotatedAt`、`version` 递增）＋ `capability`（**新签发明文** token） |
+| 吊销 revoke | `DELETE /v1/adapters/:adapterId` | `{ actor, reason, operationId? }` | `200`；`adapter`（`status="revoked"`、`revokedAt`、`version` 递增），**不返回明文 capability** |
+
+**关键约定：**
+- `capabilityId` 恒在 `adapter.capabilityId`，**无顶层 `capabilityId`**。
+- rotate 返回的 `capability` 是新明文 token；响应**不含** `capabilityHash`。
+- revoke **不返回**明文 capability；对已 `revoked` 的 adapter 重复 `DELETE` **幂等**，返回 `200` 与当前已吊销对象。
+- **绑定**：`(adapterId, sources[], personaIds[])`——`sources` / `personaIds` 为数组（可多值授权）。
+- **TTL**：`expiresAt` 可选；默认与上限均为 **30 天**，可配置更短。
+- **轮换重叠**：旧/新 capability 默认重叠 **24 小时**，可配置 0–24 小时。
+- 注：测试里的 `issueCapability(...)` 是 e2e/e3 便利 helper；生产签发走上列管理路由。
+- **反模式**：不在 URL / 日志 / 响应中暴露 capability；不用管理 Bearer 提交刺激；不用 SDK 签发。
 
 ## Stimulus 提交（数据面）
 
