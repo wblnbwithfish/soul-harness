@@ -2,7 +2,7 @@
   "name": "@soul-harness/soul-daemon",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Soul Harness daemon: application assembly, lifecycle, single-instance lock and persistence bootstrap. No cognitive logic, no transports yet.",
   "type": "module",
   "engines": {

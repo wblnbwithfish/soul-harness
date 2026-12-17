@@ -144,4 +144,4 @@ pnpm run check:consumer          # 按包名导入 ESM + d.ts 的实际验证
 
 ## 许可
 
-见 [LICENSE](LICENSE)（继承自旧仓库，MIT）。
+见 [LICENSE](LICENSE)（SPDX: `LGPL-3.0-only`）。

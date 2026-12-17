@@ -2,7 +2,7 @@
   "name": "@soul-harness/persistence",
   "version": "0.0.0",
   "private": true,
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Soul Harness persistence: SQLite connection, single-writer coordination, transactions, migrations and field mapping. No business semantics, no IO beyond its own database file.",
   "type": "module",
   "engines": {
