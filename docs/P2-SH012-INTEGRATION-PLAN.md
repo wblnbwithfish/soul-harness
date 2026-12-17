@@ -412,4 +412,33 @@ CLI / Mock Adapter
 
 ---
 
+---
+
+## 17. E4 状态注记（2026-12-16）
+
+`【事实】` 本次开工请求的基线为 `7c2dc576265a1ee738b6fca02f8ef5eba6cc099b`；查询 Gitee `main` 时实际为 `9c7e730669ec20aa827a3d1f9a13e6ef6a33755c`（LICENSE-01 的 PR #10 merge commit）。两者 tree 相同（`git diff --stat 7c2dc576 9c7e730` 为空）；按实际 `main` 建 E4 分支，并如实记录该基线前进。
+
+`【事实】` E4 新增真实 Daemon 协议测试 `apps/soul-daemon/test/e4-ws-v2-m7.test.ts`（复用 `apps/soul-daemon/test/helpers/ws-v2-fault-fixtures.ts`）：
+
+- 首帧非 auth 帧 → close `1008 invalid_auth`；合法首帧 auth 建立 v2 会话；
+- `SOUL_NOTIFICATION_V2_PAGE_SIZE=1` 下收到分页 `event_snapshot`，同一 `snapshotId`，每页含 H/watermark 与 C6，`scope.complete=true`；
+- Snapshot 后通过真实 Stimulus 提交收到 `event_status` 实时 Push；
+- 断开后重连得到新的 `snapshotId`，新 Snapshot 包含断开期间提交的事件，且不携带旧连接的 `event_status`；
+- 旧 snapshot/cursor 的 Pull 返回 `stale_snapshot`；超过 `maxItemsPerSnapshot` 的 Pull 返回 `snapshot_too_large`；两者均不关闭连接。
+
+`【事实】` gap 与 1013 复用既有 E1 真实 Daemon fixture：`apps/soul-daemon/test/ws-v2-fault-fixtures.test.ts` 通过公开 disable → retention prune → enable/resync 触发真实 gap；通过 32 个已认证 v2 槽位触发真实 `1013 server_busy`。E4 不重复实现这两条 fixture，`pnpm run check` 与 E4 evidence-pack 会实际运行它们。
+
+`【事实】` E5b 真实 Studio E2E 基座（`apps/soul-studio/e2e/studio.spec.ts`）继续覆盖 Studio 断线重连/新 Snapshot 与原协议路径（分页、H+C6、live Push、stale_snapshot、snapshot_too_large）；E4 evidence-pack 以 `--with-e2e` 运行该套件。
+
+`【事实】` 已决限制，不在 E4 造生产 seam：
+
+- **C6 invalidation / `notification_unavailable`**：按 Owner 已接受的限制处理；`apps/soul-daemon/test/api-ws-v2.test.ts` 的 in-process/reducer 与故障注入证据保留，不声称真实 E2E 覆盖；
+- **慢读客户端 1013**：非目标；E1 的 1013 是 32 个已认证槽位耗尽的 `server_busy`，不是慢读溢出。
+
+`【事实】` E4 本地自报（2026-12-16）：`pnpm run check` exit 0（107 test files passed；1338 passed、9 skipped）；E4 M7 真实 Daemon 协议测试 2 passed；E1 gap/1013 fixture 2 passed；Studio E5b Playwright E2E（`--with-e2e`）5 passed；evidence-pack `--out F:\6\sh012-e4-evidence --batch "SH-012 E4"` 的 check 与 E2E 均 exit 0，M8 snapshot SHA256 `e1c99d5d82304d4ea4ac40a4d59d626046aada48709838d7a20c85d407aa33d6`，verify exit 0，脱敏替换 0。
+
+`【事实】` E4 仅改测试侧 `apps/soul-daemon/test/**` 与本节状态注记；未改生产 `src`、contracts/runtime/persistence、Migration、已签署记录、ADR；不直接改 SQLite 造状态；不 mock 协议；token/正文不写入 URL、日志或产物；trace/screenshot/video 关闭、`preserveOutput=never`、临时 state 与子进程清理。
+
+`【本次建议】` E4 完成后停止，等待独立审查与 Owner 验收；不得据此授权 E5（M3 重启）或扩大生产修改；不 auto-merge。
+
 > 本文结束。**再次声明：这不是 SH-012 的实施授权，也不替 Owner 决定 §3 的前置选项。**
