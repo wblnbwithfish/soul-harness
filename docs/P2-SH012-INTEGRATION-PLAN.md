@@ -2,7 +2,7 @@
 
 > **不是实施授权。** 本文只定义 SH-012 的范围、验收口径、前置选项、集成矩阵、缺口处置、证据方式和分批建议；不修改任何实现、测试、ADR、配置、Migration 或已签署记录，不表示 SH-012 已开始、已完成或已验收。开始任何 E1 实施前须有独立的实施授权。
 >
-> **SH-012 当前状态（2026-12-18）：** E1–E5＋F-02/F-03 代码已合并；独立审查 PASS（逐批代码级核验）；**Owner 待签署**。最终验收记录见 [SH-012-INTEGRATION-ACCEPTANCE.md](reviews/SH-012-INTEGRATION-ACCEPTANCE.md)。
+> **SH-012 当前状态（2026-12-18）：** E1–E5＋F-02/F-03 代码已合并；独立审查 PASS（逐批代码级核验）；**Owner 已签署（PASS，2026-12-18）**。最终验收记录见 [SH-012-INTEGRATION-ACCEPTANCE.md](reviews/SH-012-INTEGRATION-ACCEPTANCE.md)。
 
 - **批次**：SH-012 E0（只读设计）
 - **日期**：2026-12-16
@@ -471,7 +471,7 @@ CLI / Mock Adapter
 
 `【事实】` E6 开工基线为 Gitee `main` `03a0728c4f09e650d139bcb7e9c41d570e888f4a`（E5 PR #13、F-03 PR #14、PR #12 docs-api 均已合并）。
 
-`【事实】` E6 为纯文档收口：未新增功能、未修改代码、未修改已签署记录/ADR/Migration。三态按以下口径记录：代码已合并（E1–E5＋F-02/F-03）；独立审查 PASS（审查方逐批代码级核验，非 Owner 签署）；**Owner 待签署**。
+`【事实】` E6 为纯文档收口：未新增功能、未修改代码、未修改已签署记录/ADR/Migration。三态按以下口径记录：代码已合并（E1–E5＋F-02/F-03）；独立审查 PASS（审查方逐批代码级核验，非 Owner 签署）；**Owner 已签署（PASS，2026-12-18）**。
 
 `【事实】` 最终 E6 证据包：`F:\6\sh012-artifacts\sh012-e6-final-evidence`，batch `SH-012 E6 final`，baseline/head `03a0728...`；`pnpm run check` exit 0（108 test files；1341 passed、9 skipped），Studio E2E 6 passed；M8 snapshot SHA256 `ade470672048a643a3818b3ee7da965cf9d7bd1e34f60b6b570eaa55a8f6b014`，verify exit 0，脱敏替换 0。
 
@@ -479,6 +479,6 @@ CLI / Mock Adapter
 
 `【事实】` 保留项不变：C6 invalidation／`notification_unavailable` 按 O-3 接受限制；慢读 1013 非目标；running 任务 attempt 不变恢复按 Owner 2026-12-18 选项 3 归 SH-008E seeded 证据；ROUTE-AUDIT-01 的 CORS DELETE 已由 F-03 修复，轮换默认值（0 vs 24h）待 Owner 决定，文档差异待 doc-fix。PR #12 已合并；`docs-api/p2-extension-points.md` 等残留文档差异不在 E6 修改。SH-008E 已签署记录不改。
 
-`【本次建议】` E6 完成后停止，等待 Owner 签署；不得把“独立审查 PASS”写成 Owner 验收；不得在 E6 改代码或扩大文档修改范围；不 auto-merge。
+`【本次建议】` E6 已完成，Owner 已签署（PASS，2026-12-18）；不得把“独立审查 PASS”写成 Owner 验收；不得在 E6 改代码或扩大文档修改范围；不 auto-merge。
 
 > 本文结束。**再次声明：这不是 SH-012 的实施授权，也不替 Owner 决定 §3 的前置选项。**
