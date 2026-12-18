@@ -9,7 +9,7 @@
 |---|---|---|
 | P1 Runtime 骨架 | [p1-extension-points.md](p1-extension-points.md) | Daemon 生命周期、Persona、Ingress、Scheduler、Store |
 | P2 事件接入与 WS | [p2-extension-points.md](p2-extension-points.md) | Adapter SDK、Stimulus 入站、WS v2 客户端、Studio |
-| P3 认知（未开始） | [p3-extension-points.md](p3-extension-points.md) | 记忆、思维循环、任务 Handler——占位 |
+| P3 认知（DRAFT/未启动） | [p3-extension-points.md](p3-extension-points.md) | 记忆、思维循环、任务 Handler——占位 |
 
 ## 插件开发指南
 

@@ -192,13 +192,12 @@ POST /v1/adapters
 
 ```json
 {
-  "adapter": { "adapterId": "...", "status": "active", "sources": ["..."], "personaIds": ["..."] },
-  "capability": "soul_apt_...",
-  "capabilityId": "apt_..."
+  "adapter": { "adapterId": "...", "status": "active", "sources": ["..."], "personaIds": ["..."], "capabilityId": "apt_..." },
+  "capability": "soul_apt_..."
 }
 ```
 
-明文 capability 只在此响应出现一次；不写日志。
+明文 capability 只在此响应出现一次；不写日志。实际响应没有顶层 `capabilityId`；`capabilityId` 位于 `adapter.capabilityId`。
 
 ### 5.3 轮换
 
@@ -213,6 +212,7 @@ POST /v1/adapters/:adapterId/rotate
 - 返回新 capability；
 - 旧 capability 在显式 `retireAt` 前继续有效，或立即失效；
 - 默认立即失效；如需重叠窗口，必须由 Owner 设定上限。
+  - **实现注（2026-12-18）**：当前实现默认重叠 24h（`SOUL_ADAPTER_ROTATION_OVERLAP_MS` fallback 为 86400000）；默认值 0 还是 24h 待 Owner 裁决。本注不修改 §12.1 的已裁决上限/可配置结论，也不改变代码。
 
 **【Owner 待定】** 轮换重叠窗口是否允许，以及最大重叠时长。
 
