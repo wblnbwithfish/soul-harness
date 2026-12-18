@@ -2,64 +2,61 @@
 
 > **状态**：当前已实现（SH-005–SH-009）。
 > **边界**：P1 无认知循环；Scheduler Handler Map 为空；HTTP/Health 在 SH-009 后实现。
-> **生产公开面优先**：本文只列生产装配/进程入口。测试中出现的 `startDaemon` / `stopDaemon` 等是进程测试便利 helper（spawn `dist/main.js`），**不是对外扩展面**。
-> **签名以代码为准**：见 `apps/soul-daemon/src/` 与 `packages/runtime/src/`。
+> **生产公开面优先**：只列生产类/导出。测试中的 `startDaemon` / `stopDaemon` / `openMigratedStore` 是测试便利 helper，**非对外扩展面**。
+> **签名以代码为准**：见 `apps/soul-daemon/src/`、`packages/runtime/src/`、`packages/persistence/src/`。
 
-## Daemon 进程入口与装配（生产公开面）
+## Daemon（`SoulDaemon` 类）
 
-- **生产入口**：`apps/soul-daemon` 的进程入口（`main.ts` → 编译 `dist/main.js`），由进程启动驱动装配；不是某个供外部调用的 `startDaemon()` 函数。
-- **装配序列**：配置 → 数据目录 → 单实例锁 → Persona Recovery → Runtime Recovery → Ingress → Scheduler。
-- **启动约定**：
-  - `RECOVERING` 真实执行 `normalizeCrashedPersonas` + `recoverRuntime`；incomplete 时 fail closed（抛 `recovery_incomplete`，不建 Scheduler）。
-  - `READY` 创建 Ingress + Scheduler 并 start。
-  - 空库启动到 `RUNNING`；`bootId` 与锁文件 `bootToken` 完全一致。
-- **关闭约定**：
-  - 顺序：ingress → `scheduler.stop()` → `Store.close()` → `lock.release()`。
-  - `Store.close()` 失败时**保留 Instance Lock**（D-E4-LOCK-1）。
-  - 不强制取消在途 Handler；不声称有界关闭或超时强制关闭。
-- **扩展方式**：通过配置与装配注入，不直接调用测试用 `startDaemon/stopDaemon`（后者仅测试 spawn 便利）。
+- **生产入口**：`apps/soul-daemon` 进程入口（`main.ts` → `dist/main.js`），装配由 `SoulDaemon` 类驱动。
+- **公开方法**（`apps/soul-daemon/src/daemon.ts`）：
+  - `SoulDaemon.start(): Promise<StartReport>`
+  - `SoulDaemon.stop(reason?: string): Promise<StopReport>`
+- **注**：`test/` 的 `startDaemon` / `stopDaemon` 是进程测试 helper（spawn `dist/main.js`），非生产公开面。
+- **启动约定**：`RECOVERING` 执行 `normalizeCrashedPersonas` + `recoverRuntime`，incomplete 时 fail closed（不建 Scheduler）；`READY` 建 Ingress + Scheduler 并 start；空库到 `RUNNING`；`bootId` == 锁 `bootToken`。
+- **关闭顺序（`#shutdown`）**：
+  1. API drain（`#beginApiDrain`）
+  2. ingress close（`#closeIngress`）
+  3. `scheduler.stop()`（`#stopScheduler`）
+  4. notifications stop（`#stopNotifications`：dispatcher + retention）
+  5. API close（`#closeApi`：HTTP/WS server）
+  6. `Store.close()` → `lock.release()`（`#releaseStoreAndLock`）
+  - `Store.close()` 失败时**保留 Instance Lock**（D-E4-LOCK-1）；不强制取消在途 Handler，不声称有界关闭。
 
-## Persona 生命周期（生产装配函数）
+## Persona 生命周期（`createPersonaLifecycle`，runtime 导出）
 
-### `createPersonaLifecycle(...)`
-
-- **用途**：装配 Persona 生命周期管理（create / start / suspend / resume / stop）——生产装配函数，非测试 helper。
-- **约定**：
-  - `autoStarted=false`：不自动启动 Persona。
-  - 状态转换：`created → running → suspended → stopped`。
-  - 管理 Bearer 保护。
+- **7 个状态（大写）**：`CREATED` / `STARTING` / `RUNNING` / `SUSPENDED` / `STOPPING` / `STOPPED` / `FAILED`。
+- **合法转换（`planSteps`）**：
+  - `start`：`CREATED` / `STOPPED` → `STARTING` → `RUNNING`（其余拒绝）
+  - `suspend`：`RUNNING` → `SUSPENDED`
+  - `resume`：`SUSPENDED` → `RUNNING`
+  - `stop`：`STOPPED` → 幂等 no-op；`STOPPING` → `STOPPED`；其余 → `STOPPING` → `STOPPED`（**所有状态含 `FAILED` 均可 stop**）
+  - `normalize`（崩溃恢复）：非本 boot 的 `STARTING`/`STOPPING` → `STOPPED`；`FAILED` 及其他状态不动；**不自动 start**
+- **`FAILED` 不能直接 `start`**：需先 `stop` 归 `STOPPED`，再显式 `start`。
+- `autoStarted=false`；管理 Bearer 保护。
 - **反模式**：不引入认知 Handler；不声称任务派发。
 
-## Ingress（生产装配函数）
+## Ingress
 
-### `createIngress(...)`
+- **生产装配**：daemon 用 `createDaemonIngress`（`apps/soul-daemon`）；runtime 层为 `createStimulusIngress`（`packages/runtime`）。**无 `createIngress` 导出。**
+- **约定**：SH-008E 时 `acceptsInput=false`（无 transport）；SH-010 后 `available_adapter_http`。
 
-- **用途**：装配进程内 P1 Ingress（接受归一化事件）。
-- **约定**：
-  - SH-008E 时 `acceptsInput=false`（无 transport）；SH-010 后为 `available_adapter_http`。
-  - 不代表已能接收外部真实输入（需 SH-010 capability）。
-- **反模式**：不假设有外部 transport（SH-010 前）。
+## Scheduler（`createScheduler`，runtime 导出）
 
-## Scheduler（生产装配函数）
+- `handlerKinds=0`，`taskDispatch=unavailable_no_handlers`；不派发真实任务。
+- **反模式**：不声称可派发；不注册未授权 Handler。
 
-### `createScheduler(...)`
+## Store（`openStore` + `migrate`，persistence 导出）
 
-- **用途**：装配 Scheduler（空 Handler Map）。
-- **约定**：
-  - `handlerKinds=0`，`taskDispatch=unavailable_no_handlers`。
-  - 不派发真实任务。
-- **反模式**：不声称可派发任务；不注册未授权 Handler。
-
-## Store（生产装配函数）
-
-### `openMigratedStore(dataDir)`
-
-- **用途**：打开 SQLite 数据库（自动迁移）。
-- **约定**：
-  - 单写者协调（Instance Lock）。
-  - 迁移顺序：0001→0006（含 adapter registry 0005、audit 0006）。
-  - `PRAGMA` 安全约束（禁止 `BEGIN/COMMIT/ROLLBACK` 于回调）。
-- **反模式**：不直接绕过迁移修改 Schema。
+- **生产 API**：`openStore(options)` + `migrate(...)`（`packages/persistence`）。`openMigratedStore` 仅 `test/helpers/fixture.ts`（无参），**非生产 API**。
+- 单写者 Instance Lock；`withRead` / `withWrite`；`PRAGMA` 安全约束（回调内禁 `BEGIN/COMMIT/ROLLBACK`）。
+- **迁移（真实文件，0001–0006 齐全）**：
+  - `0001_init_core`
+  - `0002_event_notifications`
+  - `0003_notification_dispositions`
+  - `0004_subscriber_audit_grace`
+  - `0005_adapter_registry`
+  - `0006_adapter_registry_audit`
+  - 注：**0004 存在**（subscriber audit grace）；"0004 缺失"为误报。
 
 ---
 
@@ -67,5 +64,5 @@
 
 | 日期 | 变更 | 影响 |
 |---|---|---|
-| 2026-12-18 | 初始梳理 | P1 扩展点：Daemon 进程入口 / Persona / Ingress / Scheduler / Store |
-| 2026-12-18 | 准确性修正 | `startDaemon/stopDaemon` 为测试 helper，改以生产进程入口/装配表述 |
+| 2026-12-18 | 初始梳理 | P1 扩展点 |
+| 2026-12-18 | 准确性修正 | Persona 补全 7 态大写状态机；Daemon 改 `SoulDaemon.start/stop`；ingress 改 `createDaemonIngress`；Store 改 `openStore+migrate`；关闭顺序补 notifications/API close；迁移列真实 6 文件（含 0004） |
