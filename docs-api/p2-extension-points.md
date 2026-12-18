@@ -20,8 +20,8 @@
 - rotate 返回的 `capability` 是新明文 token；响应**不含** `capabilityHash`。
 - revoke **不返回**明文 capability；对已 `revoked` 的 adapter 重复 `DELETE` **幂等**，返回 `200` 与当前已吊销对象。
 - **绑定**：`(adapterId, sources[], personaIds[])`——`sources` / `personaIds` 为数组（可多值授权）。
-- **TTL**：`expiresAt` 可选；默认与上限均为 **30 天**，可配置更短。
-- **轮换重叠**：旧/新 capability 默认重叠 **24 小时**，可配置 0–24 小时。
+- **TTL**：`expiresAt` 可选；默认与上限均为 **30 天**（签发逻辑处的固定上限，非 env 旋钮；具体常量以代码为准）；调用方经请求体 `expiresAt` 可请求更短。
+- **轮换重叠**：旧/新 capability 默认重叠 **24 小时**，经 **`SOUL_ADAPTER_ROTATION_OVERLAP_MS`** 配置（范围 0–24h；见 `apps/soul-daemon/src/config.ts`）。
 - **反模式**：不在 URL / 日志 / 响应中暴露 capability；不用管理 Bearer 提交刺激；不用 SDK 签发。
 
 ## Adapter SDK（仅入站，`packages/adapter-sdk`）
@@ -59,10 +59,10 @@
 
 - **用途**：消费已提交事件状态（Snapshot + Push + Pull）。
 - **约定**：
-  - 首帧必须 `auth`（否则 `1008 invalid_auth`）。
-  - 分页 `event_snapshot`（H / C6 / `scope.terminalItems` / watermark）。
-  - Snapshot 后 `event_status` Push；重连后新 Snapshot、丢旧 staging。
-  - 慢客户端 `1013`；旧快照 `stale_snapshot`；超预算 `snapshot_too_large`。
+  - 首帧必须 `auth`，否则 close **1008（Policy Violation）**、reason `invalid_auth`；客户端应先修正鉴权，不宜原样重连。
+  - 慢客户端 close **1013（Try Again Later）**、reason `server_busy`；客户端应**有界退避后重连**。
+  - `stale_snapshot` / `snapshot_too_large` 为**错误帧，不关闭连接**：前者提示以新 Snapshot 重新校准，后者建议缩小 scope 后重拉。
+  - 分页 `event_snapshot`（H / C6 / `scope.terminalItems` / watermark）；Snapshot 后 `event_status` Push；重连后新 Snapshot、丢旧 staging。
 - **反模式**：不绕过 Snapshot scope / C6 规则自动加入投影。
 
 ## Studio
@@ -83,4 +83,5 @@
 | 日期 | 变更 | 影响 |
 |---|---|---|
 | 2026-12-18 | 初始梳理 | P2 扩展点：Adapter 管理 / SDK / Stimulus / WS v2 / Studio |
-| 2026-12-18 | 准确性修正 | 管理路由补全 issue/rotate/revoke 规格；SDK 改真实导出（`createAdapterClient` 等，`createMockAdapter` 在 `/testing`）；`issueCapability`/`sendStimulus` 标注为测试 helper；绑定 `sources[]`/`personaIds[]`；TTL 默认/上限 30d 可更短；外部格式 `soul.stimulus.input.v1`；`capabilityId` 位于 `adapter` 下 |
+| 2026-12-18 | 准确性修正 | 管理路由补全 issue/rotate/revoke 规格；SDK 改真实导出（`createAdapterClient` 等，`createMockAdapter` 在 `/testing`）；`issueCapability`/`sendStimulus` 标注为测试 helper；绑定 `sources[]`/`personaIds[]`；外部格式 `soul.stimulus.input.v1`；`capabilityId` 位于 `adapter` 下 |
+| 2026-12-18 | 评审改进 | TTL 标明固定 30d 上限＋`expiresAt` 更短（非 env）；重叠用真实 env `SOUL_ADAPTER_ROTATION_OVERLAP_MS`；WS 码补 RFC 6455 名（1008/1013）＋区分关闭码与错误帧＋重连指引 |
