@@ -21,7 +21,7 @@
 - revoke **不返回**明文 capability；对已 `revoked` 的 adapter 重复 `DELETE` **幂等**，返回 `200` 与当前已吊销对象。
 - **绑定**：`(adapterId, sources[], personaIds[])`——`sources` / `personaIds` 为数组（可多值授权）。
 - **TTL**：`expiresAt` 可选；默认与上限均为 **30 天**（签发逻辑处的固定上限，非 env 旋钮；具体常量以代码为准）；调用方经请求体 `expiresAt` 可请求更短。
-- **轮换重叠**：旧/新 capability 默认重叠 **24 小时**，经 **`SOUL_ADAPTER_ROTATION_OVERLAP_MS`** 配置（范围 0–24h；见 `apps/soul-daemon/src/config.ts`）。
+- **轮换重叠**：当前实现默认重叠 **24 小时**，经 **`SOUL_ADAPTER_ROTATION_OVERLAP_MS`** 配置（范围 0–24h；见 `apps/soul-daemon/src/config.ts`）；默认值 0（立即）还是 24h 待 Owner 裁决，裁决前不改变实现。
 - **反模式**：不在 URL / 日志 / 响应中暴露 capability；不用管理 Bearer 提交刺激；不用 SDK 签发。
 
 ## Adapter SDK（仅入站，`packages/adapter-sdk`）
