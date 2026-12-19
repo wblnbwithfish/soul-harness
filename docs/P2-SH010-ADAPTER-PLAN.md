@@ -212,7 +212,7 @@ POST /v1/adapters/:adapterId/rotate
 - 返回新 capability；
 - 旧 capability 在显式 `retireAt` 前继续有效，或立即失效；
 - 默认立即失效；如需重叠窗口，必须由 Owner 设定上限。
-  - **实现注（2026-12-18）**：当前实现默认重叠 24h（`SOUL_ADAPTER_ROTATION_OVERLAP_MS` fallback 为 86400000）；默认值 0 还是 24h 待 Owner 裁决。本注不修改 §12.1 的已裁决上限/可配置结论，也不改变代码。
+  - **实现注（2026-12-18）**：Owner 已决默认立即失效（重叠 0）；重叠窗口上限 ≤24h、可配置。Daemon 装配将 `config.adapters.rotationOverlapMs` 传给 Registry；显式配置时旧证保留到 `retireAt`。Registry 直接构造且省略该参数时内部默认仍为 24h（非 Daemon 装配路径），本批不改 Registry。本注不修改 §12.1 的已裁决上限/可配置结论。
 
 **【Owner 待定】** 轮换重叠窗口是否允许，以及最大重叠时长。
 

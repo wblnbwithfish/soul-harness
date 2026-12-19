@@ -415,10 +415,10 @@ describe('notification configuration', () => {
 });
 
 describe('adapter registry configuration', () => {
-  it('uses the 24h rotation overlap fallback and freezes the group', () => {
+  it('uses the immediate rotation overlap fallback and freezes the group', () => {
     const config = loadConfig({ [CONFIG_ENV_VARS.dataDir]: 'x', ...policyEnv() });
     expect(config.adapters).toStrictEqual({
-      rotationOverlapMs: 86_400_000,
+      rotationOverlapMs: 0,
       stimulusRatePerSecond: 10,
       stimulusRateBurst: 20,
     });
