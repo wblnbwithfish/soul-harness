@@ -52,14 +52,16 @@
 | `perception` | 感知规范化、选择性编码判定、短暂缓冲（TTL） | 不长期保存原文；不建立关联 | 未实现 |
 | `memory-graph` | 节点/边/片段、聚类、FTS 与向量索引抽象、来源分组 | 不决定是否编码；不做遗忘决策 | 未实现 |
 | `activation` | 稀疏子图激活迭代、抑制、Hub 抑制、随机探索、传播预算 | 不生成回答；不写权威库 | 未实现 |
-| `cognition` | ThoughtProcess、inner/external 通道、意识渲染（ActivatedMemorySet → 有限视角） | 不做外部动作；不直连 Archive | 未实现 |
+| `cognition` | **外部认知适配器职责（非 Daemon 内核实现）**：ThoughtProcess、inner/external 通道、意识渲染（ActivatedMemorySet → 有限视角）；内核保留 `activation` 数值引擎 | 不做外部动作；不直连 Archive | 未实现（外部适配器；P3/P5 设计） |
 | `memory-dynamics` | 巩固、重构、来源演化、衰退、真实遗忘事务 | 不授权动作；不读 Archive | 未实现 |
 | `sleep-dream` | 睡眠功能周期调度、Dream Sandbox、场景生成与体验者隔离、醒后切换 | 无真实工具/网络/文件权限；**不得仅靠 Worker Thread 隔离** | 未实现 |
-| `models` | 多供应商路由、质量分层、用量与失败记录、结构化提案解析 | 不校验业务权限；不直接写库 | 未实现 |
+| `models` | **外部认知适配器职责（非 Daemon 内核实现）**：多供应商路由、质量分层、用量与失败记录、结构化提案解析 | 不校验业务权限；不直接写库 | 未实现（外部适配器） |
 | `action-gateway` | 现实权限校验、幂等、执行、回执、撤销。**独立进程**，达门槛才启用 | 不解释意图；不持有主观记忆 | 未实现 |
 | `factual-record` | **完整事实记录＋读取闸门（模式②）**：AEAD 密文、按人格内容密钥指针、模式校验、访问审计（日志无明文） | 不读 Sealed Archive；不承载主观记忆/认知/动作；不替代 Archive；模式①不启用 | **未实现（P3 设计；§7 门槛前不启用）** |
 | `archive-writer` | 原始记录**加密**落盘（AEAD 独立密钥、HMAC 指纹密钥另置）、密文完整性校验、`expires_at` 有限期保留、按 `eventId` 幂等（**同 ID 重试不得二次 append**）、同 ID 异内容**拒绝覆盖并报冲突**；对外三个接口：**`append`（写）**、**`status`（只回 eventId/state/ref）**、**`compare`（只回 match/conflict/not_found，不回内容；仅 Ingress 去重路径可调，且不解密）**。**唯一写入者 + 独立进程 + 独立权限**，达门槛才启用 | **不向 Brain 提供任何读取接口或密钥**；`status` / `compare` 均不返回原文/密文/指纹/长度；不解释内容；不参与主观记忆 | 未实现 |
 | `adapter-sdk` | 适配器协议、可信信封（**含 `requestNonce` 格式约束**）、stimulus 校验、nonce、capability client、`./testing` mock；测试用内存 Registry 替身 | 不含具体平台实现；不持有生产 Registry 或状态；不做 Daemon 授权 | **已实现（SH-010 E1/E5，最小版本）**；主 index 不导出 testing |
+
+> `cognition`/`models` 是外部认知适配器职责，不是 Daemon 内核实现；适配器仅经 HTTP/WS＋`contracts`/`adapter-sdk`，不 import 公开 L2 包、不共享 SQLite。`activation` 数值引擎保留内核（A2a/F-1）。
 
 ## 3. 每个模块的允许依赖
 
@@ -67,22 +69,24 @@
 |---|---|---|
 | `contracts` | — | 类型、Schema、常量 |
 | `persistence` | contracts | `openStore` / `withWrite` / `migrate` / `checkpoint` / 字段映射 |
-| `runtime` | contracts, persistence, attention, perception, memory-graph, activation, cognition, memory-dynamics, sleep-dream, personality, models | Persona 与 Task 接口、提案提交入口 |
+| `runtime` | contracts, persistence, attention, perception, memory-graph, activation, memory-dynamics, sleep-dream, personality；cognition（HTTP/WS 契约）、models（HTTP/WS 契约） | Persona 与 Task 接口、提案提交入口 |
 | `personality` | contracts, persistence | 情绪/关系/自叙事的读写接口 |
 | `attention` | contracts | 信封评估 → 注意判定 |
 | `perception` | contracts | 规范化、编码判定、TTL 缓冲 |
 | `memory-graph` | contracts, persistence | 节点/边 CRUD、查询、索引维护 |
 | `factual-record` | contracts, persistence | 模式②完整事实写入/读取闸门（模式①拒绝） |
 | `activation` | contracts, memory-graph | `step(dt)` → 活跃集 |
-| `cognition` | contracts, memory-graph, activation, models, factual-record | 线程管理、渲染；模式②经 `factual-record` 闸门读取完整事实 |
+| `cognition` | contracts；activation / memory-graph / models / factual-record（均经 HTTP/WS 契约，不直接 import） | 外部认知适配器接口；模式②经 `factual-record` 闸门读取完整事实 |
 | `memory-dynamics` | contracts, persistence, memory-graph | 巩固/重构/遗忘事务 |
-| `sleep-dream` | contracts, persistence, memory-graph, models | 睡眠周期、梦境会话 |
+| `sleep-dream` | contracts, persistence, memory-graph；models（经 HTTP/WS 契约） | 睡眠周期、梦境会话 |
 | `models` | contracts | `propose(kind, input)` → 校验前的原始提案 |
 | `action-gateway` | contracts | `request` / `receipt` / `revoke`（独立进程） |
 | `archive-writer` | contracts, persistence | `append` / `status` / `compare`（**无 `read`**；`status` 只回三字段、`compare` 只回判定） |
 | `adapter-sdk` | contracts | 适配器接口定义与校验工具 |
 
 **注**：`runtime` 允许依赖很多模块，但**它不被任何模块依赖**（除 apps）。这保证编排逻辑只有一处。
+
+> **外部认知适配器/能力 scope（P3 文档设计，代码留 E1）**：`cognition`/`models` 不是 Daemon 内核；适配器仅经 HTTP/WS＋contracts/adapter-sdk，不 import 公开 L2 包、不共享 SQLite。新 scope `memory:read` / `memory:propose` / `factual:gate` 由 contracts 定义、由 `adapter_registry.scopes_json` 承载，签发绑定 `personaId`；闸门二次校验 `security_mode`。`activation` 数值引擎保留内核（A2a/A2c）。
 
 ## 4. 应用层
 
