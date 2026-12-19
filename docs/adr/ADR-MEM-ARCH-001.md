@@ -21,17 +21,17 @@ Owner 愿景：正常聊天注入像人——会忘、有主观偏移；但 agen
 - ADR-001 独立运行时、Daemon 纯基础设施：守住（Daemon 仅存储/读取，无认知/LLM/出境）。
 - TRUST-BOUNDARIES R2（模型只交 Proposal）＋§2 Subjective Mind 域；LLM/认知在外部适配器（MODULES：cognition 不直连 Archive）：守住（LLM 在外部适配器）。
 - TRUST-BOUNDARIES §6.1（明文禁长期存储）＋§6.2（金丝雀：日志/trace/dump/错误体命中=0）：守住（禁的是日志，非存储；D2 明确）。
-- D2 是边界扩展（Daemon 静态持有主观数据），不违反现有冻结决议，须 Owner 明确批准。
+
 
 ## 4. 实施前置（仍须冻结/设计）
 - C-OPEN-03 隐私过滤层（脱敏）设计冻结。
 - W-OPEN-01..05、C-OPEN-01..02 其余未决。
 - 激活扩散算法本体＋归属细节；刻意检索 action 的契约设计。
 - 记忆数据模型（P3）＋只读记忆 API 契约。
--  落盘仓库作为基线。
+
 
 ## 5. 效力
-本决议签署冻结后，W-OPEN-06/C-OPEN-04 关闭；WEAVER/CONSOLIDATION 据此修订；P3 E0 方可设计。
+本决议签署冻结后，WEAVER/CONSOLIDATION 据此修订；P3 E0 方可设计。
 签署前任何模块不得据此实现。
 
 ## 6. Owner 签署
