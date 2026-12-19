@@ -28,7 +28,7 @@
 
 | 类别 | `persona_id` | 本文件中的表 |
 |---|---|---|
-| 人格数据表 | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `runtime_state` / `memory_nodes` / `memory_fragments` / `memory_edges` / `thought_threads` / `dream_sessions` / `action_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` / `erasure_tombstones` |
+| 人格数据表 | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `runtime_state` / `memory_nodes` / `memory_fragments` / `memory_edges` / `thought_threads` / `dream_sessions` / `action_records` / `factual_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` / `erasure_tombstones` |
 | 全局系统表 | **不带** | `schema_migrations`、`adapter_registry`、`adapter_registry_audits`（`personas` 以自身 `id` 为主键） |
 | 派生索引 / 易失缓存 | 可带可不带；**不带时必须限定单一人格** | `memory_fts`（不带，经 `node_id` 限定，可重建）/ `activation_states`（带 `persona_id`，可重建） |
 
@@ -181,7 +181,7 @@ CREATE TABLE schema_migrations (
 
 ### 3.1 原文旁路禁令（各字段的具体约束）
 
-原始正文只允许存在于**短暂感知缓冲**（TTL）以及其后**编码出的主观记忆密文片段**。
+原始正文只允许存在于**短暂感知缓冲**（TTL）、其后编码出的主观记忆密文片段，以及**仅模式②**的专用完整事实存储 AEAD 密文。模式①不存在完整事实存储/完整事实记录；模式②的完整事实是独立新存储，不是 Archive，仍不得明文落盘。
 以下位置**一律不得**成为永久原文储存的旁路：
 
 | 位置 | 允许存什么 | 明确禁止 |
@@ -196,6 +196,7 @@ CREATE TABLE schema_migrations (
 | `runtime_state.checkpoint_json` | 游标、队列位置、版本号、活跃 ID 列表 | 任何正文、对话片段、思维内容 |
 | 日志 / 遥测 | 计数、耗时、错误码、ID | 默认不记录原文；确需时须脱敏并显式开关 |
 | `sessions.meta_json` | 适配器侧标识与配置 | 会话消息内容 |
+| `factual_records.content_enc`（仅模式②） | AEAD 密文；按人格内容密钥；密钥指针独立于 Archive/主观记忆密钥 | 任何明文、可读摘要、普通哈希；模式①不得写入；不得把 Archive 内容导入 |
 
 **`events.summary` 白名单（严格穷举，不得扩展而不改本文件）**
 
@@ -488,7 +489,7 @@ SQLite FTS5 的索引内容默认是**明文**，`node:sqlite` 无法对索引�
 ### 4.2 主观正文加密审查清单（P3 / P5 必须逐项定案）
 
 除已明确加密的列（`memory_nodes.payload_enc`、`memory_fragments.content_enc`、
-`archive_records.content_enc`）外，以下列**可能承载主观正文或私人内容**，
+`archive_records.content_enc`、`factual_records.content_enc`）外，以下列**可能承载主观正文或私人内容**，
 在 P3（记忆）与 P5（认知）实现前必须逐项确认：加密 / 白名单限制 / 或改存引用。
 
 **P3 必须审查（记忆层）**
@@ -512,7 +513,34 @@ SQLite FTS5 的索引内容默认是**明文**，`node:sqlite` 无法对索引�
 
 审查通过的结论必须回写本节。**未定案前，上述列不得以明文自由文本形式落盘。**
 
+### 4.3 完整事实存储与人格安全模式（P3，设计细化）
+
+> 本节落实已签 `ADR-MEM-ARCH-001` / `ADR-MEM-MODE-001`。P1 六表不变；以下为 **P3 目标设计**，不表示已建表或已实现；详细 schema、密钥接口与 Migration 由 P3 E0 冻结。
+
+**人格级模式**：目标给 `personas` 增加 `security_mode` 字段，默认 `'subjective_forgetting'`（模式①），`CHECK (security_mode IN ('subjective_forgetting','complete_record'))`。模式②只能由用户命令开启；切换与数据处理可审计。模式①不得新建/开启完整事实记录。P1 当前没有该字段；P3 Migration 时落地。
+
+**完整事实表（目标名 `factual_records`，独立于 `archive_records` 与主观记忆）**：
+
+```sql
+CREATE TABLE factual_records (
+  id            TEXT PRIMARY KEY,
+  persona_id    TEXT NOT NULL REFERENCES personas(id), -- 模式在 personas.security_mode（①/②）；读取闸门按人格校验；记录不冗余
+  content_enc   BLOB NOT NULL,       -- AEAD 密文；按人格内容密钥
+  enc_key_id    TEXT NOT NULL,       -- 人格级内容密钥指针；不是 Archive/主观记忆密钥
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+CREATE INDEX ix_factual_records_persona ON factual_records (persona_id, created_at);
+```
+
+- 读取必须经 `factual-record` 的读取闸门：先检查人格为模式②；模式①一律拒绝；访问审计记录元数据，日志无明文/正文。
+- `content_enc` 必须为 AEAD 密文；密钥材料不入库，`enc_key_id` 按人格指向独立内容密钥；密钥层级、轮换/销毁仿 Archive Writer 的独立密钥管理，与 `archive_records.enc_key_id` / 主观记忆 `key_id` 不得混用或派生。
+- 完整事实存储不是 Archive：不提供 Archive 读取接口，不参与 Archive 的保留/审计语义；也不写入主观 `memory_nodes` / `memory_fragments`。模式②读取闸门与 R1 分离；Archive 两模式仍封死。
+- 模式切换：②→①按用户决定删除完整事实并销毁密钥（恢复真实遗忘），或保留密文但关闭读取闸门/无钥；①→②按用户决定追溯存档或自此新记；开启②必须全部告知 + 警告。具体数据处理以 `ADR-MEM-MODE-001` D6 为准，并在 P3 设计中固化。
+- **P3 未实现**：不得在 P1/P2 建表、写 Migration 或据此实现读取接口。
+
 ## 5. 三期表（P6–P8）
+
 
 ```sql
 CREATE TABLE erasure_tombstones (        -- 不含原文的不可逆墓碑
@@ -610,6 +638,8 @@ CREATE UNIQUE INDEX ux_conflict_delivery
 ```
 
 ### 5.1 Archive 表字段约束（完整性、指纹、保留）
+
+> 完整事实存储（`factual_records`）独立于 Archive，不得复用 `archive_records` / `archive_decisions` / `archive_conflict_records` 或 Archive 密钥；读取闸门只服务模式②的完整事实，不改变 Archive 的 R1。
 
 1. `event_id` 为主键，**天然幂等**：重复归档请求视为已存在，不产生第二条记录。
 2. `content_enc` **必须**是 AEAD 密文。`enc_key_id` 属 Archive 密钥域，**不得**与
