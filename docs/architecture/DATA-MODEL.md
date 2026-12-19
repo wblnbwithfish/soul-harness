@@ -355,6 +355,7 @@ P1 六表之外，SH-010 增加两张**全局系统表**（均不带 `persona_id
 | `status` | `active` / `revoked` |
 | `sources_json` | 非空 JSON 数组；Registry 再次校验受控 `source` |
 | `persona_ids_json` | 非空 JSON 数组；Registry 再次校验受控 `personaId` |
+| `scopes_json` | P3 文档设计：允许的 capability scope（`memory:read` / `memory:propose` / `factual:gate`）；新 scope 签发时必须绑定单一 `personaId`；contracts 定义，代码留 E1 |
 | `capability_id` | UNIQUE；非明文 capability 标识 |
 | `capability_hash` | UNIQUE；只存不可逆摘要，**不存 capability 明文** |
 | `created_at` / `expires_at` | `expires_at > created_at`；服务层强制 30 天 TTL |
@@ -379,12 +380,15 @@ P1 六表之外，SH-010 增加两张**全局系统表**（均不带 `persona_id
 
 这两张表支撑 `POST /v1/stimuli` 的 capability 鉴权与 Registry scope 校验，不改变 `events` 的去重键。
 
+> **P3 能力 scope（文档设计，代码留 E1）**：`memory:read` / `memory:propose` / `factual:gate` 由 contracts 定义；`adapter_registry.scopes_json` 承载并绑定 personaId；`factual:gate` 闸门二次校验 `personas.security_mode`，模式①拒绝。
+
 ## 4. 二期表（P3–P5：记忆网络与思维）
 
 ```sql
 CREATE TABLE memory_nodes (
   id                    TEXT PRIMARY KEY,
   persona_id            TEXT NOT NULL REFERENCES personas(id),
+  source_event_id       TEXT,                -- 可空；来源 eventId；一 event 可多节点；非全局唯一（B4）
   kind                  TEXT NOT NULL,       -- 开放注册表：Experience/Person/Concept/Emotion/…
   payload_enc           BLOB,                -- 主观正文，按密钥加密
   key_id                TEXT,                -- 内容密钥标识；遗忘时销毁
@@ -463,6 +467,8 @@ CREATE INDEX ix_threads_persona_state ON thought_threads (persona_id, state, pri
 CREATE VIRTUAL TABLE memory_fts USING fts5(node_id UNINDEXED, body, tokenize = 'unicode61');
 ```
 
+**记忆节点幂等形态（B4）**：`memory_nodes.source_event_id` 可空；不设全局唯一约束。一个 event 可产生多个节点，提交器采用**批内去重/复合键**；复合键与唯一索引形态 E5 定清。禁止内容哈希/指纹幂等。
+
 ### 4.1 FTS 明文与真实遗忘的冲突（OPEN）
 
 SQLite FTS5 的索引内容默认是**明文**，`node:sqlite` 无法对索引加密。
@@ -527,6 +533,8 @@ CREATE TABLE factual_records (
   persona_id    TEXT NOT NULL REFERENCES personas(id), -- 模式在 personas.security_mode（①/②）；读取闸门按人格校验；记录不冗余
   content_enc   BLOB NOT NULL,       -- AEAD 密文；按人格内容密钥
   enc_key_id    TEXT NOT NULL,       -- 人格级内容密钥指针；不是 Archive/主观记忆密钥
+  source_event_id TEXT,              -- 可空；追溯导入可无 eventId；唯一性 E4/E5 定清
+  ciphertext_sha256 TEXT NOT NULL,   -- 密文完整性；禁止原文普通 SHA-256
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL
 );

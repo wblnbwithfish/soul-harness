@@ -58,11 +58,14 @@
 |---|---|---|
 | `tsk` | taskId（逻辑任务，见 §4.4） | **P1 建 `tasks` 表前**（已定） |
 | `cnf` | 归档冲突记录 ID（`archive_conflict_records.id`，见 `DATA-MODEL.md` §5.3） | P8 建表前（已定） |
+| `mem` | 记忆节点 ID（`memory_nodes.id`） | P3 建表前（已定，B1） |
+| `edg` | 记忆边 ID（`memory_edges.id`） | P3 建表前（已定，B1） |
+| `frg` | 记忆片段 ID（`memory_fragments.id`） | P3 建表前（已定，B1） |
 
 - 总长度固定 **30 字符**。
 - 字母表：`0123456789ABCDEFGHJKMNPQRSTVWXYZ`（Crockford Base32，排除 `I L O U`，大小写不敏感编码为**大写**）。
 - **六类核心 ID 正则**（SH-003.2 未修改）：`^(psn|ses|thr|run|evt|act)_[0-9A-HJKMNP-TV-Z]{26}$`
-- **辅助标识正则**：`^(tsk|cnf)_[0-9A-HJKMNP-TV-Z]{26}$`
+- **辅助标识正则**：`^(tsk|cnf|mem|edg|frg)_[0-9A-HJKMNP-TV-Z]{26}$`
 - 两者**分开校验**：核心正则**不得**被放宽去吞辅助前缀，否则"六类身份"契约就失去约束力。
 
 ### 3.2 算法
