@@ -1,276 +1,105 @@
-# 记忆编织器的分层架构设计
+# 记忆编织器设计（意识渲染分层管线）
 
 | 字段 | 内容 |
 | :--- | :--- |
-| **文档编号** | ADR-MEM-WEAVER-001（建议） |
-| **状态** | DRAFT（审查员建议草案） |
-| **关联架构** | `docs/architecture/cognitive-architecture-r1.md` §2.3, §4 |
-| **关联模块** | Memory Network, Immediate Cognition |
-| **起草** | 独立架构审查员（基于项目负责人口头共识） |
-| **日期** | 2026-12-11 |
+| **文档编号** | ADR-MEM-WEAVER-001（沿用已提交文件名；编号规范见 W-OPEN-07） |
+| **状态** | DRAFT v2（重写稿，整体替换 2026-12-11 版；未接受，不得据此实现） |
+| **阶段归属** | P5 认知层（依赖 P3 记忆网络与 activation；两者当前均 DRAFT/未实现） |
+| **关联模块** | cognition（承载方）、activation、memory-graph、models、runtime（编排） |
+| **起草** | 独立架构审查员 |
+| **日期** | 2026-12-20 |
 
----
+## 0. 重写声明（v1 勘误）
 
-## 1. 背景与动机
+v1 含以下失实内容，本版全部移除：
+1. 引用不存在的 `docs/architecture/cognitive-architecture-r1.md`；
+2. 虚构模块名 Memory Network / Immediate Cognition / Activation Engine / Context Assembler；
+3. 虚构明文列 `narrative_summary` 与自由文本 `emotion_tag`；
+4. 硬编码节点/关系枚举（实际为开放注册表）；
+5. 润色器直连模型端点（绕过 models 包）。
 
-R1 架构将记忆定义为"异质关联网络"，要求唤醒机制不仅仅是向量检索，还需要体现联想、情绪共振和时间衰减。在前期讨论中，项目负责人确立了以下方向：
+**证据基线**：`docs/architecture/MODULES.md` §2/§3；`docs/architecture/DATA-MODEL.md` §4/§4.2/§6.1/§7；
+`docs/architecture/TRUST-BOUNDARIES.md` R2/§4；`docs/PLAN.md` §3（R01/R02/R03）、§8（H03/H12/H13/H15）、§9；
+`docs/architecture/AI-DEVELOPMENT-RULES.md` §3/§8/§10。
 
-- 采用"路径三·认知激活架构"：通过扩散激活算法在记忆图谱上唤醒相关子图，而非简单的 Top-K 向量检索。
-- 唤醒后的记忆节点需要被"编织"成连贯的、可被主模型消费的上下文，而非直接拼接原始数据碎片。
-- 编织过程需要兼顾**事实准确性**与**联想自然度**。
+## 1. Context
 
-本文档定义"记忆编织器（Memory Weaver）"的分层架构，明确各层职责边界、输入输出契约及降级策略。
+- MODULES.md §2 已将"意识渲染（ActivatedMemorySet → 有限视角）"划归 `cognition`。本 ADR 是该职责的内部实现设计，**不新增模块、不新增跨模块依赖**（MODULES §3 依赖表保持不变）。
+- PLAN R01/R02 要求持续自发联想与并行动态激活；H15 要求仅靠意义、情绪或情境即可激活相关经历。渲染是激活结果进入模型的唯一通道（TRUST-BOUNDARIES §4：模型读主观记忆"仅经渲染结果"）。
+- Owner 讨论决议（口头，非仓库既有决议）：分层编织；纯代码层保底；小模型润色为可配置项、默认关闭；渲染输出受预算约束。
 
----
+## 2. Decision
 
-## 2. 设计目标
+### D1 定位与命名
+"Memory Weaver" 仅为 cognition 包内渲染管线的组件名。对外接口属于 cognition 的"线程管理、渲染"职责范围。
 
-| 编号 | 目标 | 优先级 |
-| :--- | :--- | :--- |
-| G-1 | 编织结果必须忠于原始记忆节点的事实内容，不得凭空捏造 | P0 |
-| G-2 | 纯代码编织路径必须零 LLM 调用，延迟 < 10ms | P0 |
-| G-3 | 小模型润色路径必须作为可配置项，默认关闭 | P0 |
-| G-4 | 编织器不得修改、删除或新增记忆节点，仅做只读消费 | P0 |
-| G-5 | 编织结果应具备叙事连贯性，支持"联想感" | P1 |
-| G-6 | 编织失败时必须降级，不得阻塞主认知循环 | P0 |
+### D2 输入契约（对齐真实 Schema）
+- 输入为 activation `step(dt)` 产出的**内存活跃集**（MODULES §3）。`activation_states` 表是易失缓存、可重建、非权威（DATA-MODEL §4），渲染不得以其为权威来源。
+- 节点主观正文经 memory-graph 公开读取接口获得**解密后的片段**（`payload_enc` / `memory_fragments.content_enc`）。解密接口与密钥归属未定（见 W-OPEN-01；persistence 的密钥指针尚未交付）。
+- 节点字段以 `memory_nodes` 实际列为准：`kind`（开放注册表）、`lifecycle`、`emotion_json`（数值向量+枚举标签）、`subjective_time`、`source_impression`（按 §4.2 定案形态）。**不存在明文叙事摘要列**；"叙事摘要"是编码期生成、以密文存储的主观正文，渲染期解密使用。
+- 活跃集必须携带 `personaId` 与 `baseEpoch`。
 
----
+### D3 Layer 1：纯代码渲染（必选）
+1. 排序：激活分降序；同分按近期优先。确定性、幂等：同输入同输出。
+2. 连接模板按**已注册的关系类型**查表（初始注册表由 P3 contracts 决定，DDL 注释示例：Episodic/Semantic/Emotional）；未注册/未知类型走中性模板，不得抛错。
+3. 零新增事实：只使用解密片段与枚举标签，不生成新内容。
+4. 有限视角预算：输出长度受配置约束，超限按激活分截断低分节点。此为**输入侧渲染预算**，与 PLAN §9"不以固定 Token 限额截断质量"（针对模型输出侧）不冲突；边界澄清见 W-OPEN-04。
+5. 输出 `RenderedMemoryView { text, sourceNodeIds, truncated, personaId, baseEpoch }`：
+   - **仅存在于进程内存**，供本次模型调用使用；
+   - 禁止写入日志、检查点、`tasks.payload_json`、`events.summary`（DATA-MODEL §3.1 原文旁路禁令）；
+   - 禁止作为权威记忆提交（R2）。
 
-## 3. 架构概览
+### D4 Layer 2：可选润色（默认关闭）
+1. 经 `models.propose(kind=渲染润色, input=骨架)` 调用；供应商与档位由 models 质量分层决定，cognition 不自持端点。
+2. 输出必须过 contracts JSON Schema 校验（AI-DEVELOPMENT-RULES §十条禁止第 4 条）。
+3. 护栏：超时（建议 ≤2s，待实测）、失败、长度比超限（建议 ≤2.0）→ 降级为 Layer 1 输出，记录结构化原因码（不含内容）。
+4. 润色结果**只是渲染文本**，永不写回记忆；若未来允许"润色结果固化为记忆"，必须另走提案-提交器全链并新开 ADR。
 
-```
-┌─────────────────────────────────────────────────────┐
-│              Immediate Cognition（主认知循环）         │
-│                                                     │
-│  Stimulus ──► Memory Router ──► [Activated Subgraph]│
-│                                       │             │
-│                                       ▼             │
-│                              ┌─────────────────┐    │
-│                              │  Memory Weaver   │    │
-│                              │                 │    │
-│                              │  Layer 1:       │    │
-│                              │  Fact Weaver    │    │
-│                              │  (纯代码,必选)   │    │
-│                              │       │         │    │
-│                              │       ▼         │    │
-│                              │  Layer 2:       │    │
-│                              │  Association    │    │
-│                              │  Polisher       │    │
-│                              │  (小模型,可选)   │    │
-│                              └────────┬────────┘    │
-│                                       │             │
-│                                       ▼             │
-│                              [Memory Stream]        │
-│                                       │             │
-│                                       ▼             │
-│                              Context Assembler      │
-│                              (注入主模型 Prompt)     │
-└─────────────────────────────────────────────────────┘
-```
+### D5 生命周期与纪元门禁
+- 仅 `lifecycle ∈ {ACTIVE, FADING}` 的节点可渲染；`ERASURE_PENDING / ERASED` 一律排除。
+- `baseEpoch` 低于当前 Persona epoch 的活跃集整体丢弃（DATA-MODEL §6.1 第 3 条；H13）。
+- 渲染严格按 persona 隔离（H12）。已遗忘内容在渲染输出中命中数必须为 0（H03 金丝雀）。
 
-**数据流方向**：单向只读。编织器从激活子图读取数据，输出记忆流，不写回记忆存储。
+### D6 情绪上下文
+cognition 与 activation 的允许依赖均不含 personality（MODULES §3）。情绪共振所需的当前情绪状态由 **runtime 编排时作为输入参数传入**，不得新增依赖边。若未来需要直连，先改 MODULES 再实现。
 
----
+### D7 降级
+空活跃集 → 空视图；节点正文缺失/解密失败 → 跳过该节点并记结构化警告（不含内容）；任何渲染故障不得阻塞认知循环，最坏情况以无记忆注入继续。
 
-## 4. 输入契约：激活子图（Activated Subgraph）
+## 3. Consequences
 
-编织器的输入由上游"扩散激活算法"产出，结构如下：
+- 正面：渲染路径零权威写入、可降级、可金丝雀测试；与既有模块边界零冲突。
+- 代价：Layer 1 表现力受模板限制；Layer 2 增加时延与成本（默认关闭以控险）。
+- 性能目标（**建议值，未实测**）：Layer 1 在 ≤20 节点时 <10ms；需结合 PLAN §9 激活 Tick 5–20Hz 实测校准。
+- 测试要求（AI-DEVELOPMENT-RULES §8）：
+  - 单元：确定性/截断/未知关系类型/空集；
+  - 集成：真实 SQLite 读取节点（禁 mock）；
+  - 安全：H03 金丝雀（遗忘后渲染命中=0）、H12 双人格隔离、H13 迟到活跃集丢弃；
+  - 润色：Schema 负例 fixtures、超时/失败降级路径。
 
-```
-ActivatedSubgraph {
-    stimulus_summary: string,          // 当前刺激的摘要
-    nodes: [ActivatedNode],            // 被激活的节点列表（已按激活分降序）
-    edges: [ActivatedEdge],            // 被激活的边列表
-    activation_metadata: {
-        total_energy: float,           // 总激活能量
-        hop_depth: int,                // 扩散跳数
-        timestamp: datetime            // 激活时间
-    }
-}
+## 4. 被否决的备选
 
-ActivatedNode {
-    node_id: string,
-    node_type: enum(episodic, semantic, emotional, intention, dream),
-    narrative_summary: string,         // 预生成的叙事摘要（写入时已固化）
-    activation_score: float,           // 0.0 ~ 1.0
-    emotion_tag: string | null,
-    created_at: datetime,
-    last_accessed_at: datetime
-}
-
-ActivatedEdge {
-    source_id: string,
-    target_id: string,
-    relation_type: enum(causal, temporal, co_occurrence, emotional_link, semantic),
-    weight: float                      // 0.0 ~ 1.0
-}
-```
-
-**关键约束**：
-- `narrative_summary` 必须在记忆写入（固化）阶段预先生成，编织器**不负责**生成摘要。
-- 激活子图中的节点数量应有上限（建议 ≤ 20），由上游激活算法控制，编织器不做截断。
-
----
-
-## 5. Layer 1：纯代码编织器（Fact Weaver）
-
-### 5.1 职责
-将激活子图中的节点和边，按照预定义的模板和排序规则，拼接为"记忆骨架（Fact Skeleton）"。
-
-### 5.2 核心规则
-1. **排序**：节点按 `activation_score` 降序排列；同分时按 `created_at` 降序（近期优先）。
-2. **边关系映射**：根据 `relation_type` 选择连接模板。
-3. **零幻觉**：仅使用 `narrative_summary` 中已有的文本，不添加任何新信息。
-4. **幂等性**：相同输入必须产出相同输出。
-
-### 5.3 连接模板（初始版本，可扩展）
-
-| 边类型 | 模板 |
+| 备选 | 否决理由 |
 | :--- | :--- |
-| `temporal` | "{source}。随后，{target}。" |
-| `causal` | "{source}。这导致了{target}。" |
-| `co_occurrence` | "{source}。与此同时，{target}。" |
-| `emotional_link` | "{source}。这种感受也关联到{target}。" |
-| `semantic` | "{source}。与之相关的是，{target}。" |
+| 长上下文全量注入 | Owner 明确否决；与"有限视角"职责冲突 |
+| 日记式摘要注入 | 有损压缩；摘要若明文落盘违反 §3.1/§4.2 |
+| 独立 Weaver/Context Assembler 模块 | 违反 MODULES §2（渲染已属 cognition） |
+| 润色器直连端点 | 绕过 models 路由与用量/失败记录 |
+| 明文 narrative_summary 列 | 违反加密设计与 §4.2 审查清单 |
 
-### 5.4 输出
-```
-FactSkeleton {
-    text: string,                      // 拼接后的记忆骨架文本
-    source_node_ids: [string],         // 引用的节点 ID 列表（用于溯源）
-    used_edge_count: int,
-    truncated: bool                    // 是否因长度限制被截断
-}
-```
-
-### 5.5 性能要求
-- 延迟：< 10ms（20 个节点以内）。
-- 无外部依赖，纯内存计算。
-
----
-
-## 6. Layer 2：小模型润色器（Association Polisher）
-
-### 6.1 职责
-将 Layer 1 产出的"记忆骨架"润色为更连贯、更具"联想感"的"回忆流（Memory Stream）"。
-
-### 6.2 启用条件
-- **默认关闭**。
-- 通过配置项 `memory.weaver.polisher.enabled` 控制。
-- 开启时，需指定模型端点和超时时间。
-
-### 6.3 严格约束
-1. **禁止添加事实**：润色器不得引入输入骨架中不存在的事实、时间、地点、人物或情绪。
-2. **仅允许语言修饰**：可添加连接词、过渡句、语气修饰。
-3. **必须保留溯源**：输出中必须携带 `source_node_ids`，与 Layer 1 一致。
-4. **超时降级**：若润色器响应超时（建议 ≤ 2s），直接降级为 Layer 1 输出。
-5. **输出校验**：润色后的文本长度不得超过骨架文本的 2 倍（防止小模型"发散"）。
-
-### 6.4 Prompt 模板（参考）
-```
-你是一个记忆润色器。
-输入是一段由事实片段组成的记忆骨架。
-你的任务是将这些片段连接成一段连贯的回忆。
-
-严格规则：
-- 绝对禁止添加任何输入中不存在的事实。
-- 只允许添加连接词、过渡句和轻微的语气修饰。
-- 保持第一人称视角。
-
-输入骨架：
-{fact_skeleton}
-
-输出回忆：
-```
-
-### 6.5 输出
-```
-MemoryStream {
-    text: string,                      // 润色后的回忆流（或降级为骨架文本）
-    source_node_ids: [string],         // 溯源 ID（与 Layer 1 一致）
-    polished: bool,                    // 是否经过润色
-    polish_latency_ms: int | null,
-    fallback_reason: string | null     // 若降级，记录原因
-}
-```
-
----
-
-## 7. 配置项设计
-
-```yaml
-memory:
-  weaver:
-    # Layer 1 配置
-    fact_weaver:
-      max_nodes: 20                    # 单次编织最大节点数
-      max_output_tokens: 500           # 骨架文本最大 Token 数
-      sort_strategy: "activation_desc" # 排序策略
-
-    # Layer 2 配置（可设置项）
-    polisher:
-      enabled: false                   # 默认关闭
-      model_endpoint: ""               # 小模型端点
-      model_name: ""                   # 模型名称
-      timeout_ms: 2000                 # 超时时间
-      max_output_ratio: 2.0            # 输出长度 / 输入长度 上限
-      fallback_on_error: true          # 出错时降级为 Layer 1
-```
-
----
-
-## 8. 错误处理与降级策略
-
-| 场景 | 处理方式 |
-| :--- | :--- |
-| 激活子图为空 | 返回空 `MemoryStream`，不注入任何记忆上下文 |
-| 节点缺少 `narrative_summary` | 跳过该节点，记录警告日志 |
-| Layer 1 拼接超长 | 按 `activation_score` 截断低分节点，标记 `truncated: true` |
-| Layer 2 超时 | 降级为 Layer 1 输出，记录 `fallback_reason: "timeout"` |
-| Layer 2 输出校验失败 | 降级为 Layer 1 输出，记录 `fallback_reason: "validation_failed"` |
-| Layer 2 服务不可用 | 降级为 Layer 1 输出，记录 `fallback_reason: "service_unavailable"` |
-
-**核心原则**：编织器的任何故障不得阻塞主认知循环。最坏情况下，主认知循环应在无记忆注入的状态下继续运行。
-
----
-
-## 9. 模块边界
-
-| 模块 | 职责 | 与编织器的关系 |
-| :--- | :--- | :--- |
-| Memory Network | 存储节点、边、叙事摘要 | 编织器的**只读数据源** |
-| Activation Engine | 扩散激活算法，产出激活子图 | 编织器的**上游** |
-| Memory Weaver | 将激活子图编织为记忆流 | 本文档定义的对象 |
-| Context Assembler | 将记忆流注入主模型 Prompt | 编织器的**下游** |
-| Immediate Cognition | 主认知循环 | 最终消费方 |
-
-**禁止事项**：
-- 编织器不得直接访问持久化存储，仅消费激活子图。
-- 编织器不得修改激活子图的内容。
-- 编织器不得调用主模型（大参数 LLM）。
-
----
-
-## 10. 未决问题
+## 5. 未决问题
 
 | 编号 | 问题 | 状态 |
 | :--- | :--- | :--- |
-| W-OPEN-01 | 连接模板是否需要支持多语言？当前假设为中文。 | 待定 |
-| W-OPEN-02 | `narrative_summary` 的生成规范需要在"记忆固化"模块中单独定义。 | 待定 |
-| W-OPEN-03 | 润色器的小模型选型（本地部署 vs API 调用）需结合 Daemon 部署形态决定。 | 待定 |
-| W-OPEN-04 | 是否需要为不同 `node_type`（episodic, emotional, dream 等）设计差异化的编织模板？ | 待定 |
-| W-OPEN-05 | 激活子图的节点上限（20）是否合理，需结合实际激活算法的扩散范围验证。 | 待定 |
+| W-OPEN-01 | 解密接口与主观记忆密钥归属（persistence 密钥指针未交付）；渲染明文的生命周期边界 | 待定，P3 前置 |
+| W-OPEN-02 | 初始关系模板集合与多语言 | 待定 |
+| W-OPEN-03 | 润色档位选择与本地 0.5B 是否可胜任（Owner 判断：服从性差；需实测） | 待定 |
+| W-OPEN-04 | 渲染预算与 PLAN §9"不以固定 Token 限额截断质量"的边界澄清 | 待 Owner 裁决 |
+| W-OPEN-05 | 活跃集节点上限（建议 ≤20，待 activation 传播预算定案后校准） | 待定 |
+| W-OPEN-06 | 渲染结果是否允许易失缓存（仅内存、随 epoch 失效） | 待定 |
+| W-OPEN-07 | ADR 编号规范：ADR-00N 与 ADR-MEM-*-001 并存，是否归一 | 待 Owner 裁决 |
 
----
+## 6. 实施门槛
 
-## 11. 审查备注
-
-1. 本文档为**审查员建议草案**，基于项目负责人在讨论中确认的方向（路径三·认知激活架构、分层编织、小模型润色器作为可设置项）整理而成。
-2. 本文档**未涉及**扩散激活算法的具体设计（属于上游模块），也未涉及记忆固化（写入）流程。这两部分需要单独的 ADR。
-3. 在正式落库前，建议项目负责人：
-   - 确认配置项的命名和默认值。
-   - 确认连接模板的初始集合是否满足需求。
-   - 确认未决问题的优先级和责任人。
-4. 本文档不应被视为已冻结的架构决议。在项目负责人签字确认前，任何模块不得基于本文档开始实现。
-
----
+P3/P5 均 DRAFT/未启动；DATA-MODEL §3 明令"不要提前建记忆表"。本 ADR 被接受前不得写任何实现代码；
+实现须按 AI-DEVELOPMENT-RULES §4 任务单（SH-0NN）与 §5/§6 PR 审查流程；涉及 contracts 新 Schema 属共享核心，PR 必须写明影响面与回滚方式。
