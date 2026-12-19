@@ -57,6 +57,7 @@
 | `sleep-dream` | 睡眠功能周期调度、Dream Sandbox、场景生成与体验者隔离、醒后切换 | 无真实工具/网络/文件权限；**不得仅靠 Worker Thread 隔离** | 未实现 |
 | `models` | 多供应商路由、质量分层、用量与失败记录、结构化提案解析 | 不校验业务权限；不直接写库 | 未实现 |
 | `action-gateway` | 现实权限校验、幂等、执行、回执、撤销。**独立进程**，达门槛才启用 | 不解释意图；不持有主观记忆 | 未实现 |
+| `factual-record` | **完整事实记录＋读取闸门（模式②）**：AEAD 密文、按人格内容密钥指针、模式校验、访问审计（日志无明文） | 不读 Sealed Archive；不承载主观记忆/认知/动作；不替代 Archive；模式①不启用 | **未实现（P3 设计；§7 门槛前不启用）** |
 | `archive-writer` | 原始记录**加密**落盘（AEAD 独立密钥、HMAC 指纹密钥另置）、密文完整性校验、`expires_at` 有限期保留、按 `eventId` 幂等（**同 ID 重试不得二次 append**）、同 ID 异内容**拒绝覆盖并报冲突**；对外三个接口：**`append`（写）**、**`status`（只回 eventId/state/ref）**、**`compare`（只回 match/conflict/not_found，不回内容；仅 Ingress 去重路径可调，且不解密）**。**唯一写入者 + 独立进程 + 独立权限**，达门槛才启用 | **不向 Brain 提供任何读取接口或密钥**；`status` / `compare` 均不返回原文/密文/指纹/长度；不解释内容；不参与主观记忆 | 未实现 |
 | `adapter-sdk` | 适配器协议、可信信封（**含 `requestNonce` 格式约束**）、stimulus 校验、nonce、capability client、`./testing` mock；测试用内存 Registry 替身 | 不含具体平台实现；不持有生产 Registry 或状态；不做 Daemon 授权 | **已实现（SH-010 E1/E5，最小版本）**；主 index 不导出 testing |
 
@@ -71,8 +72,9 @@
 | `attention` | contracts | 信封评估 → 注意判定 |
 | `perception` | contracts | 规范化、编码判定、TTL 缓冲 |
 | `memory-graph` | contracts, persistence | 节点/边 CRUD、查询、索引维护 |
+| `factual-record` | contracts, persistence | 模式②完整事实写入/读取闸门（模式①拒绝） |
 | `activation` | contracts, memory-graph | `step(dt)` → 活跃集 |
-| `cognition` | contracts, memory-graph, activation, models | 线程管理、渲染 |
+| `cognition` | contracts, memory-graph, activation, models, factual-record | 线程管理、渲染；模式②经 `factual-record` 闸门读取完整事实 |
 | `memory-dynamics` | contracts, persistence, memory-graph | 巩固/重构/遗忘事务 |
 | `sleep-dream` | contracts, persistence, memory-graph, models | 睡眠周期、梦境会话 |
 | `models` | contracts | `propose(kind, input)` → 校验前的原始提案 |
@@ -129,7 +131,7 @@
 
 ## 7. 隔离门槛与模块启用顺序
 
-P1 只有单库单进程，**不具备物理隔离**（见 `TRUST-BOUNDARIES.md` §5.1）。因此以下三个模块
+P1 只有单库单进程，**不具备物理隔离**（见 `TRUST-BOUNDARIES.md` §5.1）。因此以下模块
 虽然定义了接口，但**在门槛达成前不得启用**：
 
 | 模块 | 门槛 | 未达门槛时 |
@@ -137,8 +139,8 @@ P1 只有单库单进程，**不具备物理隔离**（见 `TRUST-BOUNDARIES.md`
 | `archive-writer` | 独立 db 文件 + 独立进程 + Brain 无读权限与无密钥 + 加密存储 + 按 `eventId` 幂等 + 受限 IPC（`append` / `status` / `compare`） + 有限期保留分类 + 句柄审计 | **仍允许接收事件**（P1 决议）：正文随感知缓冲 TTL 删除，`disposition` 为 NULL、`archive_state='none'`、`archive_ref` 为 NULL，**不承诺审计能力** |
 | `action-gateway` | 独立进程 + 独立令牌 + 幂等持久化 + 回执校验 + 重复执行=0 测试 | 不执行任何真实外部动作 |
 | `sleep-dream`（梦境部分） | **独立进程**（非 Worker）+ 无网络/无文件写/无工具令牌 + 逃逸测试 | 梦境不启用；睡眠的记忆巩固可先做（不涉及执行权限） |
+| `factual-record`（完整事实） | P3 设计冻结 + 模式②显式启用 + 读取闸门 / AEAD 按人格密钥 / 访问审计 + P0 安全复核 | 不启用；模式①不存在完整事实库；P3 未实现 |
 
 **Worker Thread 只用于非安全目的的数值计算**（激活传播等），不可作为任何安全边界。
 
-对应阶段：Archive 与 Action Gateway 属 P8；梦境属 P7。在此之前，`runtime` 只装配 mock/空实现，
-且**不得**对外声称这些能力存在。
+对应阶段：`factual-record` 属 P3；Archive 与 Action Gateway 属 P8；梦境属 P7。在此之前，`runtime` 只装配 mock/空实现，且**不得**对外声称这些能力存在。

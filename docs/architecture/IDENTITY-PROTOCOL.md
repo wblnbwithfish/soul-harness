@@ -19,7 +19,7 @@
 
    | 类别 | 是否带 `persona_id` | 例 |
    |---|---|---|
-   | **人格数据表**（持有或指向主观内容、审计、人格状态） | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `thought_threads` / `memory_nodes` / `memory_fragments` / `memory_edges` / `dream_sessions` / `action_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` |
+   | **人格数据表**（持有或指向主观内容、审计、人格状态） | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `thought_threads` / `memory_nodes` / `memory_fragments` / `memory_edges` / `dream_sessions` / `action_records` / `factual_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` |
    | **全局系统表**（部署级，不属任何人格） | **不带** | `schema_migrations`；`personas` 以自身 `id` 为主键 |
    | **派生索引 / 易失缓存**（可从权威表重建） | 可带可不带；**不带时任何查询必须限定到单一人格** | `memory_fts`（经 `node_id` 限定）、`activation_states`（本身带 `persona_id`） |
 
@@ -102,6 +102,7 @@
 - **不得**：由 Adapter 提供；由模型提议；由配置字符串直接当 ID。
 - **终止**：人格不"结束"，只会 `STOPPED`。ID 永久保留（墓碑仅供审计，不复用）。
 - **恢复**：重启后按 ID 恢复，绝不新建第二个。
+- **安全模式（非身份配置）**：每人格有 `securityMode` ①（默认，主观遗忘）/ ②（完整记录），按人格配置、显式、可审计；只在用户命令下切换，不改变 `personaId`；模式边界无跨模式访问。详见 `TRUST-BOUNDARIES.md` §2.1 与 `ADR-MEM-MODE-001`；P3 未实现。
 
 ```json
 { "personaId": "psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC" }

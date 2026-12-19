@@ -1,5 +1,7 @@
 # Soul Harness 2.0 — 后端长期开发路线图与阶段交付规范
 
+> **历史文档，已被 `docs/PLAN.md` 取代（2026-12-20 标注）。** 本文是早期路线图，仅保留作历史追溯；其中的阶段、任务、当前待办与状态不再作为实施或验收依据。当前范围与状态以 `docs/PLAN.md`、已接受 ADR 和当前验收记录为准。
+
 **仓库：** `wblnn/soul-harness`  
 **当前工作阶段：** SH-008E — Daemon Assembly & Lifecycle Integration  
 **当前待办：** E1 Configuration, Error Codes & State Model  
