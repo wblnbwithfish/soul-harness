@@ -15,6 +15,10 @@ import {
   BOOT_ID_PATTERN,
   CONFLICT_RECORD_ID_PATTERN,
   CORE_ID_PATTERN,
+  FACTUAL_RECORD_ID_PATTERN,
+  MEMORY_EDGE_ID_PATTERN,
+  MEMORY_FRAGMENT_ID_PATTERN,
+  MEMORY_NODE_ID_PATTERN,
   EVENT_ID_PATTERN,
   PAYLOAD_KIND_PATTERN,
   PERSONA_ID_PATTERN,
@@ -35,6 +39,10 @@ import type {
   ConflictRecordId,
   CoreId,
   EventId,
+  FactualRecordId,
+  MemoryEdgeId,
+  MemoryFragmentId,
+  MemoryNodeId,
   PersonaId,
   RequestNonce,
   RunId,
@@ -55,6 +63,10 @@ const eventIdRe = new RegExp(EVENT_ID_PATTERN, 'u');
 const actionIdRe = new RegExp(ACTION_ID_PATTERN, 'u');
 const taskIdRe = new RegExp(TASK_ID_PATTERN, 'u');
 const conflictRecordIdRe = new RegExp(CONFLICT_RECORD_ID_PATTERN, 'u');
+const memoryNodeIdRe = new RegExp(MEMORY_NODE_ID_PATTERN, 'u');
+const memoryEdgeIdRe = new RegExp(MEMORY_EDGE_ID_PATTERN, 'u');
+const memoryFragmentIdRe = new RegExp(MEMORY_FRAGMENT_ID_PATTERN, 'u');
+const factualRecordIdRe = new RegExp(FACTUAL_RECORD_ID_PATTERN, 'u');
 
 const adapterIdRe = new RegExp(ADAPTER_ID_PATTERN, 'u');
 const sourceRe = new RegExp(SOURCE_PATTERN, 'u');
@@ -91,6 +103,18 @@ export function isTaskId(value: unknown): value is TaskId {
 }
 export function isConflictRecordId(value: unknown): value is ConflictRecordId {
   return matches(conflictRecordIdRe, value);
+}
+export function isMemoryNodeId(value: unknown): value is MemoryNodeId {
+  return matches(memoryNodeIdRe, value);
+}
+export function isMemoryEdgeId(value: unknown): value is MemoryEdgeId {
+  return matches(memoryEdgeIdRe, value);
+}
+export function isMemoryFragmentId(value: unknown): value is MemoryFragmentId {
+  return matches(memoryFragmentIdRe, value);
+}
+export function isFactualRecordId(value: unknown): value is FactualRecordId {
+  return matches(factualRecordIdRe, value);
 }
 
 /**
@@ -152,6 +176,18 @@ export function parseTaskId(value: unknown): TaskId | null {
 }
 export function parseConflictRecordId(value: unknown): ConflictRecordId | null {
   return isConflictRecordId(value) ? value : null;
+}
+export function parseMemoryNodeId(value: unknown): MemoryNodeId | null {
+  return isMemoryNodeId(value) ? value : null;
+}
+export function parseMemoryEdgeId(value: unknown): MemoryEdgeId | null {
+  return isMemoryEdgeId(value) ? value : null;
+}
+export function parseMemoryFragmentId(value: unknown): MemoryFragmentId | null {
+  return isMemoryFragmentId(value) ? value : null;
+}
+export function parseFactualRecordId(value: unknown): FactualRecordId | null {
+  return isFactualRecordId(value) ? value : null;
 }
 export function parseArchiveRef(value: unknown): ArchiveRef | null {
   return isArchiveRef(value) ? value : null;

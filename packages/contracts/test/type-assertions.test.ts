@@ -13,7 +13,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ArchiveAppendResponse } from '../src/archive/ipc.js';
-import type { ArchiveRef } from '../src/ids/types.js';
+import type { ArchiveRef, EventId, FactualRecordId, PersonaId } from '../src/ids/types.js';
+import type { FactualGateResponse } from '../src/factual/types.js';
+import type {
+  ContentEpoch,
+  MemoryEncodeProposal,
+  RenderedMemoryView,
+  StateVersion,
+} from '../src/memory/types.js';
 
 type R = ArchiveAppendResponse;
 const REF = 'arc-7f3a9c21' as ArchiveRef;
@@ -49,6 +56,14 @@ const archivedCode: R = { result: 'archived', archiveRef: REF, errorCode: CODE }
 // @ts-expect-error duplicate must not carry an errorCode
 const duplicateCode: R = { result: 'duplicate', archiveRef: REF, errorCode: CODE };
 
+describe('memory/factual negative types', () => {
+  it('the illegal values above are type errors, not runtime values', () => {
+    for (const value of [systemFieldProposal, gateWithArchive, renderedWithExtra]) {
+      expect(typeof value).toBe('object');
+    }
+  });
+});
+
 describe('append response union', () => {
   it('runtime values keep their discriminating field', () => {
     expect(archived.result).toBe('archived');
@@ -67,3 +82,51 @@ describe('append response union', () => {
     }
   });
 });
+
+// --- SH-013 E1: memory/factual compile-time boundaries ----------------------
+
+const MEMORY_PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as PersonaId;
+const MEMORY_EVENT = 'evt_01JQ8Z7D9R1T3V5X7Z9A1B3DFH' as EventId;
+const FACTUAL_RECORD = 'fact-7f3a9c21' as FactualRecordId;
+
+const legalProposal: MemoryEncodeProposal = {
+  personaId: MEMORY_PERSONA,
+  sourceEventId: MEMORY_EVENT,
+  baseVersion: 0,
+  baseEpoch: 1 as ContentEpoch,
+  nodes: [{ tempId: 'n1', kind: 'Experience', text: 'hello' }],
+  edges: [{ tempId: 'e1', fromTempId: 'n1', toTempId: 'n1', relation: 'Episodic' }],
+};
+
+const systemFieldProposal: MemoryEncodeProposal = {
+  ...legalProposal,
+  // @ts-expect-error proposal nodes must not carry system-owned lifecycle
+  nodes: [{ tempId: 'n1', kind: 'Experience', lifecycle: 'ACTIVE' }],
+};
+
+const legalGate: FactualGateResponse = {
+  personaId: MEMORY_PERSONA,
+  recordId: FACTUAL_RECORD,
+  content: 'complete fact',
+};
+
+const gateWithArchive: FactualGateResponse = {
+  ...legalGate,
+  // @ts-expect-error gate response must not carry Archive fields
+  archiveRef: 'x',
+};
+
+const legalRendered: RenderedMemoryView = {
+  text: 'hello',
+  sourceNodeIds: [],
+  truncated: false,
+  personaId: MEMORY_PERSONA,
+  baseEpoch: 1 as ContentEpoch,
+};
+
+// @ts-expect-error RenderedMemoryView is closed to extra fields
+const renderedWithExtra: RenderedMemoryView = { ...legalRendered, extra: true };
+
+// @ts-expect-error ContentEpoch and StateVersion are distinct brands
+const crossVersion: ContentEpoch = 0 as StateVersion;
+void crossVersion;

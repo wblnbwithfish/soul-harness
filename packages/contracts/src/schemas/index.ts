@@ -14,6 +14,18 @@ import { archiveAppendRequestSchema, archiveAppendResponseSchema } from './archi
 import { archiveCompareRequestSchema, archiveCompareResponseSchema } from './archive-compare.js';
 import { archiveStatusRequestSchema, archiveStatusResponseSchema } from './archive-status.js';
 import { errorResponseSchema } from './error.js';
+import { emotionV1Schema } from './emotion.js';
+import { factualGateRequestSchema, factualGateResponseSchema } from './factual-gate.js';
+import {
+  activeMemorySetSchema,
+  memoryEdgeSchema,
+  memoryEncodeProposalSchema,
+  memoryFragmentSchema,
+  memoryNodeSchema,
+  memoryReadRequestSchema,
+  memoryReadResponseSchema,
+  renderedMemoryViewSchema,
+} from './memory.js';
 import { stimulusInputV1Schema, stimulusV1Schema } from './stimulus.js';
 import {
   wsV2AuthSchema,
@@ -41,6 +53,17 @@ export const SCHEMA_IDS = [
   'soul.archive.status.response.v1',
   'soul.archive.compare.request.v1',
   'soul.archive.compare.response.v1',
+  'soul.memory.node.v1',
+  'soul.memory.fragment.v1',
+  'soul.memory.edge.v1',
+  'soul.memory.emotion.v1',
+  'soul.memory.active_set.v1',
+  'soul.memory.read.request.v1',
+  'soul.memory.read.response.v1',
+  'soul.memory.encode.proposal.v1',
+  'soul.memory.rendered_view.v1',
+  'soul.factual.gate.request.v1',
+  'soul.factual.gate.response.v1',
   'soul.ws.v2.auth',
   'soul.ws.v2.pull',
   'soul.ws.v2.hello',
@@ -67,6 +90,17 @@ export const SCHEMAS: Readonly<Record<SchemaId, JsonSchema>> = {
   'soul.archive.status.response.v1': archiveStatusResponseSchema,
   'soul.archive.compare.request.v1': archiveCompareRequestSchema,
   'soul.archive.compare.response.v1': archiveCompareResponseSchema,
+  'soul.memory.node.v1': memoryNodeSchema,
+  'soul.memory.fragment.v1': memoryFragmentSchema,
+  'soul.memory.edge.v1': memoryEdgeSchema,
+  'soul.memory.emotion.v1': emotionV1Schema,
+  'soul.memory.active_set.v1': activeMemorySetSchema,
+  'soul.memory.read.request.v1': memoryReadRequestSchema,
+  'soul.memory.read.response.v1': memoryReadResponseSchema,
+  'soul.memory.encode.proposal.v1': memoryEncodeProposalSchema,
+  'soul.memory.rendered_view.v1': renderedMemoryViewSchema,
+  'soul.factual.gate.request.v1': factualGateRequestSchema,
+  'soul.factual.gate.response.v1': factualGateResponseSchema,
   'soul.ws.v2.auth': wsV2AuthSchema,
   'soul.ws.v2.pull': wsV2PullSchema,
   'soul.ws.v2.hello': wsV2HelloSchema,
@@ -84,6 +118,20 @@ export type { JsonSchema } from './types.js';
 export { stimulusInputV1Schema, stimulusV1Schema } from './stimulus.js';
 export { ackResponseSchema } from './ack.js';
 export { errorResponseSchema, ERROR_MESSAGE_MAX_LENGTH } from './error.js';
+export { EPHEMERAL_KEYWORD } from './ephemeral.js';
+export { EMOTION_SCHEMA_ID, emotionValueSchema, emotionV1Schema } from './emotion.js';
+export { factualGateRequestSchema, factualGateResponseSchema } from './factual-gate.js';
+export {
+  activeMemorySetSchema,
+  activeMemorySetValueSchema,
+  memoryEdgeSchema,
+  memoryEncodeProposalSchema,
+  memoryFragmentSchema,
+  memoryNodeSchema,
+  memoryReadRequestSchema,
+  memoryReadResponseSchema,
+  renderedMemoryViewSchema,
+} from './memory.js';
 export { archiveAppendRequestSchema, archiveAppendResponseSchema } from './archive-append.js';
 export { archiveStatusRequestSchema, archiveStatusResponseSchema } from './archive-status.js';
 export {

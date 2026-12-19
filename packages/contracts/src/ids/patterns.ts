@@ -27,7 +27,7 @@ export const CORE_ID_PREFIXES = ['psn', 'ses', 'thr', 'run', 'evt', 'act'] as co
  * Auxiliary prefixes. They share the identifier algorithm but are NOT part of
  * the six core identities and must be validated by a separate pattern.
  */
-export const AUXILIARY_ID_PREFIXES = ['tsk', 'cnf'] as const;
+export const AUXILIARY_ID_PREFIXES = ['tsk', 'cnf', 'mem', 'edg', 'frg'] as const;
 
 /** Crockford Base32 body: exactly 26 characters, upper-case only. */
 const BODY = '[0-9A-HJKMNP-TV-Z]{26}';
@@ -39,7 +39,7 @@ const BODY = '[0-9A-HJKMNP-TV-Z]{26}';
 export const CORE_ID_PATTERN = '^(psn|ses|thr|run|evt|act)_[0-9A-HJKMNP-TV-Z]{26}$' as const;
 
 /** Auxiliary identifier pattern; deliberately disjoint from the core pattern. */
-export const AUXILIARY_ID_PATTERN = '^(tsk|cnf)_[0-9A-HJKMNP-TV-Z]{26}$' as const;
+export const AUXILIARY_ID_PATTERN = '^(tsk|cnf|mem|edg|frg)_[0-9A-HJKMNP-TV-Z]{26}$' as const;
 
 export const PERSONA_ID_PATTERN = `^psn_${BODY}$` as const;
 export const SESSION_ID_PATTERN = `^ses_${BODY}$` as const;
@@ -49,6 +49,9 @@ export const EVENT_ID_PATTERN = `^evt_${BODY}$` as const;
 export const ACTION_ID_PATTERN = `^act_${BODY}$` as const;
 export const TASK_ID_PATTERN = `^tsk_${BODY}$` as const;
 export const CONFLICT_RECORD_ID_PATTERN = `^cnf_${BODY}$` as const;
+export const MEMORY_NODE_ID_PATTERN = `^mem_${BODY}$` as const;
+export const MEMORY_EDGE_ID_PATTERN = `^edg_${BODY}$` as const;
+export const MEMORY_FRAGMENT_ID_PATTERN = `^frg_${BODY}$` as const;
 
 /**
  * Controlled source identifier (adapter id / source). Lower-case only: an
@@ -87,3 +90,16 @@ export const BOOT_ID_PATTERN = '^[A-Za-z0-9._:-]{1,64}$' as const;
  * concrete vocabulary belongs to adapter/plugin protocols.
  */
 export const PAYLOAD_KIND_PATTERN = '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$' as const;
+
+/** Open memory kind/relation seed-format; membership is checked by the submitter. */
+export const MEMORY_KIND_PATTERN = '^[A-Z][A-Za-z0-9]{0,63}$' as const;
+export const MEMORY_RELATION_PATTERN = '^[A-Z][A-Za-z0-9]{0,63}$' as const;
+
+/** Opaque batch-local label; never used as a persisted/identity lookup. */
+export const MEMORY_TEMP_ID_PATTERN = '^[A-Za-z][A-Za-z0-9_-]{0,63}$' as const;
+
+/** Opaque system-side memory group token. */
+export const MEMORY_GROUP_ID_PATTERN = '^[A-Za-z0-9._:-]{1,128}$' as const;
+
+/** Opaque factual record token (option A; no new ID prefix). */
+export const FACTUAL_RECORD_ID_PATTERN = '^[A-Za-z0-9._:-]{1,128}$' as const;
