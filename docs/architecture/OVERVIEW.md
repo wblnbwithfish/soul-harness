@@ -1,7 +1,7 @@
 # OVERVIEW — Soul Harness 总体架构
 
 - **地位**：本文件与 `TRUST-BOUNDARIES.md`、`DATA-MODEL.md`、`RUNTIME-LIFECYCLE.md`、`MODULES.md`、`IDENTITY-PROTOCOL.md`、`AI-DEVELOPMENT-RULES.md` 共同构成**唯一架构基线**。
-- **状态**：本文描述目标形态。基础设施已部分落地（`contracts`、`persistence`、Daemon 生命周期装配，以及 `runtime` 包内的 ID 分配器、Persona 生命周期、进程内 Ingress、P1 `recoverRuntime` 和 Scheduler）。SH-008D 已完成并通过独立复审与整批验收（`4f290e8`）。SH-008E 的 E1–E5、AUDIT-001、E6 已将 Persona Recovery、Runtime Recovery、Ingress、Scheduler 接入 Daemon，整批仍等待最终独立验收签署。SH-009 E1–E4、E5.P0、E5A 已实现本地 HTTP/WebSocket/Health 与 Token；E5B 文档同步已提交，等待独立复审，整批尚未验收。CA-OPEN-01 P2 的 E1–E6b 内部通知基础设施已实现并通过独立审查 PASS，Owner 整批验收已签署 PASS（2026-12-05）。WS v2 服务端 E1–E7 已实现，各批独立审查 PASS；Owner 整批验收已签署（2026-12-10，PASS）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；真实客户端 E2E 主证据为 SH-011 验收记录）**。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01（PR #68）；各批独立审查 PASS，Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；SH-010＋F-01＋SH-011 证据链）**。SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；2026-12-14 PASS）；**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认待 Owner 裁决、doc-fix）**；P3 仍 DRAFT/未启动。Scheduler Handler Map 为空，认知循环尚未运行。已实现范围以 §9 为准，不得把目标架构读成现行能力。
+- **状态**：本文描述目标形态。基础设施已部分落地（`contracts`、`persistence`、Daemon 生命周期装配，以及 `runtime` 包内的 ID 分配器、Persona 生命周期、进程内 Ingress、P1 `recoverRuntime` 和 Scheduler）。SH-008D 已完成并通过独立复审与整批验收（`4f290e8`）。SH-008E 的 E1–E5、AUDIT-001、E6 已将 Persona Recovery、Runtime Recovery、Ingress、Scheduler 接入 Daemon，整批仍等待最终独立验收签署。SH-009 E1–E4、E5.P0、E5A 已实现本地 HTTP/WebSocket/Health 与 Token；E5B 文档同步已提交，等待独立复审，整批尚未验收。CA-OPEN-01 P2 的 E1–E6b 内部通知基础设施已实现并通过独立审查 PASS，Owner 整批验收已签署 PASS（2026-12-05）。WS v2 服务端 E1–E7 已实现，各批独立审查 PASS；Owner 整批验收已签署（2026-12-10，PASS）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；真实客户端 E2E 主证据为 SH-011 验收记录）**。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01（PR #68）；各批独立审查 PASS，Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；SH-010＋F-01＋SH-011 证据链）**。SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；2026-12-14 PASS）；**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix）**；P3 仍 DRAFT/未启动。Scheduler Handler Map 为空，认知循环尚未运行。已实现范围以 §9 为准，不得把目标架构读成现行能力。
 - **上位决策**：`docs/adr/ADR-001-independent-runtime.md`
 
 ---
@@ -151,7 +151,7 @@ Soul Harness 是一个**独立常驻的认知运行时**：人格身份、主观
 | SH-007B | **未开始**。不是 SH-008 的前置代码阶段，不单独实施代码；依赖 SH-008 与 SH-009 真实组件接入后的 Daemon 集成验收 |
 | SH-010 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收 2026-12-11 PASS（ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托）** |
 | SH-011 | **已实现并验收**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验，PR #71–#76）；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项见 Studio 验收记录 |
-| SH-012 | **已验收（2026-12-18，PASS）**：第一阶段集成验收；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认待 Owner 裁决、doc-fix |
+| SH-012 | **已验收（2026-12-18，PASS）**：第一阶段集成验收；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix |
 
 > 目录和文档存在**不代表**功能完成。任何"已实现"的声明必须以测试与验收记录为凭。
 > Daemon 基础设施已通过 SH-007A 验收，不得因此声称人格、记忆或思维进程已经在运行。
