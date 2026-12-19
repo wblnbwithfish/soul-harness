@@ -1,7 +1,7 @@
 # ADR-MEM-ARCH-001 — 「主观记忆图谱存储决议」
 | 字段 | 内容 |
 |---|---|
-| 状态 | DRAFT（决议草案，待 Owner 签署冻结） |
+| 状态 | 已接受（Accepted，Owner 2026-12-20 签署） |
 | 关联 | TRUST-BOUNDARIES.md（§2/§3 R1-R4/§5.4/§6.1/§6.2/§11）、MODULES.md、DATA-MODEL.md、ADR-001/002/003（冻结）、ADR-MEM-MODE-001（双模式）、ADR-MEM-WEAVER/CONSOLIDATION-001 |
 | 起草 | 独立架构审查员（基于 Owner 2026-12-19 确认的双层召回愿景） |
 | 解决 | 完整事实存储归属由 ADR-MEM-MODE-001 解决；主观记忆存储/激活归属由 P3 设计细化。 |
@@ -37,5 +37,4 @@ Owner 愿景：正常聊天注入像人——会忘、有主观偏移；但 agen
 ## 6. Owner 签署
 | 角色 | 姓名 | 结论 | 日期 |
 |---|---|---|---|
-| Owner |  |  |  |
-（留空，不代签）
+| Owner | wblnn | 通过 | 2026-12-20 |

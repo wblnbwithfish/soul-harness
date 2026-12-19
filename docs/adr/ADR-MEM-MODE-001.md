@@ -1,5 +1,5 @@
 # ADR-MEM-MODE-001 — 双安全模式与完整事实存储
-状态：DRAFT（P0 修订提案，待 Owner 签署冻结）
+状态：已接受（Accepted，Owner 2026-12-20 签署）
 关联：TRUST-BOUNDARIES（R1-R4/§1/§6.1/§6.2/§11）、MODULES、DATA-MODEL、ADR-001/002/003
 起草：独立架构审查员（Owner 2026-12-19 选 B＋新存储＋M-1..M-5 裁决）
 
@@ -30,4 +30,5 @@ TRUST-BOUNDARIES（红线加模式条件）、MODULES（新模块＋§3 依赖�
 
 ## 6. Owner 签署
 | 角色 | 姓名 | 结论 | 日期 |
-| Owner | wblnb | 通过 | 2026-12-20 |
+|---|---|---|---|
+| Owner | wblnn | 通过 | 2026-12-20 |
