@@ -96,7 +96,7 @@ export const CONFIG_LIMITS = {
   notificationV2PendingBytes: { min: 1, max: 1_048_576, fallback: 524_288 },
   notificationV2DisconnectGraceMs: { min: 1, max: 600_000, fallback: 30_000 },
   notificationV2MembershipSweepMs: { min: 100, max: 86_400_000, fallback: 60_000 },
-  adapterRotationOverlapMs: { min: 0, max: 86_400_000, fallback: 86_400_000 },
+  adapterRotationOverlapMs: { min: 0, max: 86_400_000, fallback: 0 },
   adapterStimulusRatePerSecond: { min: 1, max: 1_000, fallback: 10 },
   adapterStimulusRateBurst: { min: 1, max: 1_000, fallback: 20 },
 } as const;
