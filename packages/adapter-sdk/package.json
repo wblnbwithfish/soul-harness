@@ -1,6 +1,6 @@
 {
   "name": "@soul-harness/adapter-sdk",
-  "version": "0.0.0",
+  "version": "0.0.0-half-baked.0",
   "private": true,
   "license": "LGPL-3.0-only",
   "description": "Soul Harness adapter SDK (SH-010 E1): stimulus validation, nonce generation, capability client, and an in-memory Registry test double. No Daemon transport, no persistence.",

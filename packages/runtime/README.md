@@ -1,4 +1,34 @@
-# `@soul-harness/runtime` — 认知运行时
+# @soul-harness/runtime
+
+Soul Harness 认知运行时：提供 ID 分配、Persona 生命周期、进程内 P1 Ingress、恢复与调度器的类型/接口。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+## 安装
+
+```bash
+npm install @soul-harness/runtime@half-baked
+```
+
+## 用法
+
+```ts
+import { RUNTIME_ERROR_CODES } from '@soul-harness/runtime';
+
+console.log(RUNTIME_ERROR_CODES);
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 - **地位**：L3 编排层。业务逻辑在这里，不在 Daemon（[MODULES](../../docs/architecture/MODULES.md) §2–§4）。
 - **状态**：包内已有代码：SH-008A ID 分配器；SH-008B 进程内 Persona 生命周期；SH-008C 进程内 P1 Ingress；SH-008D D2 的 `recoverRuntime`（D2.R1–R4 已通过最终独立代码复审）；SH-008D D3 的 `createScheduler`（D3.R1 已通过独立复审）。D1 的任务条件写在 persistence，D1.R1 已通过独立复审。SH-008D 已完成并通过独立复审与整批验收（D4 `8c10f39`，D4.R1 `4f290e8`）；Recovery 与 Scheduler 均通过包根公共入口 `recoverRuntime` / `createScheduler` 使用，共享同一 Store lease 互斥，集成验证已进入 consumer-check。扫描 A/B、检查点装载/写出不在本包。Daemon 装配是 SH-008E，未开始；HTTP/WebSocket 属未开始的 SH-009。本目录没有扫描 A/B、检查点编排或 Daemon 的空类。
