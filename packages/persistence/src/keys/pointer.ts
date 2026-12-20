@@ -47,7 +47,7 @@ export function isKeyPointer(value: unknown): value is KeyPointer {
   return parseKeyPointer(value) !== null;
 }
 
-/** True only when the pointer is malformed or belongs to another domain. */
+/** True only when the pointer is well-formed and belongs to the requested domain. */
 export function isKeyPointerFor(domain: KeyDomain, value: unknown): value is KeyPointer {
   const parsed = parseKeyPointer(value);
   return parsed !== null && parsed.domain === domain;
