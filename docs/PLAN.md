@@ -3,7 +3,7 @@
 - **文档编号**：SH-PLAN-2026-11-16
 - **地位**：**唯一现行主计划**。任何与本文冲突的旧计划自动失效。
 - **历史来源**（已归档，仅作参照）：`docs/archive/111.md`、`docs/archive/Soul_Harness_2.0_完整项目计划书.docx`
-- **实现状态**：**P1 进行中**。**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix）**。P3 仍 DRAFT/未启动。文档主体已完成。`packages/contracts`（SH-004）、Monorepo（SH-005）、
+- **实现状态**：**P1 进行中**。**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix）**。SH-013 P3 进行中（E0 已冻结，E1 已合并，E2-E8 逐批授权中）。文档主体已完成。`packages/contracts`（SH-004）、Monorepo（SH-005）、
   `packages/persistence` 的 SH-006A–D，以及 `apps/soul-daemon` 的生命周期装配（SH-007A）已落地，并按当时的记录通过了那一批的验收。
   此后 persistence 又有已合并的代码：SH-008P（键集分页与原子条件写，PR #3 收紧 `expireIfActive` 的人格作用域）、
   SH-008C 所用的会话复用与 P1 信封提交、SH-008D D1 的任务条件状态机。这些提交不构成另一次 persistence 批次验收。
@@ -415,9 +415,9 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 - **决策点**：**SH-012 或之后**由 Owner 裁决；E1/E2 及 SH-011 实现批次不得自行引入 bootstrap 或 Cookie。
 - **状态**：登记未裁决；不写实现，不宣称可用。
 
-### P3 记忆网络
+### SH-013 记忆网络
 
-**状态：DRAFT/未启动。**
+**状态：DRAFT/未启动。** 集成验收预留 SH-014。
 
 交付：MemoryNode / MemoryEdge、选择性编码、记忆提交器、FTS、向量索引抽象、来源分组；每人格双安全模式（①主观遗忘默认 / ②完整记录）、独立完整事实存储 `factual-record`（AEAD 密文、按人格密钥、读取闸门、访问审计）与模式切换的数据处置。
 
@@ -595,6 +595,8 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14）**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
 | SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决）；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | **已验收（2026-12-18，PASS；保留项见验收记录）**：[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md) |
+| SH-013 | P3 记忆网络实施（E0 设计已冻结；E1 契约已合并；E2–E8 逐批授权） | **E0 已完成（FROZEN 2026-12-20）；E1 已合并；E2–E8 进行中/未开始** |
+| SH-014 | P3 记忆网络集成验收 | **预留，未开始** |
 
 ### SH-008 代码、审查与验收
 
