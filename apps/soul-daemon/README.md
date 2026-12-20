@@ -6,6 +6,8 @@ Soul Harness 本地常驻守护进程：运行生命周期装配、SQLite 迁移
 
 **半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
 
+已知限制：`dist/main.js` 暂无 shebang，POSIX 环境直接作为 bin 执行可能失败；可先用 `node` 启动，后续版本补齐。
+
 ## 安装
 
 ```bash
