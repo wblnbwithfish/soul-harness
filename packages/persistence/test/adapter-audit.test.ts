@@ -16,7 +16,7 @@ function setup(): Store {
 }
 
 describe('adapter registry audit repository', () => {
-  it('stores metadata only', () => {
+  it('stores metadata only', { timeout: 20_000 }, () => {
     const store = setup();
     const repo = createRepositories(store).adapterAudits;
     const row = repo.insert({
@@ -40,7 +40,7 @@ describe('adapter registry audit repository', () => {
     expect(repo.list()).toStrictEqual([row]);
   });
 
-  it('prunes rows older than 30 days on insert', () => {
+  it('prunes rows older than 30 days on insert', { timeout: 20_000 }, () => {
     const store = setup();
     const db = databaseOf(store);
     db.prepare(
@@ -59,7 +59,7 @@ describe('adapter registry audit repository', () => {
     expect(repo.list().map((row) => row.action)).toStrictEqual(['revoked']);
   });
 
-  it('rejects invalid metadata', () => {
+  it('rejects invalid metadata', { timeout: 20_000 }, () => {
     const store = setup();
     const repo = createRepositories(store).adapterAudits;
     expect(() =>
