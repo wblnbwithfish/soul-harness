@@ -57,6 +57,29 @@ import {
   type WalCheckpointResult,
 } from '@soul-harness/persistence';
 import {
+  EphemeralText,
+  MEMORY_GRAPH_ERROR_CODES,
+  MEMORY_KEY_DOMAINS,
+  MemoryGraphError,
+  buildAad,
+  createMemoryGraphService,
+  createMemoryKeyProvider,
+  decrypt,
+  encrypt,
+  isMemoryGraphError,
+  openLexicalIndexSession,
+  type AeadContext,
+  type KeyProvider,
+  type LexicalIndexSession,
+  type MemoryGraphErrorCode,
+  type MemoryGraphService,
+  type MemoryKeyDomain,
+  type VectorIndexFactory,
+} from '@soul-harness/memory-graph';
+import {
+  allocateMemoryEdgeId,
+  allocateMemoryFragmentId,
+  allocateMemoryNodeId,
   allocatePersonaId,
   allocateSessionId,
   createPersonaLifecycle,
@@ -318,3 +341,88 @@ export const consumerRepos: Repositories = createRepositories(store);
 export const consumerMemoryNodeId = (row: MemoryNodeRow): unknown => row.id;
 // @ts-expect-error storage rows keep the column name `id`, not the wire `nodeId`
 export const consumerWireNameOnRow = (row: MemoryNodeRow): unknown => row.nodeId;
+
+// --- SH-013 E3 package-name consumer boundary (memory-graph) -----------------
+
+export const consumerMemoryErrorCodes: readonly string[] = MEMORY_GRAPH_ERROR_CODES;
+export const consumerMemoryErrorCode: MemoryGraphErrorCode = 'memory_decrypt_failed';
+export const consumerMemoryKeyDomains: readonly string[] = MEMORY_KEY_DOMAINS;
+// @ts-expect-error Archive keys never enter memory-graph; only subjective/factual exist
+export const consumerMemoryArchiveDomain: MemoryKeyDomain = 'archive';
+
+export const consumerMemoryKeyProvider = createMemoryKeyProvider([]);
+export const consumerMemoryKeyProviderShape: KeyProvider = consumerMemoryKeyProvider;
+
+const CONSUMER_NODE = 'mem_01JQ8Z6B7P9R1T3V5X7Z9A2BDF' as const;
+const CONSUMER_FRAGMENT = 'frg_01JQ8Z6B7P9R1T3V5X7Z9A2BDF' as const;
+
+const consumerAeadContext: AeadContext = {
+  domain: 'subjective',
+  personaId,
+  entity: 'node',
+  entityId: CONSUMER_NODE,
+  field: 'payload_enc',
+};
+export const consumerAadBytes: Uint8Array = buildAad(consumerAeadContext);
+export const consumerEncrypted: Uint8Array = encrypt(
+  'consumer',
+  new Uint8Array(32),
+  consumerAeadContext,
+);
+export const consumerDecrypted: Uint8Array = decrypt(
+  consumerEncrypted,
+  new Uint8Array(32),
+  consumerAeadContext,
+);
+
+export const consumerMemoryService: MemoryGraphService = createMemoryGraphService({
+  store,
+  keyProvider: consumerMemoryKeyProvider,
+  now: () => 0,
+});
+// @ts-expect-error memory graph service requires a keyProvider
+export const consumerMemoryServiceWithoutProvider = createMemoryGraphService({ store });
+
+export const consumerMemoryNodeView = (
+  view: ReturnType<MemoryGraphService['createNode']>,
+): unknown => {
+  // @ts-expect-error service views never expose ciphertext bytes
+  return view.payloadEnc;
+};
+export const consumerMemoryFragmentView = (
+  view: ReturnType<MemoryGraphService['listFragmentsByNode']>[number],
+): unknown => {
+  // @ts-expect-error service fragment views never expose ciphertext bytes
+  return view.contentEnc;
+};
+
+export const consumerEphemeralHandle: EphemeralText = new EphemeralText('one-shot');
+export const consumerEphemeralConsumed: boolean = consumerEphemeralHandle.consumed;
+export const consumerEphemeralTake: () => string = () => consumerEphemeralHandle.take();
+
+export const consumerLexicalSession: LexicalIndexSession = openLexicalIndexSession(
+  consumerMemoryService,
+  { personaId },
+);
+// @ts-expect-error E3 ships vector index types only, no implementation factory
+export const consumerVectorFactory: VectorIndexFactory = null;
+export const consumerMemoryErrorIsError: boolean = isMemoryGraphError(
+  new MemoryGraphError('memory_decrypt_failed'),
+);
+export const consumerMemoryFragmentId: string = CONSUMER_FRAGMENT;
+
+export const consumerAllocatedMemoryNode = allocateMemoryNodeId({
+  now: () => 0,
+  randomBytes: zeroEntropy,
+});
+export const consumerAllocatedMemoryEdge = allocateMemoryEdgeId({
+  now: () => 0,
+  randomBytes: zeroEntropy,
+});
+export const consumerAllocatedMemoryFragment = allocateMemoryFragmentId({
+  now: () => 0,
+  randomBytes: zeroEntropy,
+});
+// @ts-expect-error a memory node id is not a memory edge id
+export const consumerMemoryNodeIsNotEdge: ReturnType<typeof allocateMemoryEdgeId> =
+  allocateMemoryNodeId({ now: () => 0, randomBytes: zeroEntropy });

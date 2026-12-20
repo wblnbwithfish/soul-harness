@@ -15,6 +15,7 @@
 | `psn` `ses` `thr` `run` `evt` `act` | `allocatePersonaId` 等 | 六类核心身份 |
 | `tsk` | `allocateTaskId` | 逻辑任务（辅助，§4.4） |
 | `cnf` | `allocateConflictRecordId` | 归档冲突记录（辅助，§3.1） |
+| `mem` `edg` `frg` | `allocateMemoryNodeId` / `allocateMemoryEdgeId` / `allocateMemoryFragmentId` | 记忆图节点/边/片段（辅助，SH-013 E3 D8） |
 
 算法（不得改）：
 
@@ -245,6 +246,9 @@ allocateEventId(options?): EventId
 allocateActionId(options?): ActionId
 allocateTaskId(options?): TaskId
 allocateConflictRecordId(options?): ConflictRecordId
+allocateMemoryNodeId(options?): MemoryNodeId
+allocateMemoryEdgeId(options?): MemoryEdgeId
+allocateMemoryFragmentId(options?): MemoryFragmentId
 ```
 
 `AllocateOptions` 见 SH-008A：`now` / `randomBytes` / `isOccupied` / `maxAttempts`。
@@ -303,8 +307,8 @@ stats(): SchedulerStats
 
 | 文件 | 覆盖 |
 |---|---|
-| `test/allocator.test.ts` | 29 项。已知向量、前缀不可混用、时钟进退、碰撞重试、真实 SQLite 主键冲突不覆盖、`src/` 无 SQL / 无环境读取，且只依赖 contracts 与 persistence |
-| `test/allocator-sample.test.ts` | 2 项。每个前缀 10000 个 ID，另加同毫秒突发 10000 个；全部通过 contracts 的 `is*` / `parse*`，样本内唯一 |
+| `test/allocator.test.ts` | 30 项。已知向量、前缀不可混用、时钟进退、碰撞重试、真实 SQLite 主键冲突不覆盖、`src/` 无 SQL / 无环境读取，且只依赖 contracts 与 persistence；SH-013 E3 D8 增加 `mem`/`edg`/`frg` 命名分配器与格式断言 |
+| `test/allocator-sample.test.ts` | 2 项。每个前缀（含 `mem`/`edg`/`frg`，共 11 个）10000 个 ID，另加同毫秒突发 10000 个；全部通过 contracts 的 `is*` / `parse*`，样本内唯一 |
 | `test/persona-lifecycle.test.ts` | 24 项。真实迁移后的 SQLite：合法与非法转移、任意状态 stop、按 boot 区分的崩溃归一、按 ID 恢复且不新建、多人格隔离、同人格并发、过期 version 不覆盖、epoch 不变、检查点不被生命周期写掉、分页列表、日志失败不掩盖提交、双连接读快照、非法参数拒绝 Promise。创建路径另含：预检查发现 id 已占用时换号、插入撞上真实主键冲突时换号且不留下半截行、重试耗尽返回 `id_collision`、非唯一约束错误原样抛出 |
 | `test/ingress.test.ts` | 33 项。真实 SQLite：信封正反例与注入时钟、去重不插第二行且不声称正文一致、终态不重开、唯一约束冲突后的幂等收敛、会话复用与关闭后新建、金丝雀正文只活在 TTL 缓冲里、source 与人格两级在途上限、入队前背压、过期正文不可读、受理期间 TTL 到期时返回值与库一致、提交后时钟抛错仍返回已提交状态并进入无正文收口队列、TTL 元数据失败后的重试且时钟抛错不产生未处理 rejection、定时器登记失败与提前触发后重注册失败都收成 `processing_failed`、快照不被事后篡改、`receivedAt` 取入口时间、人格与 source 隔离、同人格串行、日志失败不掩盖结果、非法配置与非法参数拒绝 Promise |
 | `test/recovery.test.ts` | 61 项。真实 SQLite：`recoverRuntime` 的参数与预算、U1–U6、`attempt` 在恢复时不变、取消边界、无法物化的 attempt 按 `invalid_task_row` 失败关闭 |

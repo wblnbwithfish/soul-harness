@@ -1,0 +1,99 @@
+# `@soul-harness/memory-graph` — 记忆图加解密能力（SH-013 E3）
+
+- **地位**：记忆域能力包（[MODULES](../../docs/architecture/MODULES.md) §3：`memory-graph`＝contracts＋persistence 之上的领域能力）。
+- **当前状态**：**记忆图加解密能力已落地（E3）**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话，以及片段级遗忘结构原语。
+- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换（E4）、提交器/幂等/编码管线（E5）、activation 引擎/只读 API 路由（E6）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
+
+## 1. 负责什么 / 不负责什么
+
+负责：
+
+- **D2 AEAD 原语**：AES-256-GCM（`node:crypto`），32 字节内容密钥，12 字节随机 nonce，16 字节 tag；blob 布局 `0x01 || nonce || ciphertext || tag`。AAD 强制绑定规范化上下文 `soul.memory.aead.v1\n<domain>\n<personaId>\n<entity>\n<entityId>\n<field>`，防止跨 persona/跨行/跨字段密文替换。
+- **D3 KeyProvider**：接口 `resolveKey` / `invalidate`（均按 `(personaId, domain, keyPointer)` 三元组作用域）＋内存注入实现 `createMemoryKeyProvider(seeds)`。只支持 `subjective` / `factual` 两个域，**无 Archive 域（R1）**。密钥只来自调用方注入，**不读文件、不读环境变量、不写盘、不进日志**。
+- **D4 加解密服务**：`createMemoryGraphService({ store, keyProvider, now?, randomBytes? })`。节点/片段写入前加密并落 E2 仓储（密文＋指针）；读取时按 persona 作用域取行、解析指针、解密并返回 `EphemeralText`；每次读取重新解密，**无明文缓存层**。边无密文列，只做结构读写。
+- **D5 索引抽象（方案 A）**：`openLexicalIndexSession` 从解密片段在进程内存构建倒排词表，会话关闭即清空；不建表、不写 WAL、不落盘。向量索引仅导出接口类型占位，E3 不实现。
+- **D6 来源分组一致性**：`sourceGroup` / `originGroup` 为 `null` 或匹配 `MEMORY_GROUP_ID_PATTERN` 的不透明 token；`causalRootId` 必须为 `mem_` 且同 persona 存在；边端点必须同 persona 存在。分组赋值策略归 E5。
+- **D7 片段级遗忘结构原语**：`forgetFragment` 删除片段行＋失效该行指针对应密钥；`forgetNodeFragments` 分页清空节点全部片段＋失效收集到的指针。**不做**节点/边删除、节点 payload 密钥失效、epoch 提升、墓碑、检查点或恢复流程（E7）。
+
+不负责：Daemon 认知装配、闸门/模式切换、提交器/幂等、activation 引擎/记忆 API 路由、遗忘事务、密钥文件主密钥/包裹/轮换/备份隔离、常驻 FTS/向量表、contracts 变更。
+
+## 2. 依赖与被依赖
+
+- 依赖：`@soul-harness/contracts`（ID/枚举/分组模式校验）、`@soul-harness/persistence`（E2 仓储、`Store`、密钥指针原语、`withWrite`/`withRead` 间接消费）。**零第三方运行时依赖**；AEAD 只用 `node:crypto`；不直接持有 `DatabaseSync`。
+- 被依赖：后续 `runtime` 记忆提交/闸门/遗忘模块将复用本包的 `KeyProvider` 与 AEAD 原语（E4 衔接）。
+- ID 由调用方传入（E3 不依赖 runtime；D8 已在 runtime 提供 `allocateMemoryNodeId` / `allocateMemoryEdgeId` / `allocateMemoryFragmentId`，供上层使用）。
+- **零新 migration**：不新增 `migrations/*.sql`，`sqlite_master` 中没有任何 `memory_fts*` 或虚拟表。
+
+## 3. 对外接口（包根单一入口）
+
+```ts
+// AEAD
+encrypt(plaintext, contentKey, aeadContext, options?): Uint8Array
+decrypt(ciphertextBlob, contentKey, aeadContext): Uint8Array
+buildAad(aeadContext): Uint8Array
+
+// 密钥
+createMemoryKeyProvider(seeds): MemoryKeyProvider
+//   resolveKey({ personaId, domain, keyPointer }): Uint8Array（独立副本，调用方用后清零）
+//   invalidate({ personaId, domain, keyPointer }): boolean
+//   destroyAll(): void
+
+// 服务
+createMemoryGraphService({ store, keyProvider, now?, randomBytes? }): MemoryGraphService
+//   createNode / getNode / listNodes / updateNode / deleteNode
+//   createFragment / getFragment / listFragmentsByNode / forgetFragment / forgetNodeFragments
+//   createEdge / getEdge / updateEdge / deleteEdge / listEdges
+
+// 一次性明文与索引
+EphemeralText // take(): string / dispose(): void / consumed: boolean
+openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
+// 向量索引仅类型：VectorIndexEntry / VectorIndexSession / VectorIndexFactory
+```
+
+安全元数据视图（`MemoryNodeView` / `MemoryFragmentView` / `MemoryEdgeView`）不暴露 `payloadEnc` / `contentEnc` 原始 BLOB，也不暴露 `keyId` 指针。包内错误统一为 `MemoryGraphError`（`code` 闭集 + 固定文案，不含明文/密钥/密文/底层异常，不挂 `cause`）。
+
+## 4. 关键约束与实现说明
+
+### 4.1 AEAD / nonce / AAD
+
+- nonce 默认来自 `crypto.randomBytes(12)`；`randomBytes` 注入**仅用于测试确定性**，生产路径不得注入。
+- 篡改版本/nonce/密文/tag、截断、错钥、AAD 不匹配统一 `memory_decrypt_failed`；失败路径零化临时明文 Buffer。
+- 服务层写/读都强制重建 AAD：`domain='subjective'`、`personaId`、`entity='node'|'fragment'`、`entityId`、`field='payload_enc'|'content_enc'`。跨 persona/跨行搬运密文会因认证失败被拒。
+
+### 4.2 一次性明文纪律（Owner R1 修正）
+
+- `EphemeralText` 的明文 `Buffer` 位于 **`#private` 字段**，不是可枚举属性；`consumed` 可为公开 getter。
+- `JSON.stringify(handle)`、`util.inspect(handle)`、模板字符串/`String(handle)`、`JSON.stringify(read)` 均不包含明文（`toString`/`toJSON` 仅返回 `[EphemeralText consumed=…]` / `{ type, consumed }` 作为纵深防御，结构性保证是私有字段）。
+- `take()` 仅首次返回 UTF-8 字符串，并把内部 Buffer `fill(0)`、标记消费；再次调用抛 `memory_plaintext_consumed`。`dispose()` 零化并标记消费。
+- JS 字符串不可原地零化：本包承诺「无模块级/实例级明文缓存 + 本地作用域 + Buffer 零化 + 一次性句柄 + 固定错误文案」，不承诺 GC 后物理抹除（对齐 P3 计划 §5.4.5 A2d）。
+- **`updateNode` 替换正文不顺手提升 `contentEpoch`**：epoch 属遗忘语义；E2 CAS 仅在 `changes` 显式包含 `contentEpoch` 时要求 `expectedContentEpoch` 且强制 `+1`。仅替换 payload 时 epoch 保持不变。
+
+### 4.3 密钥材料生命周期
+
+- E3 仅内存密钥库：构造时校验指针域匹配、密钥 32 字节、重复项拒绝，并复制注入字节（不保留调用方引用）。
+- `resolveKey` 返回独立副本，服务在 `finally` 中零化；`invalidate` 零化内部 Buffer、删除条目并写墓碑，之后同作用域解析抛 `memory_key_invalidated`。
+- 跨 persona/跨域解析拒绝：指针属于其他 persona 时抛 `memory_key_scope_mismatch`（不泄露归属）；格式/域不符抛 `memory_key_pointer_invalid`；不存在抛 `memory_key_not_found`。跨 persona `invalidate` 返回 `false`，不影响他人。
+- 文件主密钥（0600/ACL）、包裹、轮换、备份隔离、销毁状态机归 E7/Daemon；E3 不读取任何真实密钥文件，测试密钥全部由夹具用 `crypto.randomBytes(32)` 注入。
+
+### 4.4 片段级遗忘结构原语
+
+- 约定每个可遗忘片段/节点使用独立内容密钥指针（`subjective:` 指针按记录唯一）。E3 只按行上记录的指针失效，不跨节点复用密钥；调用方若让多片段共享同一 `keyId`，失效会影响共享者（由 E5 密钥供给侧保证唯一）。
+- 原子性：每个仓储方法各自短事务，`forgetNodeFragments` 是多步序列（非单一跨仓事务）；崩溃中途可能残留部分片段。完整事务一致性/恢复/检查点/epoch/墓碑归 E7。
+
+### 4.5 临时索引（方案 A）
+
+- 默认预算：`maxNodes=500`、`maxFragments=5000`、`maxTotalChars=2_000_000`、`maxQueryTerms=32`；超限抛 `memory_index_budget_exceeded` / `memory_index_query_too_large`，不静默截断。
+- 分词无第三方依赖：NFKC + lower-case，按连续 Unicode 字母/数字段成词；查询按词元 AND，空查询返回空。CJK 不做词库分词（连续汉字段视为一个词元），属已知限制，E6 基准后可替换。
+- 命中只返回 `{ fragmentId, nodeId, ordinal, score }`，不复制正文；`close()` 幂等并清空词表/元数据，之后 `search` 抛 `memory_index_session_closed`。
+- 持久化限制：E2 `memoryFragments.listByNode` 单次上限 `MAX_LIST_LIMIT=500`，索引按该上限逐节点读取片段。
+
+## 5. 测试与验证
+
+- `test/aead.test.ts`：往返、随机 nonce（同明文密文不同）、布局/版本、篡改/截断/错钥/错 AAD 失败语义、错误无内容。
+- `test/key-provider.test.ts`：注入校验、副本隔离、跨 persona/跨域拒绝、invalidate 墓碑、destroyAll。
+- `test/memory-graph-service.test.ts`：节点/片段/边 CRUD、CAS、**R1 序列化金丝雀（JSON.stringify / util.inspect / 模板字符串）**、`updateNode` 替换正文不提升 epoch、分组/causalRoot 校验、AAD 跨 persona/跨行替换拒绝。
+- `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针去重。
+- `test/index-session.test.ts`：检索命中/AND/大小写/计数评分、关闭后拒绝与清空、预算、无 FTS/虚拟表、迁移仍为 0001–0009。
+- `test/canary.test.ts`：真实 SQLite 写节点与片段后扫描库文件、`-wal`/`-shm` 与 BLOB 列，金丝雀标记命中=0；错误消息不含标记。
+- `test/errors-and-boundaries.test.ts`：导出面/子路径/依赖边界、源码不读文件/env/不写日志、固定错误码表、所有失败路径金丝雀=0、console 零输出。
+- 全量 `pnpm run check`（format/lint/typecheck/test/build/consumer-check）在提交物干净 checkout 上通过；`tools/consumer-check` 按包名导入并做真实 SQLite 冒烟与负例校验。

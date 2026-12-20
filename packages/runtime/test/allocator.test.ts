@@ -18,6 +18,9 @@ import {
   isConflictRecordId,
   isCoreId,
   isEventId,
+  isMemoryEdgeId,
+  isMemoryFragmentId,
+  isMemoryNodeId,
   isPersonaId,
   isRunId,
   isSessionId,
@@ -35,6 +38,9 @@ import {
   allocateConflictRecordId,
   allocateEventId,
   allocateId,
+  allocateMemoryEdgeId,
+  allocateMemoryFragmentId,
+  allocateMemoryNodeId,
   allocatePersonaId,
   allocateRunId,
   allocateSessionId,
@@ -91,6 +97,16 @@ describe('allocator — frozen layout', () => {
     expect(allocatePersonaId({ now: () => 0, randomBytes: () => fill(0) })).toBe(
       `psn_${'0'.repeat(26)}`,
     );
+  });
+
+  it('allocates memory node/edge/fragment ids with the same frozen layout (D8)', () => {
+    const options = { now: () => 0, randomBytes: () => fill(0) } as const;
+    expect(allocateMemoryNodeId(options)).toBe(`mem_${'0'.repeat(26)}`);
+    expect(allocateMemoryEdgeId(options)).toBe(`edg_${'0'.repeat(26)}`);
+    expect(allocateMemoryFragmentId(options)).toBe(`frg_${'0'.repeat(26)}`);
+    expect(allocateId('mem', options)).toBe(`mem_${'0'.repeat(26)}`);
+    expect(allocateId('edg', options)).toBe(`edg_${'0'.repeat(26)}`);
+    expect(allocateId('frg', options)).toBe(`frg_${'0'.repeat(26)}`);
   });
 
   it('encodes an all-ones entropy section as 16 Z characters', () => {
@@ -158,8 +174,23 @@ describe('allocator — prefixes stay disjoint', () => {
     const action = allocateActionId(atZero);
     const task = allocateTaskId(atZero);
     const conflict = allocateConflictRecordId(atZero);
+    const memoryNode = allocateMemoryNodeId(atZero);
+    const memoryEdge = allocateMemoryEdgeId(atZero);
+    const memoryFragment = allocateMemoryFragmentId(atZero);
 
-    const ids = [persona, session, thread, run, event, action, task, conflict];
+    const ids = [
+      persona,
+      session,
+      thread,
+      run,
+      event,
+      action,
+      task,
+      conflict,
+      memoryNode,
+      memoryEdge,
+      memoryFragment,
+    ];
     const bodies = new Set(ids.map((id) => id.slice(4)));
     expect(bodies.size).toBe(1);
 
@@ -171,15 +202,27 @@ describe('allocator — prefixes stay disjoint', () => {
     expect(isActionId(action)).toBe(true);
     expect(isTaskId(task)).toBe(true);
     expect(isConflictRecordId(conflict)).toBe(true);
+    expect(isMemoryNodeId(memoryNode)).toBe(true);
+    expect(isMemoryEdgeId(memoryEdge)).toBe(true);
+    expect(isMemoryFragmentId(memoryFragment)).toBe(true);
 
     expect(isCoreId(persona)).toBe(true);
     expect(isCoreId(task)).toBe(false);
     expect(isCoreId(conflict)).toBe(false);
+    expect(isCoreId(memoryNode)).toBe(false);
+    expect(isCoreId(memoryEdge)).toBe(false);
+    expect(isCoreId(memoryFragment)).toBe(false);
     expect(isAuxiliaryId(task)).toBe(true);
     expect(isAuxiliaryId(conflict)).toBe(true);
+    expect(isAuxiliaryId(memoryNode)).toBe(true);
+    expect(isAuxiliaryId(memoryEdge)).toBe(true);
+    expect(isAuxiliaryId(memoryFragment)).toBe(true);
     expect(isAuxiliaryId(persona)).toBe(false);
     expect(isTaskId(conflict)).toBe(false);
     expect(isConflictRecordId(task)).toBe(false);
+    expect(isMemoryNodeId(memoryEdge)).toBe(false);
+    expect(isMemoryEdgeId(memoryFragment)).toBe(false);
+    expect(isMemoryFragmentId(memoryNode)).toBe(false);
     expect(isPersonaId(session)).toBe(false);
     expect(isSessionId(persona)).toBe(false);
   });
@@ -194,6 +237,9 @@ describe('allocator — prefixes stay disjoint', () => {
       'act',
       'tsk',
       'cnf',
+      'mem',
+      'edg',
+      'frg',
     ]);
     expect(codeOf(() => allocateId('boot' as AllocatablePrefix))).toBe('invalid_argument');
     expect(codeOf(() => allocateId('PSN' as AllocatablePrefix))).toBe('invalid_argument');
