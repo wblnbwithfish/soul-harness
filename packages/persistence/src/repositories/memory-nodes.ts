@@ -1,0 +1,475 @@
+/**
+ * memory_nodes repository (SH-013 E2 D5).
+ *
+ * Storage only: rows carry ciphertext bytes and the key pointer; wire views and
+ * encryption/decryption belong to E3/E6. Every by-id access is persona-scoped.
+ * The conditional update is a guarded version CAS (`state_version` strictly
+ * +1); it does not implement any memory lifecycle policy.
+ */
+
+import type { SQLInputValue } from 'node:sqlite';
+import { isMemoryNodeId } from '@soul-harness/contracts';
+import { isKeyPointerFor } from '../keys/pointer.js';
+import { encodeEmotionJson, decodeEmotionJson } from '../memory/emotion-codec.js';
+import type {
+  ContentEpoch,
+  EmotionJson,
+  EventId,
+  MemoryLifecycle,
+  MemoryNodeId,
+  PersonaId,
+  SourceImpression,
+  StateVersion,
+  SubjectiveTime,
+} from '@soul-harness/contracts';
+
+import { allRows, oneRow, type StatementSource } from '../db/rows.js';
+import { readDatabaseOf } from '../db/read.js';
+import type { Store } from '../db/store.js';
+import { camelizeRow } from '../mapping.js';
+import { withWrite } from '../tx/coordinator.js';
+import type { MemoryNodeRow } from '../types/rows.js';
+import { assertLimit } from './shared.js';
+import {
+  assertEventId,
+  assertMemoryGroup,
+  assertMemoryKind,
+  assertMemoryLifecycle,
+  assertMemoryNodeId,
+  assertNullableBytes,
+  assertPersonaId,
+  assertSafeNonNegativeInt,
+  assertSafePositiveInt,
+  assertSourceImpression,
+  assertSubjectiveTime,
+  assertUnitInterval,
+  invalidArgument,
+} from './p3-shared.js';
+
+const COLUMNS = [
+  'id',
+  'persona_id',
+  'source_event_id',
+  'kind',
+  'payload_enc',
+  'key_id',
+  'vividness',
+  'accessibility',
+  'stability',
+  'salience',
+  'subjective_confidence',
+  'source_impression',
+  'source_group',
+  'causal_root_id',
+  'emotion_json',
+  'subjective_time',
+  'content_epoch',
+  'state_version',
+  'lifecycle',
+  'created_at',
+  'updated_at',
+].join(', ');
+
+const NODE_PATCH_COLUMNS = {
+  payloadEnc: 'payload_enc',
+  keyId: 'key_id',
+  vividness: 'vividness',
+  accessibility: 'accessibility',
+  stability: 'stability',
+  salience: 'salience',
+  subjectiveConfidence: 'subjective_confidence',
+  sourceImpression: 'source_impression',
+  sourceGroup: 'source_group',
+  causalRootId: 'causal_root_id',
+  emotionJson: 'emotion_json',
+  subjectiveTime: 'subjective_time',
+  lifecycle: 'lifecycle',
+  contentEpoch: 'content_epoch',
+} as const;
+
+export interface InsertMemoryNodeInput {
+  readonly id: MemoryNodeId;
+  readonly personaId: PersonaId;
+  readonly sourceEventId?: EventId | null;
+  readonly kind: string;
+  readonly payloadEnc?: Uint8Array | null;
+  readonly keyId?: string | null;
+  readonly vividness: number;
+  readonly accessibility: number;
+  readonly stability: number;
+  readonly salience: number;
+  readonly subjectiveConfidence: number;
+  readonly sourceImpression?: SourceImpression | null;
+  readonly sourceGroup?: string | null;
+  readonly causalRootId?: MemoryNodeId | null;
+  readonly emotionJson?: EmotionJson | null;
+  readonly subjectiveTime?: SubjectiveTime | null;
+  readonly contentEpoch: ContentEpoch;
+  readonly stateVersion: StateVersion;
+  readonly lifecycle: MemoryLifecycle;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface MemoryNodePatch {
+  readonly payloadEnc?: Uint8Array | null;
+  readonly keyId?: string | null;
+  readonly vividness?: number;
+  readonly accessibility?: number;
+  readonly stability?: number;
+  readonly salience?: number;
+  readonly subjectiveConfidence?: number;
+  readonly sourceImpression?: SourceImpression | null;
+  readonly sourceGroup?: string | null;
+  readonly causalRootId?: MemoryNodeId | null;
+  readonly emotionJson?: EmotionJson | null;
+  readonly subjectiveTime?: SubjectiveTime | null;
+  readonly lifecycle?: MemoryLifecycle;
+  readonly contentEpoch?: ContentEpoch;
+}
+
+export interface UpdateMemoryNodeCasInput {
+  readonly personaId: PersonaId;
+  readonly id: MemoryNodeId;
+  readonly expectedStateVersion: StateVersion;
+  readonly expectedContentEpoch?: ContentEpoch;
+  readonly changes: MemoryNodePatch;
+  readonly updatedAt: number;
+}
+
+export interface ListMemoryNodePageInput {
+  readonly personaId: PersonaId;
+  readonly lifecycle?: MemoryLifecycle;
+  readonly afterId?: MemoryNodeId;
+  readonly limit?: number;
+}
+
+function assertKeyId(value: unknown, field: string): asserts value is string | null {
+  if (value === null) {
+    return;
+  }
+  if (!isKeyPointerFor('subjective', value)) {
+    invalidArgument(field, 'must be a subjective key pointer or null');
+  }
+}
+
+function assertEmotionJsonValue(
+  value: unknown,
+  _field: string,
+): asserts value is EmotionJson | null {
+  // The codec owns shape validation; encoding here surfaces its exact error.
+  encodeEmotionJson(value as EmotionJson | null);
+}
+
+function assertNodeFields(input: {
+  readonly payloadEnc?: Uint8Array | null;
+  readonly keyId?: string | null;
+  readonly vividness?: number;
+  readonly accessibility?: number;
+  readonly stability?: number;
+  readonly salience?: number;
+  readonly subjectiveConfidence?: number;
+  readonly sourceImpression?: SourceImpression | null;
+  readonly sourceGroup?: string | null;
+  readonly causalRootId?: MemoryNodeId | null;
+  readonly emotionJson?: EmotionJson | null;
+  readonly subjectiveTime?: SubjectiveTime | null;
+  readonly lifecycle?: MemoryLifecycle;
+  readonly contentEpoch?: ContentEpoch;
+  readonly stateVersion?: StateVersion;
+}): void {
+  if (input.payloadEnc !== undefined && input.payloadEnc !== null) {
+    assertNullableBytes(input.payloadEnc, 'payloadEnc');
+  }
+  if (input.keyId !== undefined) {
+    assertKeyId(input.keyId, 'keyId');
+  }
+  if (input.vividness !== undefined) {
+    assertUnitInterval(input.vividness, 'vividness');
+  }
+  if (input.accessibility !== undefined) {
+    assertUnitInterval(input.accessibility, 'accessibility');
+  }
+  if (input.stability !== undefined) {
+    assertUnitInterval(input.stability, 'stability');
+  }
+  if (input.salience !== undefined) {
+    assertUnitInterval(input.salience, 'salience');
+  }
+  if (input.subjectiveConfidence !== undefined) {
+    assertUnitInterval(input.subjectiveConfidence, 'subjectiveConfidence');
+  }
+  if (input.sourceImpression !== undefined && input.sourceImpression !== null) {
+    assertSourceImpression(input.sourceImpression, 'sourceImpression');
+  }
+  if (input.sourceGroup !== undefined && input.sourceGroup !== null) {
+    assertMemoryGroup(input.sourceGroup, 'sourceGroup');
+  }
+  if (input.causalRootId !== undefined && input.causalRootId !== null) {
+    assertMemoryNodeId(input.causalRootId, 'causalRootId');
+  }
+  if (input.emotionJson !== undefined) {
+    assertEmotionJsonValue(input.emotionJson, 'emotionJson');
+  }
+  if (input.subjectiveTime !== undefined && input.subjectiveTime !== null) {
+    assertSubjectiveTime(input.subjectiveTime, 'subjectiveTime');
+  }
+  if (input.lifecycle !== undefined) {
+    assertMemoryLifecycle(input.lifecycle, 'lifecycle');
+  }
+  if (input.contentEpoch !== undefined) {
+    assertSafePositiveInt(input.contentEpoch, 'contentEpoch');
+  }
+  if (input.stateVersion !== undefined) {
+    assertSafeNonNegativeInt(input.stateVersion, 'stateVersion');
+  }
+}
+
+function assertInsertInput(input: InsertMemoryNodeInput): void {
+  assertMemoryNodeId(input.id);
+  assertPersonaId(input.personaId);
+  assertMemoryKind(input.kind, 'kind');
+  if (input.sourceEventId !== undefined && input.sourceEventId !== null) {
+    assertEventId(input.sourceEventId, 'sourceEventId');
+  }
+  assertNodeFields(input);
+  // Required fields are validated for presence by the type system; runtime
+  // guards below keep the boundary safe for JS callers.
+  assertUnitInterval(input.vividness, 'vividness');
+  assertUnitInterval(input.accessibility, 'accessibility');
+  assertUnitInterval(input.stability, 'stability');
+  assertUnitInterval(input.salience, 'salience');
+  assertUnitInterval(input.subjectiveConfidence, 'subjectiveConfidence');
+  assertMemoryLifecycle(input.lifecycle, 'lifecycle');
+  assertSafePositiveInt(input.contentEpoch, 'contentEpoch');
+  assertSafeNonNegativeInt(input.stateVersion, 'stateVersion');
+  assertSafeNonNegativeInt(input.createdAt, 'createdAt');
+  assertSafeNonNegativeInt(input.updatedAt, 'updatedAt');
+}
+
+function mapRow(raw: Readonly<Record<string, unknown>>): MemoryNodeRow {
+  const row = camelizeRow<Record<string, unknown>>(raw);
+  return {
+    id: row['id'] as MemoryNodeId,
+    personaId: row['personaId'] as PersonaId,
+    sourceEventId: (row['sourceEventId'] as EventId | null) ?? null,
+    kind: row['kind'] as string,
+    payloadEnc: (row['payloadEnc'] as Uint8Array | null) ?? null,
+    keyId: (row['keyId'] as string | null) ?? null,
+    vividness: Number(row['vividness']),
+    accessibility: Number(row['accessibility']),
+    stability: Number(row['stability']),
+    salience: Number(row['salience']),
+    subjectiveConfidence: Number(row['subjectiveConfidence']),
+    sourceImpression: (row['sourceImpression'] as SourceImpression | null) ?? null,
+    sourceGroup: (row['sourceGroup'] as string | null) ?? null,
+    causalRootId: (row['causalRootId'] as MemoryNodeId | null) ?? null,
+    emotionJson: decodeEmotionJson('emotion_json', row['emotionJson']),
+    subjectiveTime: (row['subjectiveTime'] as SubjectiveTime | null) ?? null,
+    contentEpoch: Number(row['contentEpoch']) as ContentEpoch,
+    stateVersion: Number(row['stateVersion']) as StateVersion,
+    lifecycle: row['lifecycle'] as MemoryLifecycle,
+    createdAt: Number(row['createdAt']),
+    updatedAt: Number(row['updatedAt']),
+  };
+}
+
+function selectById(
+  source: StatementSource,
+  personaId: PersonaId,
+  id: MemoryNodeId,
+): MemoryNodeRow | null {
+  const raw = oneRow<Record<string, unknown>>(
+    source.prepare(`SELECT ${COLUMNS} FROM memory_nodes WHERE persona_id = ? AND id = ?`),
+    personaId,
+    id,
+  );
+  return raw === undefined ? null : mapRow(raw);
+}
+
+function buildPatchAssignments(
+  changes: MemoryNodePatch,
+  expectedContentEpoch: ContentEpoch | undefined,
+): { readonly assignments: readonly string[]; readonly params: SQLInputValue[] } {
+  const keys = Object.keys(changes);
+  if (keys.length === 0) {
+    invalidArgument('changes', 'must contain at least one change');
+  }
+
+  assertNodeFields(changes);
+
+  if (Object.hasOwn(changes, 'contentEpoch') && changes.contentEpoch !== undefined) {
+    if (expectedContentEpoch === undefined) {
+      invalidArgument('expectedContentEpoch', 'is required when contentEpoch changes');
+    }
+    if (changes.contentEpoch !== expectedContentEpoch + 1) {
+      invalidArgument('changes.contentEpoch', 'must equal expectedContentEpoch + 1');
+    }
+  }
+
+  const assignments: string[] = [];
+  const params: SQLInputValue[] = [];
+
+  for (const key of keys) {
+    if (!Object.hasOwn(NODE_PATCH_COLUMNS, key)) {
+      invalidArgument('changes', `contains unsupported key "${key}"`);
+    }
+    const column = NODE_PATCH_COLUMNS[key as keyof typeof NODE_PATCH_COLUMNS];
+    const value = (changes as Record<string, unknown>)[key];
+    if (value === undefined) {
+      invalidArgument(`changes.${key}`, 'must not be undefined');
+    }
+    if (key === 'emotionJson') {
+      assignments.push(`${column} = ?`);
+      params.push(encodeEmotionJson(value as EmotionJson | null));
+    } else if (key === 'payloadEnc') {
+      assignments.push(`${column} = ?`);
+      params.push(value as Uint8Array | null);
+    } else {
+      assignments.push(`${column} = ?`);
+      params.push(value as SQLInputValue);
+    }
+  }
+
+  return { assignments, params };
+}
+
+export function createMemoryNodeRepository(store: Store) {
+  return {
+    insert(input: InsertMemoryNodeInput): MemoryNodeRow {
+      assertInsertInput(input);
+
+      return withWrite(store, (tx) => {
+        tx.prepare(
+          `INSERT INTO memory_nodes
+             (id, persona_id, source_event_id, kind, payload_enc, key_id,
+              vividness, accessibility, stability, salience, subjective_confidence,
+              source_impression, source_group, causal_root_id, emotion_json,
+              subjective_time, content_epoch, state_version, lifecycle, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          input.id,
+          input.personaId,
+          input.sourceEventId ?? null,
+          input.kind,
+          input.payloadEnc ?? null,
+          input.keyId ?? null,
+          input.vividness,
+          input.accessibility,
+          input.stability,
+          input.salience,
+          input.subjectiveConfidence,
+          input.sourceImpression ?? null,
+          input.sourceGroup ?? null,
+          input.causalRootId ?? null,
+          encodeEmotionJson(input.emotionJson ?? null),
+          input.subjectiveTime ?? null,
+          input.contentEpoch,
+          input.stateVersion,
+          input.lifecycle,
+          input.createdAt,
+          input.updatedAt,
+        );
+
+        const created = selectById(tx, input.personaId, input.id);
+        if (created === null) {
+          throw new Error('memory node insert did not produce a row');
+        }
+        return created;
+      });
+    },
+
+    getById(personaId: PersonaId, id: MemoryNodeId): MemoryNodeRow | null {
+      assertPersonaId(personaId);
+      assertMemoryNodeId(id);
+      return selectById(readDatabaseOf(store), personaId, id);
+    },
+
+    listPageByPersona(input: ListMemoryNodePageInput): readonly MemoryNodeRow[] {
+      assertPersonaId(input.personaId);
+      if (input.lifecycle !== undefined) {
+        assertMemoryLifecycle(input.lifecycle, 'lifecycle');
+      }
+      if (input.afterId !== undefined) {
+        if (!isMemoryNodeId(input.afterId)) {
+          invalidArgument('afterId', 'must be a valid MemoryNodeId');
+        }
+        assertMemoryNodeId(input.afterId, 'afterId');
+      }
+      const limit = assertLimit(input.limit);
+
+      const conditions: string[] = ['persona_id = ?'];
+      const params: SQLInputValue[] = [input.personaId];
+      if (input.lifecycle !== undefined) {
+        conditions.push('lifecycle = ?');
+        params.push(input.lifecycle);
+      }
+      if (input.afterId !== undefined) {
+        conditions.push('id > ?');
+        params.push(input.afterId);
+      }
+      params.push(limit);
+
+      const rows = allRows<Record<string, unknown>>(
+        readDatabaseOf(store).prepare(
+          `SELECT ${COLUMNS} FROM memory_nodes
+            WHERE ${conditions.join(' AND ')}
+            ORDER BY id ASC LIMIT ?`,
+        ),
+        ...params,
+      );
+      return rows.map(mapRow);
+    },
+
+    updateCas(input: UpdateMemoryNodeCasInput): MemoryNodeRow | null {
+      assertPersonaId(input.personaId);
+      assertMemoryNodeId(input.id);
+      assertSafeNonNegativeInt(input.expectedStateVersion, 'expectedStateVersion');
+      if (input.expectedContentEpoch !== undefined) {
+        assertSafePositiveInt(input.expectedContentEpoch, 'expectedContentEpoch');
+      }
+      assertSafeNonNegativeInt(input.updatedAt, 'updatedAt');
+      const { assignments, params } = buildPatchAssignments(
+        input.changes,
+        input.expectedContentEpoch,
+      );
+
+      const sets = [`state_version = state_version + 1`, ...assignments, 'updated_at = ?'];
+      params.push(input.updatedAt);
+
+      const where = ['persona_id = ?', 'id = ?', 'state_version = ?'];
+      const whereParams: SQLInputValue[] = [input.personaId, input.id, input.expectedStateVersion];
+      if (input.expectedContentEpoch !== undefined) {
+        where.push('content_epoch = ?');
+        whereParams.push(input.expectedContentEpoch);
+      }
+
+      return withWrite(store, (tx) => {
+        const changes = tx
+          .prepare(`UPDATE memory_nodes SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`)
+          .run(...params, ...whereParams).changes;
+        if (Number(changes) === 0) {
+          return null;
+        }
+        const updated = selectById(tx, input.personaId, input.id);
+        if (updated === null) {
+          throw new Error('memory node update did not produce a row');
+        }
+        return updated;
+      });
+    },
+
+    deleteById(personaId: PersonaId, id: MemoryNodeId): boolean {
+      assertPersonaId(personaId);
+      assertMemoryNodeId(id);
+      return withWrite(store, (tx) => {
+        const changes = tx
+          .prepare('DELETE FROM memory_nodes WHERE persona_id = ? AND id = ?')
+          .run(personaId, id).changes;
+        return Number(changes) > 0;
+      });
+    },
+  };
+}
+
+export type MemoryNodeRepository = ReturnType<typeof createMemoryNodeRepository>;

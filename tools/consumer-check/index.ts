@@ -37,17 +37,24 @@ import {
 import {
   CHECKPOINT_SCHEMA,
   CHECKPOINT_VERSION,
+  KEY_DOMAINS,
   PersistenceError,
   createRepositories,
+  isKeyPointerFor,
   isPersistenceError,
   openStore,
+  walCheckpointTruncate,
   withRead,
   withWrite,
   type Checkpoint,
   type CheckpointLoadResult,
+  type KeyDomain,
+  type MemoryNodeRow,
   type ReadTx,
+  type Repositories,
   type Store,
   type Tx,
+  type WalCheckpointResult,
 } from '@soul-harness/persistence';
 import {
   allocatePersonaId,
@@ -295,3 +302,19 @@ const consumerRendered: RenderedMemoryView = {
 };
 // @ts-expect-error RenderedMemoryView is closed
 export const consumerBadRendered: RenderedMemoryView = { ...consumerRendered, extra: true };
+
+// --- SH-013 E2 package-name consumer boundary ------------------------------
+
+export const consumerKeyDomains: readonly string[] = KEY_DOMAINS;
+export const consumerSubjectivePointer: boolean = isKeyPointerFor(
+  'subjective',
+  'subjective:key-00000001',
+);
+export const consumerFactualPointer: boolean = isKeyPointerFor('factual', 'factual:key-00000001');
+// @ts-expect-error Archive keys never enter persistence; only subjective/factual domains exist
+export const consumerArchiveDomain: KeyDomain = 'archive';
+export const consumerWalCheckpoint = (): WalCheckpointResult => walCheckpointTruncate(store);
+export const consumerRepos: Repositories = createRepositories(store);
+export const consumerMemoryNodeId = (row: MemoryNodeRow): unknown => row.id;
+// @ts-expect-error storage rows keep the column name `id`, not the wire `nodeId`
+export const consumerWireNameOnRow = (row: MemoryNodeRow): unknown => row.nodeId;

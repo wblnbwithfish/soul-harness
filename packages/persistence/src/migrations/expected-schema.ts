@@ -51,6 +51,7 @@ export const P1_TABLE_COLUMNS = {
     'boot_id',
     'created_at',
     'updated_at',
+    'security_mode',
   ],
   sessions: [
     'id',
@@ -178,6 +179,57 @@ export const P1_TABLE_COLUMNS = {
     'grace_ms',
     'close_code',
   ],
+  memory_nodes: [
+    'id',
+    'persona_id',
+    'source_event_id',
+    'kind',
+    'payload_enc',
+    'key_id',
+    'vividness',
+    'accessibility',
+    'stability',
+    'salience',
+    'subjective_confidence',
+    'source_impression',
+    'source_group',
+    'causal_root_id',
+    'emotion_json',
+    'subjective_time',
+    'content_epoch',
+    'state_version',
+    'lifecycle',
+    'created_at',
+    'updated_at',
+  ],
+  memory_fragments: ['id', 'persona_id', 'node_id', 'ordinal', 'content_enc', 'key_id'],
+  memory_edges: [
+    'id',
+    'persona_id',
+    'src_id',
+    'dst_id',
+    'relation',
+    'weight',
+    'gain',
+    'decay',
+    'directional',
+    'origin_group',
+    'confidence',
+    'last_coactivated_at',
+    'state_version',
+  ],
+  activation_states: ['persona_id', 'node_id', 'activation', 'updated_tick'],
+  factual_records: [
+    'id',
+    'persona_id',
+    'content_enc',
+    'enc_key_id',
+    'source_event_id',
+    'ciphertext_sha256',
+    'created_at',
+    'updated_at',
+  ],
+  factual_gate_audits: ['id', 'persona_id', 'record_id', 'at', 'caller', 'result_code'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type P1TableName = keyof typeof P1_TABLE_COLUMNS;
@@ -200,6 +252,13 @@ export const P1_INDEXES = [
   'ux_adapter_registry_previous_capability',
   'ix_adapter_registry_status',
   'ix_adapter_registry_audits_happened_at',
+  'ix_nodes_persona_lifecycle',
+  'ux_fragments_node_ordinal',
+  'ix_edges_src',
+  'ix_edges_dst',
+  'ix_factual_records_persona',
+  'ix_factual_gate_audits_persona',
+  'ix_factual_gate_audits_at',
 ] as const;
 
 /**
@@ -227,7 +286,30 @@ export const P1_SCHEMA_SQL = {
   ix_tasks_persona_state:
     'CREATE INDEX ix_tasks_persona_state ON tasks (persona_id, state, scheduled_at)',
   personas:
-    "CREATE TABLE personas ( id TEXT PRIMARY KEY, display_name TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('CREATED','STARTING','RUNNING','SUSPENDED','STOPPING','STOPPED','FAILED')), version INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 1, boot_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL )",
+    "CREATE TABLE personas ( id TEXT PRIMARY KEY, display_name TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('CREATED','STARTING','RUNNING','SUSPENDED','STOPPING','STOPPED','FAILED')), version INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 1, boot_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL , security_mode TEXT NOT NULL DEFAULT 'subjective_forgetting' CHECK (security_mode IN ('subjective_forgetting','complete_record')))",
+  memory_nodes:
+    "CREATE TABLE memory_nodes ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), source_event_id TEXT, kind TEXT NOT NULL, payload_enc BLOB, key_id TEXT, vividness REAL NOT NULL, accessibility REAL NOT NULL, stability REAL NOT NULL, salience REAL NOT NULL, subjective_confidence REAL NOT NULL, source_impression TEXT, source_group TEXT, causal_root_id TEXT, emotion_json TEXT, subjective_time TEXT, content_epoch INTEGER NOT NULL, state_version INTEGER NOT NULL, lifecycle TEXT NOT NULL CHECK (lifecycle IN ('ACTIVE','FADING','ERASURE_PENDING','ERASED')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL )",
+  memory_fragments:
+    'CREATE TABLE memory_fragments ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), node_id TEXT NOT NULL REFERENCES memory_nodes(id), ordinal INTEGER NOT NULL, content_enc BLOB, key_id TEXT )',
+  memory_edges:
+    'CREATE TABLE memory_edges ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), src_id TEXT NOT NULL REFERENCES memory_nodes(id), dst_id TEXT NOT NULL REFERENCES memory_nodes(id), relation TEXT NOT NULL, weight REAL NOT NULL, gain REAL NOT NULL, decay REAL NOT NULL, directional INTEGER NOT NULL DEFAULT 1, origin_group TEXT, confidence REAL NOT NULL DEFAULT 0.5, last_coactivated_at INTEGER, state_version INTEGER NOT NULL )',
+  activation_states:
+    'CREATE TABLE activation_states ( persona_id TEXT NOT NULL REFERENCES personas(id), node_id TEXT NOT NULL, activation REAL NOT NULL, updated_tick INTEGER NOT NULL, PRIMARY KEY (persona_id, node_id) )',
+  factual_records:
+    'CREATE TABLE factual_records ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), content_enc BLOB NOT NULL, enc_key_id TEXT NOT NULL, source_event_id TEXT, ciphertext_sha256 TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL )',
+  factual_gate_audits:
+    "CREATE TABLE factual_gate_audits ( id INTEGER PRIMARY KEY AUTOINCREMENT, persona_id TEXT NOT NULL REFERENCES personas(id), record_id TEXT NOT NULL CHECK (length(record_id) BETWEEN 1 AND 128), at INTEGER NOT NULL, caller TEXT NOT NULL CHECK (length(caller) BETWEEN 1 AND 128), result_code TEXT NOT NULL CHECK (result_code IN ('granted','denied')) )",
+  ix_nodes_persona_lifecycle:
+    'CREATE INDEX ix_nodes_persona_lifecycle ON memory_nodes (persona_id, lifecycle, kind)',
+  ux_fragments_node_ordinal:
+    'CREATE UNIQUE INDEX ux_fragments_node_ordinal ON memory_fragments (node_id, ordinal)',
+  ix_edges_src: 'CREATE INDEX ix_edges_src ON memory_edges (persona_id, src_id)',
+  ix_edges_dst: 'CREATE INDEX ix_edges_dst ON memory_edges (persona_id, dst_id)',
+  ix_factual_records_persona:
+    'CREATE INDEX ix_factual_records_persona ON factual_records (persona_id, created_at)',
+  ix_factual_gate_audits_persona:
+    'CREATE INDEX ix_factual_gate_audits_persona ON factual_gate_audits (persona_id, at)',
+  ix_factual_gate_audits_at: 'CREATE INDEX ix_factual_gate_audits_at ON factual_gate_audits (at)',
   runtime_state:
     'CREATE TABLE runtime_state ( persona_id TEXT PRIMARY KEY REFERENCES personas(id), state TEXT NOT NULL, boot_id TEXT, epoch INTEGER NOT NULL, checkpoint_json TEXT, updated_at INTEGER NOT NULL )',
   schema_migrations:

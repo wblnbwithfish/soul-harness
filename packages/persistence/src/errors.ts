@@ -26,6 +26,9 @@ export const PERSISTENCE_ERROR_CODES = [
   'transaction_closed',
   'statement_blocked',
   'store_unusable',
+  // WAL checkpoint primitive
+  'wal_checkpoint_in_transaction',
+  'wal_checkpoint_busy',
   // identifiers
   'invalid_identifier',
   // database errors

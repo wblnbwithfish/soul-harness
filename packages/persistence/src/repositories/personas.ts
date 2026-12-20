@@ -7,7 +7,7 @@
  */
 
 import { isBootId, isPersonaId } from '@soul-harness/contracts';
-import type { BootId, PersonaId } from '@soul-harness/contracts';
+import type { BootId, PersonaId, SecurityMode } from '@soul-harness/contracts';
 
 import { allRows, oneRow, type StatementSource } from '../db/rows.js';
 import { readDatabaseOf } from '../db/read.js';
@@ -23,7 +23,8 @@ import {
 } from '../types/rows.js';
 import { assertLimit } from './shared.js';
 
-const COLUMNS = 'id, display_name, state, version, epoch, boot_id, created_at, updated_at';
+const COLUMNS =
+  'id, display_name, state, version, epoch, boot_id, created_at, updated_at, security_mode';
 
 const RUNTIME_COLUMNS = 'persona_id, state, boot_id, epoch, updated_at';
 
@@ -110,6 +111,7 @@ function mapPersona(raw: Readonly<Record<string, unknown>>): PersonaRow {
     bootId: (row['bootId'] as BootId | null) ?? null,
     createdAt: Number(row['createdAt']),
     updatedAt: Number(row['updatedAt']),
+    securityMode: row['securityMode'] as SecurityMode,
   };
 }
 

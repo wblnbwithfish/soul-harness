@@ -23,6 +23,12 @@ import { createRuntimeStateRepository } from './runtime-state.js';
 import { createSchemaMigrationsRepository } from './schema-migrations.js';
 import { createSessionRepository } from './sessions.js';
 import { createTaskRepository } from './tasks.js';
+import { createActivationStateRepository } from './activation-states.js';
+import { createFactualGateAuditRepository } from './factual-gate-audits.js';
+import { createFactualRecordRepository } from './factual-records.js';
+import { createMemoryEdgeRepository } from './memory-edges.js';
+import { createMemoryFragmentRepository } from './memory-fragments.js';
+import { createMemoryNodeRepository } from './memory-nodes.js';
 
 export { createCheckpointRepository } from './checkpoint.js';
 export { createAdapterRegistryRepository } from './adapter-registry.js';
@@ -112,6 +118,51 @@ export type {
   UpdatePersonaStateInput,
 } from './personas.js';
 
+export { createMemoryNodeRepository } from './memory-nodes.js';
+export type {
+  InsertMemoryNodeInput,
+  ListMemoryNodePageInput,
+  MemoryNodePatch,
+  MemoryNodeRepository,
+  UpdateMemoryNodeCasInput,
+} from './memory-nodes.js';
+
+export { createMemoryFragmentRepository } from './memory-fragments.js';
+export type { InsertMemoryFragmentInput, MemoryFragmentRepository } from './memory-fragments.js';
+
+export { createMemoryEdgeRepository } from './memory-edges.js';
+export type {
+  InsertMemoryEdgeInput,
+  ListMemoryEdgePageInput,
+  MemoryEdgePatch,
+  MemoryEdgeRepository,
+  UpdateMemoryEdgeCasInput,
+} from './memory-edges.js';
+
+export {
+  MAX_ACTIVATION_SNAPSHOT_ENTRIES,
+  createActivationStateRepository,
+} from './activation-states.js';
+export type {
+  ActivationStateEntry,
+  ActivationStateRepository,
+  ListActivationStatePageInput,
+} from './activation-states.js';
+
+export { createFactualRecordRepository } from './factual-records.js';
+export type {
+  FactualRecordRepository,
+  InsertFactualRecordInput,
+  ListFactualRecordPageInput,
+} from './factual-records.js';
+
+export { createFactualGateAuditRepository } from './factual-gate-audits.js';
+export type {
+  AppendFactualGateAuditInput,
+  FactualGateAuditRepository,
+  ListFactualGateAuditPageInput,
+} from './factual-gate-audits.js';
+
 export { ACTIVE_SESSION_EXTERNAL_ID_MAX_LENGTH, createSessionRepository } from './sessions.js';
 export type {
   CloseSessionInput,
@@ -187,6 +238,12 @@ export function createRepositories(
     runtimeState: createRuntimeStateRepository(store),
     checkpoints: createCheckpointRepository(store),
     schemaMigrations: createSchemaMigrationsRepository(store),
+    memoryNodes: createMemoryNodeRepository(store),
+    memoryFragments: createMemoryFragmentRepository(store),
+    memoryEdges: createMemoryEdgeRepository(store),
+    activationStates: createActivationStateRepository(store),
+    factualRecords: createFactualRecordRepository(store),
+    factualGateAudits: createFactualGateAuditRepository(store),
   };
 }
 

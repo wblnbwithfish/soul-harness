@@ -7,6 +7,8 @@
  *   - schema verification against the expected P1 shape
  *   - transactions (`withWrite` / `withRead`), field mapping, checkpoints (C)
  *   - repositories for the six P1 tables
+ *   - P3 storage foundation (SH-013 E2): 0007-0009 schema, key pointers,
+ *     memory/factual/activation/gate-audit repositories, wal_checkpoint primitive
  *
  * What this package is NOT and must never become:
  *   - no business semantics: it never decides whether an event matters, whether
@@ -42,6 +44,18 @@ export type {
 
 export { isStoreUnusable, withRead, withWrite } from './tx/coordinator.js';
 export type { NotPromise, ReadTx, Tx } from './tx/coordinator.js';
+
+export { walCheckpointTruncate } from './db/wal-checkpoint.js';
+export type { WalCheckpointResult } from './db/wal-checkpoint.js';
+
+export {
+  KEY_DOMAINS,
+  KEY_POINTER_PATTERN,
+  isKeyPointer,
+  isKeyPointerFor,
+  parseKeyPointer,
+} from './keys/pointer.js';
+export type { KeyDomain, KeyPointer, ParsedKeyPointer } from './keys/pointer.js';
 export { firstKeyword } from './tx/statements.js';
 export type { GuardedStatement, StatementRunResult } from './tx/statements.js';
 
@@ -75,6 +89,13 @@ export {
   createSchemaMigrationsRepository,
   createSessionRepository,
   createTaskRepository,
+  createMemoryNodeRepository,
+  createMemoryFragmentRepository,
+  createMemoryEdgeRepository,
+  createActivationStateRepository,
+  createFactualRecordRepository,
+  createFactualGateAuditRepository,
+  MAX_ACTIVATION_SNAPSHOT_ENTRIES,
   DEFAULT_LIST_LIMIT,
   JSON_SCHEMA_IDS,
   MAX_LIST_LIMIT,
@@ -97,6 +118,9 @@ export type {
   CommittedPersonaLifecycle,
   CompleteTaskInput,
   AcknowledgeNotificationInput,
+  ActivationStateEntry,
+  ActivationStateRepository,
+  AppendFactualGateAuditInput,
   CleanupBlockReason,
   DeleteSubscriberInput,
   DeleteSubscriberResult,
@@ -127,8 +151,25 @@ export type {
   ExpireActiveEventInput,
   FailExhaustedTaskInput,
   FailTaskInput,
+  FactualGateAuditRepository,
+  FactualRecordRepository,
+  InsertMemoryEdgeInput,
+  InsertMemoryFragmentInput,
+  InsertMemoryNodeInput,
   InsertQueuedTaskInput,
+  ListActivationStatePageInput,
+  ListFactualGateAuditPageInput,
+  ListFactualRecordPageInput,
+  ListMemoryEdgePageInput,
+  ListMemoryNodePageInput,
   ListTaskPageInput,
+  MemoryEdgePatch,
+  MemoryEdgeRepository,
+  MemoryFragmentRepository,
+  MemoryNodePatch,
+  MemoryNodeRepository,
+  UpdateMemoryEdgeCasInput,
+  UpdateMemoryNodeCasInput,
   NextDueTaskQuery,
   RejectActiveEventInput,
   InsertPersonaInput,
@@ -193,8 +234,14 @@ export type { Checkpoint, CheckpointRefs } from './checkpoint/format.js';
 
 export { PERSONA_STATES, TASK_STATES } from './types/rows.js';
 export type {
+  ActivationStateRow,
   AppliedMigrationRow,
   EventRow,
+  FactualGateAuditRow,
+  FactualRecordRow,
+  MemoryEdgeRow,
+  MemoryFragmentRow,
+  MemoryNodeRow,
   PersonaRow,
   PersonaState,
   RuntimeStateRow,
