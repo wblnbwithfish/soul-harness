@@ -1,4 +1,40 @@
-# `@soul-harness/adapter-sdk` — SH-010 E1
+# @soul-harness/adapter-sdk
+
+Soul Harness 适配器 SDK：提供 stimulus 校验、nonce 生成、capability client 与内存 Registry 测试替身的类型/接口。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+## 安装
+
+```bash
+npm install @soul-harness/adapter-sdk@half-baked
+```
+
+## 用法
+
+```ts
+import { createDelivery } from '@soul-harness/adapter-sdk';
+
+const delivery = createDelivery({
+  personaId: 'psn_00000000-0000-4000-8000-000000000000' as never,
+  adapterId: 'cli' as never,
+  source: 'cli.chat' as never,
+  adapterEventRef: 'cli-0001' as never,
+  payload: { kind: 'text.plain', version: 1, text: 'hello' } as never,
+});
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 Adapter-side protocol helpers and an **in-memory Registry test double**.
 
