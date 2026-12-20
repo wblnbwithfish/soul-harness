@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "tsc -p tsconfig.json --noEmit && vitest run",
-    "test:e2e": "pnpm --filter @soul-harness/soul-daemon run build && pnpm run build && playwright test"
+    "test:e2e": "pnpm --filter soul-daemon run build && pnpm run build && playwright test"
   },
   "dependencies": {
     "@soul-harness/contracts": "workspace:*",

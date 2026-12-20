@@ -1,4 +1,34 @@
-# `@soul-harness/contracts` — 协议契约包
+# @soul-harness/contracts
+
+Soul Harness 协议契约包：提供 wire 类型、JSON Schema、枚举与标识格式的类型/接口。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+## 安装
+
+```bash
+npm install @soul-harness/contracts@half-baked
+```
+
+## 用法
+
+```ts
+import { CONTRACTS_VERSION } from '@soul-harness/contracts';
+
+console.log(CONTRACTS_VERSION);
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 - **地位**：线协议（HTTP / WS / IPC / JSON）的**唯一权威定义**。任何模块需要跨边界传数据，
   类型与 Schema 都取自本包，不得各自复制一份。

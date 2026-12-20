@@ -1,4 +1,37 @@
-# `@soul-harness/soul-daemon` — 生命周期、装配与本地管理接口
+# soul-daemon
+
+Soul Harness 本地常驻守护进程：运行生命周期装配、SQLite 迁移与本地 HTTP/WebSocket 管理接口。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+已知限制：`dist/main.js` 暂无 shebang，POSIX 环境直接作为 bin 执行可能失败；可先用 `node` 启动，后续版本补齐。
+
+## 安装
+
+```bash
+npm install soul-daemon@half-baked
+```
+
+## 用法
+
+```bash
+SOUL_DATA_DIR=./soul-data \
+SOUL_TASK_MAX_ATTEMPTS=3 \
+SOUL_TASK_RETRY_BACKOFF_MS=1000 \
+npx soul-daemon
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
 - **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration、Schema 校验、Persona 归一、`recoverRuntime`、无传输层的进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。

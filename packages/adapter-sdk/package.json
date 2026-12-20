@@ -1,9 +1,18 @@
 {
   "name": "@soul-harness/adapter-sdk",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.0-half-baked.0",
+  "private": false,
   "license": "LGPL-3.0-only",
   "description": "Soul Harness adapter SDK (SH-010 E1): stimulus validation, nonce generation, capability client, and an in-memory Registry test double. No Daemon transport, no persistence.",
+  "repository": {
+    "type": "git",
+    "url": "https://gitee.com/wblnn/soul_-harness_2.0.git",
+    "directory": "packages/adapter-sdk"
+  },
+  "homepage": "https://gitee.com/wblnn/soul_-harness_2.0",
+  "bugs": {
+    "url": "https://gitee.com/wblnn/soul_-harness_2.0/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=24.15.0 <25"
@@ -21,7 +30,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "sideEffects": false,
   "scripts": {

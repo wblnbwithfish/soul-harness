@@ -1,4 +1,36 @@
-# `@soul-harness/persistence` — 持久化基础
+# @soul-harness/persistence
+
+Soul Harness 持久化层：提供 SQLite 打开与迁移、单写入者事务、字段映射与各仓储的类型/接口。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+## 安装
+
+```bash
+npm install @soul-harness/persistence@half-baked
+```
+
+## 用法
+
+```ts
+import { openStore, migrate } from '@soul-harness/persistence';
+
+const store = openStore({ file: './soul.db' });
+migrate(store);
+store.close();
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 - **地位**：P1 唯一的 SQLite 访问层。任何模块都不得自行打开数据库文件、转换字段名或直接写表。
 - **状态**：**批次 A（数据库基础与 Migration）+ 批次 B（事务、字段映射、六表 Repository）+

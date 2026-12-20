@@ -1,4 +1,35 @@
-# `@soul-harness/soul-cli`
+# @soul-harness/soul-cli
+
+Soul Harness CLI：运行通过外部 stimulus 传输发送 adapter stimulus 的最小命令。
+
+## 状态
+
+**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+
+## 安装
+
+```bash
+npm install @soul-harness/soul-cli@half-baked
+```
+
+## 用法
+
+```bash
+SOUL_ADAPTER_CAPABILITY=... \
+  npx soul-cli adapter send \
+  --input ./stimulus.json \
+  --endpoint http://127.0.0.1:18700/v1/stimuli
+```
+
+## 许可
+
+LGPL-3.0-only
+
+## 仓库
+
+https://gitee.com/wblnn/soul_-harness_2.0
+
+---
 
 Minimal CLI adapter for the SH-010 external stimulus transport.
 
