@@ -25,13 +25,25 @@ import type {
   AttentionOutcome,
   BootId,
   Channel,
+  ContentEpoch,
+  EmotionJson,
   EventId,
   EventStatus,
+  FactualGateAuditResult,
+  FactualRecordId,
   JsonObject,
+  MemoryEdgeId,
+  MemoryFragmentId,
+  MemoryLifecycle,
+  MemoryNodeId,
   PersonaId,
+  SecurityMode,
   SessionId,
   SourceId,
+  SourceImpression,
+  StateVersion,
   StatusReason,
+  SubjectiveTime,
   TaskId,
 } from '@soul-harness/contracts';
 
@@ -62,6 +74,7 @@ export interface PersonaRow {
   readonly bootId: BootId | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly securityMode: SecurityMode;
 }
 
 export interface SessionRow {
@@ -123,4 +136,88 @@ export interface AppliedMigrationRow {
   readonly name: string;
   readonly checksum: string;
   readonly appliedAt: number;
+}
+
+/**
+ * P3 storage rows (SH-013 E2).
+ *
+ * Keys are mechanically mapped from columns: the primary key stays `id`, not
+ * the wire semantic names (`nodeId`/`edgeId`/`fragmentId`). Ciphertext columns
+ * and key pointers are present on the storage row; wire views that omit them
+ * belong to E3/E4/E6.
+ */
+export interface MemoryNodeRow {
+  readonly id: MemoryNodeId;
+  readonly personaId: PersonaId;
+  readonly sourceEventId: EventId | null;
+  readonly kind: string;
+  readonly payloadEnc: Uint8Array | null;
+  readonly keyId: string | null;
+  readonly vividness: number;
+  readonly accessibility: number;
+  readonly stability: number;
+  readonly salience: number;
+  readonly subjectiveConfidence: number;
+  readonly sourceImpression: SourceImpression | null;
+  readonly sourceGroup: string | null;
+  readonly causalRootId: MemoryNodeId | null;
+  readonly emotionJson: EmotionJson | null;
+  readonly subjectiveTime: SubjectiveTime | null;
+  readonly contentEpoch: ContentEpoch;
+  readonly stateVersion: StateVersion;
+  readonly lifecycle: MemoryLifecycle;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface MemoryFragmentRow {
+  readonly id: MemoryFragmentId;
+  readonly personaId: PersonaId;
+  readonly nodeId: MemoryNodeId;
+  readonly ordinal: number;
+  readonly contentEnc: Uint8Array | null;
+  readonly keyId: string | null;
+}
+
+export interface MemoryEdgeRow {
+  readonly id: MemoryEdgeId;
+  readonly personaId: PersonaId;
+  readonly srcId: MemoryNodeId;
+  readonly dstId: MemoryNodeId;
+  readonly relation: string;
+  readonly weight: number;
+  readonly gain: number;
+  readonly decay: number;
+  readonly directional: boolean;
+  readonly originGroup: string | null;
+  readonly confidence: number;
+  readonly lastCoactivatedAt: number | null;
+  readonly stateVersion: StateVersion;
+}
+
+export interface ActivationStateRow {
+  readonly personaId: PersonaId;
+  readonly nodeId: MemoryNodeId;
+  readonly activation: number;
+  readonly updatedTick: number;
+}
+
+export interface FactualRecordRow {
+  readonly id: FactualRecordId;
+  readonly personaId: PersonaId;
+  readonly contentEnc: Uint8Array;
+  readonly encKeyId: string;
+  readonly sourceEventId: EventId | null;
+  readonly ciphertextSha256: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface FactualGateAuditRow {
+  readonly id: number;
+  readonly personaId: PersonaId;
+  readonly recordId: FactualRecordId;
+  readonly at: number;
+  readonly caller: string;
+  readonly resultCode: FactualGateAuditResult;
 }

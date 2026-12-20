@@ -52,6 +52,14 @@ export type NotPromise<T> = T extends PromiseLike<unknown> ? never : T;
 
 type Mode = 'idle' | 'write' | 'read';
 
+/** Current coordinator mode; internal so WAL checkpointing can refuse open transactions. */
+export type TransactionMode = Mode;
+
+/** @internal Not exported from the package entry point. */
+export function currentTransactionMode(store: Store): TransactionMode {
+  return stateOf(store).mode;
+}
+
 interface CoordinatorState {
   mode: Mode;
   /** How many read scopes are currently open (0 = connection is writable). */

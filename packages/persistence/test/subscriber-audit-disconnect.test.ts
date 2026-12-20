@@ -193,13 +193,15 @@ describe('migration 0004 data preservation', () => {
       const through3 = all.filter((migration) => migration.version <= 3);
       expect(migrate(store, { migrations: through3 }).applied).toStrictEqual([1, 2, 3]);
 
-      createRepositories(store).personas.insert({
-        id: PERSONA,
-        displayName: PERSONA,
-        state: 'RUNNING',
-        createdAt: 0,
-        updatedAt: 0,
-      });
+      // The v3 shape predates 0007 security_mode; insert through the
+      // v3-compatible columns rather than the current personas repository.
+      databaseOf(store)
+        .prepare(
+          `INSERT INTO personas
+             (id, display_name, state, version, epoch, boot_id, created_at, updated_at)
+           VALUES (?, ?, 'RUNNING', 0, 1, NULL, 0, 0)`,
+        )
+        .run(PERSONA, PERSONA);
       // The v3 shape predates disconnected_at; insert through the v3-compatible
       // columns rather than the post-0004 repository mapper.
       databaseOf(store)
@@ -219,7 +221,7 @@ describe('migration 0004 data preservation', () => {
         )
         .run(SUB, PERSONA, NOW);
 
-      expect(migrate(store).applied).toStrictEqual([4, 5, 6]);
+      expect(migrate(store).applied).toStrictEqual([4, 5, 6, 7, 8, 9]);
       expect(() => verifySchema(store)).not.toThrow();
 
       const rows = auditRows(store);

@@ -246,7 +246,7 @@ export function verifySchema(store: Store): void {
   if (problems.length > 0) {
     throw new PersistenceError(
       'schema_mismatch',
-      'database schema does not match the expected P1 shape',
+      'database schema does not match the expected schema shape',
       {
         details: { problems: problems.join('; ') },
       },

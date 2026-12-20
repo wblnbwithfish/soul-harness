@@ -2,7 +2,10 @@
 
 - **地位**：P1 唯一的 SQLite 访问层。任何模块都不得自行打开数据库文件、转换字段名或直接写表。
 - **状态**：**批次 A（数据库基础与 Migration）+ 批次 B（事务、字段映射、六表 Repository）+
-  批次 C（检查点读写与恢复读取）+ 批次 D（集成验收）已完成**。
+  批次 C（检查点读写与恢复读取）+ 批次 D（集成验收）已完成**；
+  **SH-013 E2（P3 存储底座）已落地**：0007–0009 schema、密钥指针接口、memory/factual/activation/gate-audit
+  仓储与 `walCheckpointTruncate` 原语。
+  **这不是"记忆功能/遗忘/闸门/加密已实现"**：AEAD 加密与密钥管理归 E3/E4，遗忘事务编排归 E7；
   恢复 Runtime 对象、认知状态重建与生命周期编排属后续阶段。
 - **集成验收**：`test/integration.test.ts` 覆盖真实文件的完整链路（open → migrate → 六表读写 →
   检查点 → close → 重新 open → 再 migrate → 读回），并在 `tools/consumer-check` 中以包名导入、
@@ -17,10 +20,12 @@
 | 连接与生命周期 | `openStore()` / `Store.close()`；自动创建父目录；不自动执行迁移 |
 | 连接不变量 | `journal_mode=WAL`、`foreign_keys=ON`、`secure_delete=ON`、`busy_timeout`；打开后**读回断言** |
 | Migration | 目录或数组来源统一校验、版本唯一、升序、checksum、逐文件事务 |
-| 结构校验 | `verifySchema()` 对照 P1 六表六索引（含列顺序） |
+| 结构校验 | `verifySchema()` 对照 0001–0009 全部表/索引/列顺序与 schema 指纹 |
 | 事务 | `withWrite` / `withRead`；单写者、同步回调、嵌套拒绝、句柄失效保护 |
 | 字段映射 | snake↔camel 纯机械转换；JSON 列带 schema 标识；布尔 0/1 |
 | Repository | 六张 P1 表的基础 CRUD；错误分类；分页上限 |
+| P3 存储底座（SH-013 E2） | 0007–0009、`personas.security_mode`、`memory_nodes`/`memory_fragments`/`memory_edges`/`activation_states`/`factual_records`/`factual_gate_audits` 仓储、行内密钥指针（只存指针）、`state_version`/`content_epoch` CAS、`emotion-codec` |
+| WAL 截断原语（SH-013 E2） | `walCheckpointTruncate(store)`：事务外执行 `PRAGMA wal_checkpoint(TRUNCATE)`；遗忘事务编排仍属 E7 |
 | 检查点 | 版本化 envelope 的保存/读取；epoch 校验；损坏与不支持版本的明确判定 |
 
 ## 2. 不负责什么
@@ -29,25 +34,36 @@
 2. **不访问 Archive**：无连接、无密钥、无解密能力；P1 的 archive 三列恒为 NULL/NULL/`none`。
 3. **不暴露裸句柄**：`DatabaseSync` 不在包入口；事务回调只拿到有生命周期的 `Tx`。
 4. **不做进程级单实例锁**：属 Daemon（RUNTIME §9 第 4 步）。
-5. **不保存正文**：P1 六表无任何正文字段。
+5. **不保存 P1 正文**：P1 六表无任何正文字段。
 6. **不实现检查点语义**：只按 envelope 存取 `runtime_state.checkpoint_json`；不决定何时保存、不根据它重建 Runtime。
+7. **不实现 P3 业务语义（E2 边界）**：不做 AEAD 加/解密、密钥生成/包裹/销毁/轮换（E3/E4）、ID 生成（runtime E3/E5）、
+   闸门执行/`security_mode` 切换（E4）、提交器/幂等执行（E5）、activation 引擎与读 API（E6）、遗忘事务/墓碑（E7）。
+   密钥材料**不入库**：行内只有 `key_id`/`enc_key_id` 指针；Archive 密钥 Daemon 永不持有，本包无 Archive 密钥域。
 
 ## 3. 目录
 
 ```
 packages/persistence/
-├─ migrations/0001_init_core.sql   # P1 六表 + 六索引
+├─ migrations/0001_init_core.sql          # P1 六表 + 六索引
+├─ migrations/0002–0006_*.sql             # 通知 + adapter registry
+├─ migrations/0007_personas_security_mode.sql
+├─ migrations/0008_memory_graph.sql       # plan A：无常驻 memory_fts；含 ux_fragments_node_ordinal
+├─ migrations/0009_factual_records.sql    # factual_records + factual_gate_audits
 ├─ src/
 │  ├─ index.ts                     # 唯一公共入口
 │  ├─ errors.ts                    # PersistenceError + 受控错误码
 │  ├─ mapping.ts                   # snake↔camel、JSON 列、布尔
-│  ├─ db/{open-store,store,pragmas,rows,classify}.ts
+│  ├─ db/{open-store,store,pragmas,rows,read,classify,wal-checkpoint}.ts
 │  ├─ tx/{coordinator,statements,read-guard-fault}.ts
 │  ├─ checkpoint/format.ts        # 版本化 envelope 的编码/校验
+│  ├─ keys/pointer.ts              # 密钥指针域/形状校验（subjective/factual）
+│  ├─ memory/emotion-codec.ts      # emotion_json 编解码（独立模块）
 │  ├─ migrations/{types,expected-schema,load,migrator}.ts
-│  ├─ repositories/{personas,sessions,events,tasks,runtime-state,checkpoint,schema-migrations,shared,index}.ts
+│  ├─ repositories/{personas,sessions,events,tasks,runtime-state,checkpoint,schema-migrations,
+│  │                 memory-nodes,memory-fragments,memory-edges,activation-states,
+│  │                 factual-records,factual-gate-audits,p3-shared,shared,index}.ts
 │  └─ types/rows.ts                # camelCase 行类型（复用 contracts 品牌 ID）
-└─ test/                           # 311 项，真实 SQLite 文件
+└─ test/                           # 44 个测试文件，真实 SQLite 文件
 ```
 
 ## 4. 依赖
@@ -123,6 +139,12 @@ withRead(store, (tx) => T): T
 | `runtime_state` | `upsert`（不触碰 checkpoint）/ `get` |
 | `checkpoints` | `load` / `save`（见 §7.1；**无 clear**） |
 | `schema_migrations` | **只读**：`listApplied` / `getLatest` |
+| `memoryNodes` | `insert` / `getById` / `listPageByPersona` / `updateCas`（`state_version`+`content_epoch` 条件写）/ `deleteById` |
+| `memoryFragments` | `insert`（同 `(node_id, ordinal)` 重复 → `unique_conflict`）/ `getById` / `listByNode` / `deleteById` |
+| `memoryEdges` | `insert` / `getById` / `listPageByPersona` / `updateCas`（`state_version`）/ `deleteById` |
+| `activationStates` | `listPageByPersona` / `replaceForPersona`（原子全量替换）/ `clear` |
+| `factualRecords` | `insert` / `getById` / `listPageByPersona` / `deleteById` |
+| `factualGateAudits` | `append`（仅元数据）/ `listPageByPersona`（**不自动裁剪**，保留策略归 E4） |
 
 - 所有写入都经过 `withWrite`；Repository 不持有连接、不暴露 `DatabaseSync`。
 - 列表查询默认 50、上限 500，越界 → `invalid_argument`，不存在"全表读取"入口。
@@ -276,17 +298,56 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
 5. 缺失版本 → `migration_not_found`；待应用版本低于已应用最高版本 → `migration_out_of_order`。
 6. 允许版本不连续；追踪表由迁移器自举，`0001` 以 `IF NOT EXISTS` 重复同一 DDL。
 
-### 回滚说明
+### 回滚说明（forward-only，SH-013 E2 现实）
 
-- 已应用迁移**永不回滚**（DATA-MODEL §8.3）；修正靠新增迁移。
+- 已应用迁移**永不回滚**（DATA-MODEL §8.3）；修正靠新增迁移/前向补偿。
 - `0001_init_core.sql` 文件头写明测试环境的 DROP 顺序。
+- **0007–0009 合并后**：Daemon 重启在 `MIGRATING` 阶段自动 `migrate()` 并 `verifySchema()`
+  （`apps/soul-daemon/src/daemon.ts`），新库自动应用 0007–0009；0007 是带默认值的 `ADD COLUMN`，
+  0008/0009 只新建表与索引，对 0001–0006 既有数据非破坏。
+- **revert PR 不是回滚**：对已经升级的库，旧代码的 migration 源缺少 0007–0009 会报
+  `migration_not_found`；即便绕过，旧 `verifySchema` 也会因 `personas` 多出 `security_mode` 列报
+  `schema_mismatch`，Daemon 启动失败。恢复只能：① 停进程后恢复升级前备份（含 `-wal`/`-shm` 一起处理，
+  会丢失升级后写入）；或 ② 前向补偿提交/新 migration。不存在 down migration。
+- 只有**从未应用 0007–0009 的空库/旧库**，revert 代码才等价于回到原状态。
+- 升级前建议停 Daemon 备份数据库文件，再启动让其自动迁移。
+
+### 7.6 P3 存储底座（SH-013 E2）
+
+- **Schema**：`personas.security_mode`（`subjective_forgetting` 默认① / `complete_record`②，
+  `PersonaRow.securityMode` 只读暴露；E2 **不提供切换写方法**，切换/审计/处置归 E4）。
+  `memory_nodes`、`memory_fragments`、`memory_edges`、`activation_states`、`factual_records`、
+  `factual_gate_audits`；**不建常驻 `memory_fts`**（plan A）；`source_event_id` 可空且无全局唯一索引；
+  `factual_records` 无 `byte_len`；`memory_fragments` 有唯一索引 `ux_fragments_node_ordinal(node_id, ordinal)`（Owner R1）。
+- **密钥指针（D4）**：行内只存 `key_id`/`enc_key_id` 文本指针，格式
+  `^(subjective|factual):[A-Za-z0-9._:-]{8,120}$`（`src/keys/pointer.ts`）。写边界按域强制：
+  `memory_nodes`/`memory_fragments` 只收 `subjective:`，`factual_records` 只收 `factual:`；
+  原始密钥串/跨域指针 → `invalid_argument`。没有密钥材料列、没有指针元数据表、没有 Archive 域。
+- **行类型**：主键机械命名为 `id`（不是 wire 的 `nodeId`/`edgeId`/`fragmentId`），行含密文
+  （`payloadEnc`/`contentEnc`，`Uint8Array`）与指针；wire 视图与加解密由 E3/E4/E6 桥接。
+- **`emotion_json`**：`EmotionJson` 自带 `schema: 'soul.memory.emotion.v1'`，由独立模块
+  `src/memory/emotion-codec.ts` 的 `encodeEmotionJson`/`decodeEmotionJson` 编解码；仓储不内联（Owner R2）。
+- **作用域与约束**：所有按 ID 的读写/CAS/删除都带 `persona_id = ?`，跨人格返回 `null`/`false`/`0` 行；
+  `lifecycle` CHECK 四值、`persona_id` FK、fragment/edge 引用 `memory_nodes(id)`、`factual_gate_audits.record_id`
+  无 FK（拒绝访问可能引用不存在的 record，审计可存活于记录删除之后）。同 persona 端点一致性归 E5 提交器，
+  E2 的 FK 只保证被引用行存在。
+- **activation 原语**：`listPageByPersona`（`node_id` 键集）/ `replaceForPersona`（单事务 DELETE+INSERT，
+  上限 500）/ `clear`；高频迭代与读 API 归 E6。
+- **WAL 原语（D6）**：`walCheckpointTruncate(store)` 只在事务/读作用域之外调用；事务内 →
+  `wal_checkpoint_in_transaction`；被其他连接阻塞导致截断失败 → `wal_checkpoint_busy`；
+  成功返回 `{ logFrames, checkpointedFrames }`（无 WAL 时可为 -1）。`secure_delete` 仍在 `openStore` 读回断言。
 
 ## 9. 已知限制
 
 1. **事务回调必须同步**（见 §5）；异步调用方需要在事务外完成 IO。
-2. `verifySchema()` 只覆盖 P1 六表；新增迁移必须同步更新 `expected-schema.ts`。
+2. `verifySchema()` 覆盖 0001–0009 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
 3. 行类型里的 ID 使用 contracts 品牌类型，但**读取不再校验格式**：数据库是存储，不是鉴权边界。
 4. `PersonaState` / `TaskState` 目前定义在本包（contracts 未提供）；迁入 contracts 属后续契约变更。
-5. **WAL checkpoint 不在本包**。本包不执行显式 `PRAGMA wal_checkpoint`。`Store.close()` 只关闭 `DatabaseSync`；SQLite 在关闭时可能做默认自动 checkpoint，这不保证 `TRUNCATE`，也不等于遗忘语义。单实例锁已在 `apps/soul-daemon`（SH-007A）实现，不属于本包。
+5. **WAL checkpoint**：E2 已提供 `walCheckpointTruncate(store)` 显式原语（事务外），但**遗忘事务编排不在 E2**
+   （归 E7）；`Store.close()` 仍只关闭 `DatabaseSync`，其默认自动 checkpoint 不保证 `TRUNCATE`、也不等于遗忘语义。
+   单实例锁已在 `apps/soul-daemon`（SH-007A）实现，不属于本包。
 6. 检查点只提供 envelope 存取：**业务载荷（调度器的具体游标语义、活跃思维集合的判定）由后续 Runtime 批次定义**；本包不解释 `refs` 的含义，只校验形状。
 7. 检查点保存是**独立事务**：SH-006B 规定事务回调必须同步且禁止嵌套写，因此运行期无法把 checkpoint 保存并入更大的事务；若未来需要，属于事务契约变更。
+8. `factual_gate_audits` 在 E2 只追加、不裁剪；保留窗口与裁剪策略归 E4。
+9. P3 部分只有**存储底座**：没有加解密/密钥管理/闸门/模式切换/提交器/activation 引擎/遗忘/隐私过滤/常驻 FTS；
+   这些分别属于 E3–E8。`PersonaRow.securityMode` 目前只读。

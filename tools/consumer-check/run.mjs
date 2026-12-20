@@ -77,9 +77,19 @@ for (const internal of [
   'setReadGuardFaultForTests',
   'takeReadGuardFault',
   'createGuardedStatement',
+  'currentTransactionMode',
+  'assertStoreUsable',
 ]) {
   assert.equal(internal in persistence, false, `${internal} must not be exported`);
 }
+
+// E2 storage-foundation exports must be present.
+assert.equal(persistence.KEY_DOMAINS.includes('subjective'), true);
+assert.equal(persistence.KEY_DOMAINS.includes('factual'), true);
+assert.equal(persistence.KEY_DOMAINS.includes('archive'), false);
+assert.equal(persistence.isKeyPointerFor('subjective', 'subjective:key-00000001'), true);
+assert.equal(persistence.isKeyPointerFor('factual', 'subjective:key-00000001'), false);
+assert.equal(typeof persistence.walCheckpointTruncate, 'function');
 
 const { createRepositories, isPersistenceError, migrate, openStore, withRead, withWrite } =
   persistence;
@@ -97,6 +107,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
+  assert.equal(result.currentVersion, 9, 'SH-013 E2 must migrate through 0009');
 
   const repos = createRepositories(store);
   repos.personas.insert({
@@ -118,6 +129,137 @@ try {
   assert.equal(loaded.status, 'present');
   assert.equal(loaded.stored.checkpoint.refs.cursor, 'consumer:0');
   assert.equal(repos.personas.getById(PERSONA).displayName, 'Consumer');
+  assert.equal(repos.personas.getById(PERSONA).securityMode, 'subjective_forgetting');
+
+  // SH-013 E2 storage foundation smoke: memory graph, activation, factual, gate audit.
+  const NODE_A = 'mem_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+  const NODE_B = 'mem_01JQ8Z3K5M7P9R2T4V6X8Z0ABD';
+  const FRAG_A = 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+  const EDGE_A = 'edg_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+  const EVENT_A = 'evt_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+  const OTHER_PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABD';
+  const RECORD_A = 'fact-record-a';
+  const SUBJECTIVE_KEY = 'subjective:key-00000001';
+  const FACTUAL_KEY = 'factual:key-00000001';
+  const bytes = new Uint8Array([1, 2, 3, 250]);
+  const emotion = {
+    schema: 'soul.memory.emotion.v1',
+    vector: [0.25, -0.5, 1],
+    labels: ['positive', 'mixed'],
+  };
+
+  const node = repos.memoryNodes.insert({
+    id: NODE_A,
+    personaId: PERSONA,
+    sourceEventId: EVENT_A,
+    kind: 'EventMemory',
+    payloadEnc: bytes,
+    keyId: SUBJECTIVE_KEY,
+    vividness: 0.5,
+    accessibility: 0.4,
+    stability: 0.6,
+    salience: 0.7,
+    subjectiveConfidence: 0.8,
+    sourceImpression: 'direct',
+    sourceGroup: 'group-1',
+    causalRootId: null,
+    emotionJson: emotion,
+    subjectiveTime: 'today',
+    contentEpoch: 1,
+    stateVersion: 0,
+    lifecycle: 'ACTIVE',
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  assert.equal(node.id, NODE_A);
+  assert.equal(Array.from(node.payloadEnc).join(','), '1,2,3,250');
+  assert.equal(node.emotionJson.schema, 'soul.memory.emotion.v1');
+  assert.equal(repos.memoryNodes.getById(OTHER_PERSONA, NODE_A), null);
+  repos.memoryNodes.insert({
+    ...node,
+    id: NODE_B,
+    payloadEnc: null,
+    keyId: null,
+    emotionJson: null,
+  });
+  const cas = repos.memoryNodes.updateCas({
+    personaId: PERSONA,
+    id: NODE_A,
+    expectedStateVersion: 0,
+    expectedContentEpoch: 1,
+    changes: { vividness: 0.9, lifecycle: 'FADING', contentEpoch: 2 },
+    updatedAt: NOW + 10,
+  });
+  assert.equal(cas.stateVersion, 1);
+  assert.equal(cas.contentEpoch, 2);
+  assert.equal(
+    repos.memoryNodes.updateCas({
+      personaId: PERSONA,
+      id: NODE_A,
+      expectedStateVersion: 0,
+      changes: { vividness: 0.1 },
+      updatedAt: NOW + 20,
+    }),
+    null,
+  );
+
+  const fragment = repos.memoryFragments.insert({
+    id: FRAG_A,
+    personaId: PERSONA,
+    nodeId: NODE_A,
+    ordinal: 1,
+    contentEnc: bytes,
+    keyId: SUBJECTIVE_KEY,
+  });
+  assert.equal(fragment.nodeId, NODE_A);
+  const edge = repos.memoryEdges.insert({
+    id: EDGE_A,
+    personaId: PERSONA,
+    srcId: NODE_A,
+    dstId: NODE_B,
+    relation: 'CausedBy',
+    weight: 0.5,
+    gain: 0.1,
+    decay: 0.2,
+    directional: false,
+    stateVersion: 0,
+  });
+  assert.equal(edge.directional, false);
+
+  assert.equal(
+    repos.activationStates.replaceForPersona(PERSONA, [
+      { nodeId: NODE_A, activation: 0.5, updatedTick: 1 },
+    ]),
+    1,
+  );
+  assert.equal(repos.activationStates.listPageByPersona({ personaId: PERSONA }).length, 1);
+  assert.equal(repos.activationStates.clear(PERSONA), 1);
+
+  const factual = repos.factualRecords.insert({
+    id: RECORD_A,
+    personaId: PERSONA,
+    contentEnc: bytes,
+    encKeyId: FACTUAL_KEY,
+    sourceEventId: EVENT_A,
+    ciphertextSha256: 'a'.repeat(64),
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  assert.equal(factual.id, RECORD_A);
+  assert.equal(repos.factualRecords.getById(OTHER_PERSONA, RECORD_A), null);
+  const audit = repos.factualGateAudits.append({
+    personaId: PERSONA,
+    recordId: RECORD_A,
+    at: NOW,
+    caller: 'gate:consumer',
+    resultCode: 'granted',
+  });
+  assert.equal(audit.resultCode, 'granted');
+  assert.equal(repos.factualGateAudits.listPageByPersona({ personaId: PERSONA }).length, 1);
+
+  const checkpointResult = persistence.walCheckpointTruncate(store);
+  assert.equal(typeof checkpointResult.logFrames, 'number');
+  assert.equal(typeof checkpointResult.checkpointedFrames, 'number');
 
   // Transaction surface: no arbitrary SQL entry point, read scopes are read-only.
   withWrite(store, (tx) => {

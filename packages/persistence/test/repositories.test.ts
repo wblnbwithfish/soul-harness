@@ -435,9 +435,9 @@ describe('schema_migrations repository is read-only', () => {
   it('reports what the migrator applied', () => {
     const { repos } = setup();
     expect(repos.schemaMigrations.listApplied().map((row) => row.version)).toStrictEqual([
-      1, 2, 3, 4, 5, 6,
+      1, 2, 3, 4, 5, 6, 7, 8, 9,
     ]);
-    expect(repos.schemaMigrations.getLatest()?.version).toBe(6);
+    expect(repos.schemaMigrations.getLatest()?.version).toBe(9);
   });
 });
 
