@@ -25,7 +25,11 @@ export type {
   ConflictRecordId,
   CoreId,
   EventId,
+  FactualRecordId,
   HarnessId,
+  MemoryEdgeId,
+  MemoryFragmentId,
+  MemoryNodeId,
   PersonaId,
   RequestNonce,
   RunId,
@@ -46,7 +50,15 @@ export {
   CORE_ID_PATTERN,
   CORE_ID_PREFIXES,
   EVENT_ID_PATTERN,
+  FACTUAL_RECORD_ID_PATTERN,
   ID_ALPHABET,
+  MEMORY_EDGE_ID_PATTERN,
+  MEMORY_FRAGMENT_ID_PATTERN,
+  MEMORY_GROUP_ID_PATTERN,
+  MEMORY_KIND_PATTERN,
+  MEMORY_NODE_ID_PATTERN,
+  MEMORY_RELATION_PATTERN,
+  MEMORY_TEMP_ID_PATTERN,
   ID_BODY_LENGTH,
   ID_TOTAL_LENGTH,
   PAYLOAD_KIND_PATTERN,
@@ -70,6 +82,10 @@ export {
   isConflictRecordId,
   isCoreId,
   isEventId,
+  isFactualRecordId,
+  isMemoryEdgeId,
+  isMemoryFragmentId,
+  isMemoryNodeId,
   isPayloadKind,
   isPersonaId,
   isRequestNonce,
@@ -85,6 +101,10 @@ export {
   parseBootId,
   parseConflictRecordId,
   parseEventId,
+  parseFactualRecordId,
+  parseMemoryEdgeId,
+  parseMemoryFragmentId,
+  parseMemoryNodeId,
   parsePersonaId,
   parseRequestNonce,
   parseRunId,
@@ -205,10 +225,71 @@ export type {
   ArchiveStatusResponse,
 } from './archive/ipc.js';
 
+export { CAPABILITY_SCOPES, isCapabilityScope } from './capability/scopes.js';
+export type { CapabilityScope } from './capability/scopes.js';
+
+export {
+  EMOTION_LABELS,
+  MEMORY_LIFECYCLES,
+  SECURITY_MODES,
+  SOURCE_IMPRESSIONS,
+  SUBJECTIVE_TIMES,
+  isEmotionLabel,
+  isMemoryLifecycle,
+  isSecurityMode,
+  isSourceImpression,
+  isSubjectiveTime,
+} from './memory/enums.js';
+export type {
+  EmotionLabel,
+  MemoryLifecycle,
+  SecurityMode,
+  SourceImpression,
+  SubjectiveTime,
+} from './memory/enums.js';
+
+export {
+  MEMORY_KIND_SEEDS,
+  MEMORY_RELATION_SEEDS,
+  isMemoryKind,
+  isMemoryRelation,
+  isRegisteredMemoryKind,
+  isRegisteredMemoryRelation,
+} from './memory/registry.js';
+export type { MemoryKind, MemoryRelation } from './memory/registry.js';
+
+export type {
+  ActiveMemoryEdge,
+  ActiveMemoryFragment,
+  ActiveMemoryNode,
+  ActiveMemorySet,
+  ContentEpoch,
+  EmotionJson,
+  MemoryDraftEdge,
+  MemoryDraftNode,
+  MemoryEdge,
+  MemoryEncodeProposal,
+  MemoryFragment,
+  MemoryNode,
+  MemoryReadRequest,
+  MemoryReadResponse,
+  RenderedMemoryView,
+  StateVersion,
+} from './memory/types.js';
+
+export { FACTUAL_GATE_AUDIT_RESULTS, FACTUAL_GATE_CALLER_PATTERN } from './factual/types.js';
+export type {
+  FactualGateAudit,
+  FactualGateAuditResult,
+  FactualGateRequest,
+  FactualGateResponse,
+} from './factual/types.js';
+
 export {
   SCHEMAS,
   SCHEMA_IDS,
   ackResponseSchema,
+  activeMemorySetSchema,
   archiveAppendRequestSchema,
   archiveAppendResponseSchema,
   archiveCompareRequestSchema,
@@ -216,6 +297,18 @@ export {
   archiveStatusRequestSchema,
   archiveStatusResponseSchema,
   errorResponseSchema,
+  EPHEMERAL_KEYWORD,
+  EMOTION_SCHEMA_ID,
+  emotionV1Schema,
+  factualGateRequestSchema,
+  factualGateResponseSchema,
+  memoryEdgeSchema,
+  memoryEncodeProposalSchema,
+  memoryFragmentSchema,
+  memoryNodeSchema,
+  memoryReadRequestSchema,
+  memoryReadResponseSchema,
+  renderedMemoryViewSchema,
   stimulusInputV1Schema,
   stimulusV1Schema,
   wsV2AuthSchema,

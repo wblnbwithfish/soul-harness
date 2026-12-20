@@ -20,13 +20,17 @@ import { join } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
 
 import {
+  CAPABILITY_SCOPES,
   ERROR_MESSAGES,
+  MEMORY_KIND_SEEDS,
   SCHEMAS,
   SCHEMA_IDS,
   STIMULUS_INPUT_VERSION,
   isCoreId,
+  isMemoryNodeId,
   isPersonaId,
   isTaskId,
+  isRetryableErrorCode,
   stimulusInputV1Schema,
 } from '@soul-harness/contracts';
 import * as persistence from '@soul-harness/persistence';
@@ -44,6 +48,22 @@ assert.equal(
   'v2 shutdown schema must be registered',
 );
 assert.equal(STIMULUS_INPUT_VERSION, 'soul.stimulus.input.v1');
+assert.equal(SCHEMA_IDS.length, 32, 'SH-013 E1 adds 11 schemas to the 21 existing schemas');
+for (const id of [
+  'soul.memory.node.v1',
+  'soul.memory.encode.proposal.v1',
+  'soul.memory.read.response.v1',
+  'soul.memory.rendered_view.v1',
+  'soul.factual.gate.request.v1',
+  'soul.factual.gate.response.v1',
+]) {
+  assert.equal(SCHEMA_IDS.includes(id), true, `${id} must be registered`);
+}
+assert.deepEqual(CAPABILITY_SCOPES, ['memory:read', 'memory:propose', 'factual:gate']);
+assert.equal(MEMORY_KIND_SEEDS.includes('Experience'), true);
+assert.equal(isMemoryNodeId('mem_01JQ8Z6B7P9R1T3V5X7Z9A2BDF'), true);
+assert.equal(isRetryableErrorCode('factual_gate_denied'), false);
+assert.equal(ERROR_MESSAGES.memory_proposal_stale, 'memory proposal is stale');
 assert.equal(stimulusInputV1Schema.$id, 'soul.stimulus.input.v1');
 assert.equal(isPersonaId('psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC'), true);
 assert.equal(isCoreId('tsk_01JQ8Z6B7P9R1T3V5X7Z9A2BDF'), false);

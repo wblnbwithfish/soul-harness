@@ -20,6 +20,10 @@ export const ERROR_CODES = [
   'processing_failed',
   'compare_limited',
   'internal_error',
+  'memory_kind_unregistered',
+  'memory_relation_unregistered',
+  'factual_gate_denied',
+  'memory_proposal_stale',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -44,6 +48,10 @@ export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   processing_failed: 'processing failed',
   compare_limited: 'archive compare attempts exceeded for this event',
   internal_error: 'internal error',
+  memory_kind_unregistered: 'memory kind is not registered',
+  memory_relation_unregistered: 'memory relation is not registered',
+  factual_gate_denied: 'factual gate denied',
+  memory_proposal_stale: 'memory proposal is stale',
 };
 
 /**
@@ -60,6 +68,10 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   processing_failed: 500,
   compare_limited: 429,
   internal_error: 500,
+  memory_kind_unregistered: 400,
+  memory_relation_unregistered: 400,
+  factual_gate_denied: 403,
+  memory_proposal_stale: 409,
 };
 
 /** Codes an adapter may retry the *same delivery* on. */

@@ -11,14 +11,24 @@
  */
 
 import {
+  CAPABILITY_SCOPES,
+  EPHEMERAL_KEYWORD,
   ERROR_MESSAGES,
+  MEMORY_KIND_SEEDS,
   SCHEMAS,
   STIMULUS_INPUT_VERSION,
+  isMemoryNodeId,
   isPersonaId,
   type AdapterId,
   type AdapterEventRef,
   type ArchiveAppendResponse,
   type BootId,
+  type ContentEpoch,
+  type EventId,
+  type FactualGateResponse,
+  type FactualRecordId,
+  type MemoryEncodeProposal,
+  type RenderedMemoryView,
   type PersonaId,
   type RequestNonce,
   type SourceId,
@@ -242,3 +252,46 @@ export const schedulerWithRegister: TaskScheduler = {
   // @ts-expect-error there is no runtime registerHandler on the public Scheduler.
   registerHandler: () => () => undefined,
 };
+
+// --- SH-013 E1 package-name consumer boundary ------------------------------
+
+export const consumerCapabilityScopes = CAPABILITY_SCOPES;
+export const consumerMemoryKindSeeds = MEMORY_KIND_SEEDS;
+export const consumerEphemeralKeyword = EPHEMERAL_KEYWORD;
+export const consumerMemoryNodeIdCheck = isMemoryNodeId('mem_01JQ8Z6B7P9R1T3V5X7Z9A2BDF');
+
+const CONSUMER_PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as PersonaId;
+const CONSUMER_EVENT = 'evt_01JQ8Z7D9R1T3V5X7Z9A1B3DFH' as EventId;
+
+const consumerProposal: MemoryEncodeProposal = {
+  personaId: CONSUMER_PERSONA,
+  sourceEventId: CONSUMER_EVENT,
+  baseVersion: 0,
+  baseEpoch: 1 as ContentEpoch,
+  nodes: [{ tempId: 'n1', kind: 'Experience', text: 'hello' }],
+  edges: [{ tempId: 'e1', fromTempId: 'n1', toTempId: 'n1', relation: 'Episodic' }],
+};
+
+export const consumerBadProposal: MemoryEncodeProposal = {
+  ...consumerProposal,
+  // @ts-expect-error proposal must not carry system-owned lifecycle
+  nodes: [{ tempId: 'n1', kind: 'Experience', lifecycle: 'ACTIVE' }],
+};
+
+const consumerGate: FactualGateResponse = {
+  personaId: CONSUMER_PERSONA,
+  recordId: 'fact-7f3a9c21' as FactualRecordId,
+  content: 'complete fact',
+};
+// @ts-expect-error gate response must not carry Archive fields
+export const consumerBadGate: FactualGateResponse = { ...consumerGate, archiveRef: 'x' };
+
+const consumerRendered: RenderedMemoryView = {
+  text: 'hello',
+  sourceNodeIds: [],
+  truncated: false,
+  personaId: CONSUMER_PERSONA,
+  baseEpoch: 1 as ContentEpoch,
+};
+// @ts-expect-error RenderedMemoryView is closed
+export const consumerBadRendered: RenderedMemoryView = { ...consumerRendered, extra: true };

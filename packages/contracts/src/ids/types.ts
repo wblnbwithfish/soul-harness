@@ -41,11 +41,24 @@ export type TaskId = Brand<string, 'TaskId'>;
 /** Archive conflict record id. Never equal to the conflicting event id. */
 export type ConflictRecordId = Brand<string, 'ConflictRecordId'>;
 
+/** Memory graph node identity (auxiliary prefix `mem`). */
+export type MemoryNodeId = Brand<string, 'MemoryNodeId'>;
+
+/** Memory graph edge identity (auxiliary prefix `edg`). */
+export type MemoryEdgeId = Brand<string, 'MemoryEdgeId'>;
+
+/** Memory fragment identity (auxiliary prefix `frg`). */
+export type MemoryFragmentId = Brand<string, 'MemoryFragmentId'>;
+
+/** Opaque factual-record identifier (option A; no Harness prefix). */
+export type FactualRecordId = Brand<string, 'FactualRecordId'>;
+
 /** The six core identity classes. */
 export type CoreId = PersonaId | SessionId | ThreadId | RunId | EventId | ActionId;
 
 /** Identifiers that share the algorithm but are not core identities. */
-export type AuxiliaryId = TaskId | ConflictRecordId;
+export type AuxiliaryId =
+  TaskId | ConflictRecordId | MemoryNodeId | MemoryEdgeId | MemoryFragmentId;
 
 /** Any Harness-generated opaque identifier. */
 export type HarnessId = CoreId | AuxiliaryId;

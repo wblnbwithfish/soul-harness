@@ -9,9 +9,11 @@
 import { Ajv } from 'ajv';
 import type { ValidateFunction } from 'ajv';
 
-import { SCHEMAS, type SchemaId } from '../../src/schemas/index.js';
+import { EPHEMERAL_KEYWORD, SCHEMAS, type SchemaId } from '../../src/schemas/index.js';
 
 export const ajv = new Ajv({ allErrors: true, strict: true });
+// Required annotation keyword for strict:true compilation of ephemeral schemas.
+ajv.addKeyword(EPHEMERAL_KEYWORD);
 
 export function validatorFor(id: SchemaId): ValidateFunction {
   const compiled = ajv.getSchema(id);
