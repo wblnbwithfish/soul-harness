@@ -23,6 +23,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@soul-harness/contracts": "workspace:*",
+    "@soul-harness/factual-record": "workspace:*",
     "@soul-harness/memory-graph": "workspace:*",
     "@soul-harness/persistence": "workspace:*",
     "@soul-harness/runtime": "workspace:*",

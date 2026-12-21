@@ -301,7 +301,7 @@ CREATE INDEX ix_factual_gate_audits_at ON factual_gate_audits (at);
 
 - 新增 `src/keys/pointer.ts`；仅导出常量/类型/校验函数，无 IO、无密钥操作。
 - 行内指针列：`memory_nodes.key_id`（可空；非空时必须 `subjective:` 域）、`memory_fragments.key_id`（同）、`factual_records.enc_key_id`（NOT NULL；必须 `factual:` 域）。
-- E3 负责生成/管理 `subjective:` 指针与密钥文件；E4 负责 `factual:` 指针与模式②密钥文件；Archive 密钥不在本包出现（R1）。
+- E3 负责生成/管理 `subjective:` 指针与内存密钥库；E4 负责 `factual:` 指针与模式②切换/闸门编排。**X1 修订（E4 开工授权 DP2 A）**：E4 采用注入式 `KeyProvider`，不交付模式②生产密钥文件；文件主密钥/包裹/轮换/备份隔离归 E7/Daemon。Archive 密钥不在本包出现（R1）。
 - 测试断言：表列集合不存在密钥材料语义列（只有 `key_id`/`enc_key_id` 指针 TEXT）；原始密钥串/跨域指针写入被拒；无任何导出函数接收/返回密钥字节（行内密文为 AEAD 输出，E2 不解释其格式）。
 
 ---
@@ -359,7 +359,7 @@ CREATE INDEX ix_factual_gate_audits_at ON factual_gate_audits (at);
 | `factualRecords` | `insert(input): FactualRecordRow` | `contentEnc` 必填 `Uint8Array`；`encKeyId` 必须 `factual:` 域；`ciphertextSha256` 必须 `^[0-9a-f]{64}$`（写入边界校验，DDL 仅 NOT NULL） |
 | | `getById(personaId, id): FactualRecordRow \| null` | 作用域 |
 | | `listPageByPersona({ personaId, afterId?, limit? })` | `id` 键集分页 |
-| | `deleteById(personaId, id): boolean` | 裸删除；模式切换处置/密钥销毁/金丝雀归 E4 |
+| | `deleteById(personaId, id): boolean` | 裸删除；模式切换处置/密钥销毁/金丝雀归 E4（X1 修订：E4 密钥仅为注入式内存 `KeyProvider`，生产密钥文件归 E7/Daemon；E4 只做密钥销毁＋范围内金丝雀） |
 | `factualGateAudits` | `append(input): FactualGateAuditRow` | 元数据审计；事务内插入并读回；无自动裁剪 |
 | | `listPageByPersona({ personaId, afterId?, limit? })` | `id`（整数）键集分页；`afterId` 非负安全整数 |
 

@@ -190,7 +190,7 @@ TypeScript 用四型联合表达，JSON Schema 用四分支 `oneOf`（每支封�
 
 ### 7.1 权威边界
 
-- 本批只定义 wire 契约；**不实现** ID 生成、Migration、提交器、activation、遗忘事务、隐私过滤、闸门执行或刺激正文读取（E5 前置）。E2 以本批契约为 0007–0009 的输入；E4 负责模式切换与 `security_mode`；E5 负责提交器/版本校验/tempId 引用；E8 负责 scope 与闸门运行时校验。
+- 本批只定义 wire 契约；**不实现** ID 生成、Migration、提交器、activation、遗忘事务、隐私过滤、闸门执行或刺激正文读取（E5 前置）。E2 以本批契约为 0007–0009 的输入；E4 负责模式切换、`security_mode` 与闸门运行时校验（capability `factual:gate` scope 签发单 persona 绑定与闸门二次校验；路由在 Daemon，沿用本批 `FactualGateRequest/Response` 与 `factual_gate_denied`）；E5 负责提交器/版本校验/tempId 引用；E8 负责适配器集成与外部 transport 接入（不改变 E4 闸门核心语义）。**X3 修订（E4 开工授权 DP6 6-① i）**：模式切换不新增 contracts 契约，E4 以 Daemon 管理 API 本地协议实现。
 - **F1 字段名**：完整 `MemoryEdge` 与活跃边使用机械映射列名 **`srcId` / `dstId`**；不另做语义重命名。提案边仍用 `fromTempId` / `toTempId`。
 - **S2 可空字段约定**：完整视图/活跃视图的字段全部 required；DB 可空列以 `T | null` 出现在 wire 上，不得省略。提案的可选字段用 `?`。
 - **节点正文经片段呈现**：完整 `MemoryNode` 视图不含正文；正文只通过 `MemoryFragment.text`（及活跃片段视图）呈现。E3 负责完整 node/edge/fragment 读取与解密片段；E5 负责提案校验、加密、片段生成、正式 ID 换发与幂等。**完整 node/edge 视图不是适配器端点载荷**；适配器读面只使用 `active_set` 最小视图。
@@ -221,7 +221,7 @@ ajv.addKeyword(EPHEMERAL_KEYWORD);
 
 ### 7.4 枚举与受限 JSON
 
-- `SecurityMode`、`MemoryLifecycle`、`SourceImpression`、`SubjectiveTime` 在本批封闭；E1 只定义 `SecurityMode`，模式切换契约归 E4，`erasure_tombstones` 契约归 E7。
+- `SecurityMode`、`MemoryLifecycle`、`SourceImpression`、`SubjectiveTime` 在本批封闭；E1 只定义 `SecurityMode`，模式切换契约归 E4（DP6 6-① i：以 Daemon 管理 API 本地协议实现，不改 contracts），`erasure_tombstones` 契约归 E7。
 - `subjectiveTime` v1 仅有 `today` / `recently` / `long_ago`；**有意收窄**，结构化时间留 v2。
 - `emotionJson` v1 恰为 `{ schema: 'soul.memory.emotion.v1', vector: [3 个数，-1..1], labels: ['positive'|'negative'|'neutral'|'mixed']（0..4 去重） }`；`additionalProperties:false`，禁自由文本事件描述。`mixed` 表示混合/矛盾情绪；v2 扩展路径为先新增 schema 版本，再扩展向量/标签集合。
 
@@ -264,5 +264,5 @@ pnpm --filter @soul-harness/contracts build
 6. **不校验 `occurredAt` 与 `receivedAt` 的先后关系**：那是 Ingress 的判定（可拒绝或标注），不是格式问题。
 7. **kind/relation 未注册、tempId 引用/唯一性、空批 no-op、版本/epoch 冲突**：均不在 Schema 内判定，归 E5 提交器；本包不查注册表。
 8. **不实现 activation / 闸门 / 加密 / 读取**：`active_set.activation` 与边 `activation` 是标注为计算值、非权威的 wire 字段；具体实现归 E6/E8。
-9. **`FactualGateAudit` 是类型而非 wire Schema**：`resultCode` 闭集为 `granted` / `denied`；审计落盘归 E2/E4。
-10. **不定义模式切换或 erasure_tombstones 契约**：分别归 E4、E7（E1 只定义 `SecurityMode`）。
+9. **`FactualGateAudit` 是类型而非 wire Schema**：`resultCode` 闭集为 `granted` / `denied`；表/仓储落盘归 E2（E4 增补 `persona_security_mode_audits`），闸门元数据审计写入归 E4。
+10. **不定义模式切换或 erasure_tombstones 契约**：分别归 E4、E7（E1 只定义 `SecurityMode`）；E4 模式切换走 Daemon 管理 API 本地协议，不改 contracts。
