@@ -2,8 +2,9 @@
  * Harness identifier allocator.
  *
  * This is the first code that assigns persona / session / thread / run /
- * event / action identifiers, plus the auxiliary `tsk` and `cnf` forms that
- * share the same frozen algorithm (IDENTITY-PROTOCOL §3.1–§3.3).
+ * event / action identifiers, plus the auxiliary `tsk`, `cnf`, `mem`, `edg`
+ * and `frg` forms that share the same frozen algorithm (IDENTITY-PROTOCOL
+ * §3.1–§3.3).
  *
  * What it refuses to be:
  *   - no caller-supplied identifier (external parties may ask for a create,
@@ -27,6 +28,9 @@ import {
   parseActionId,
   parseConflictRecordId,
   parseEventId,
+  parseMemoryEdgeId,
+  parseMemoryFragmentId,
+  parseMemoryNodeId,
   parsePersonaId,
   parseRunId,
   parseSessionId,
@@ -38,6 +42,9 @@ import type {
   ConflictRecordId,
   EventId,
   HarnessId,
+  MemoryEdgeId,
+  MemoryFragmentId,
+  MemoryNodeId,
   PersonaId,
   RunId,
   SessionId,
@@ -72,6 +79,9 @@ export const ALLOCATABLE_PREFIXES = [
   'act',
   'tsk',
   'cnf',
+  'mem',
+  'edg',
+  'frg',
 ] as const;
 
 export type AllocatablePrefix = (typeof ALLOCATABLE_PREFIXES)[number];
@@ -193,6 +203,12 @@ function parseForPrefix(prefix: AllocatablePrefix, wire: string): HarnessId | nu
       return parseTaskId(wire);
     case 'cnf':
       return parseConflictRecordId(wire);
+    case 'mem':
+      return parseMemoryNodeId(wire);
+    case 'edg':
+      return parseMemoryEdgeId(wire);
+    case 'frg':
+      return parseMemoryFragmentId(wire);
     default: {
       const unexpected: never = prefix;
       throw new RuntimeError('invalid_argument', 'prefix is not an allocatable identifier prefix', {
@@ -214,6 +230,9 @@ export function allocateId(prefix: 'evt', options?: AllocateOptions): EventId;
 export function allocateId(prefix: 'act', options?: AllocateOptions): ActionId;
 export function allocateId(prefix: 'tsk', options?: AllocateOptions): TaskId;
 export function allocateId(prefix: 'cnf', options?: AllocateOptions): ConflictRecordId;
+export function allocateId(prefix: 'mem', options?: AllocateOptions): MemoryNodeId;
+export function allocateId(prefix: 'edg', options?: AllocateOptions): MemoryEdgeId;
+export function allocateId(prefix: 'frg', options?: AllocateOptions): MemoryFragmentId;
 export function allocateId(prefix: AllocatablePrefix, options?: AllocateOptions): HarnessId;
 export function allocateId(prefix: AllocatablePrefix, options?: AllocateOptions): HarnessId {
   if (!PREFIX_SET.has(prefix)) {
@@ -281,4 +300,16 @@ export function allocateTaskId(options?: AllocateOptions): TaskId {
 
 export function allocateConflictRecordId(options?: AllocateOptions): ConflictRecordId {
   return allocateId('cnf', options);
+}
+
+export function allocateMemoryNodeId(options?: AllocateOptions): MemoryNodeId {
+  return allocateId('mem', options);
+}
+
+export function allocateMemoryEdgeId(options?: AllocateOptions): MemoryEdgeId {
+  return allocateId('edg', options);
+}
+
+export function allocateMemoryFragmentId(options?: AllocateOptions): MemoryFragmentId {
+  return allocateId('frg', options);
 }

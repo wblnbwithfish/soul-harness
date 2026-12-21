@@ -13,8 +13,9 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
@@ -33,6 +34,7 @@ import {
   isRetryableErrorCode,
   stimulusInputV1Schema,
 } from '@soul-harness/contracts';
+import * as memoryGraph from '@soul-harness/memory-graph';
 import * as persistence from '@soul-harness/persistence';
 import * as runtime from '@soul-harness/runtime';
 
@@ -866,6 +868,146 @@ process.exit(0);
   }
 }
 
+// --- SH-013 E3 memory-graph package-name consumer smoke ---------------------
+
+for (const internal of [
+  'serviceInternals',
+  'tokenize',
+  'createMemoryNodeRepository',
+  'createMemoryEdgeRepository',
+  'createMemoryFragmentRepository',
+  'createRepositories',
+  'openStore',
+  'databaseOf',
+  'isKeyPointerFor',
+]) {
+  assert.equal(internal in memoryGraph, false, `${internal} must not be exported`);
+}
+assert.equal(memoryGraph.MEMORY_KEY_DOMAINS.includes('subjective'), true);
+assert.equal(memoryGraph.MEMORY_KEY_DOMAINS.includes('factual'), true);
+assert.equal(memoryGraph.MEMORY_KEY_DOMAINS.includes('archive'), false);
+assert.equal(typeof memoryGraph.createMemoryGraphService, 'function');
+assert.equal(typeof memoryGraph.createMemoryKeyProvider, 'function');
+assert.equal(typeof memoryGraph.openLexicalIndexSession, 'function');
+assert.equal('openVectorIndexSession' in memoryGraph, false, 'vector index is type-only in E3');
+
+const mgDir = mkdtempSync(join(tmpdir(), 'sh-consumer-memory-graph-'));
+try {
+  const store = persistence.openStore({ file: join(mgDir, 'soul.db') });
+  try {
+    persistence.migrate(store);
+    const repos = persistence.createRepositories(store);
+    repos.personas.insert({
+      id: PERSONA,
+      displayName: 'Memory consumer',
+      state: 'RUNNING',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const pointer = 'subjective:key-consumer01';
+    const contentKey = cryptoRandomBytes(32);
+    const provider = memoryGraph.createMemoryKeyProvider([
+      { personaId: PERSONA, domain: 'subjective', keyPointer: pointer, key: contentKey },
+    ]);
+    const graph = memoryGraph.createMemoryGraphService({
+      store,
+      keyProvider: provider,
+      now: () => NOW,
+    });
+    const nodeId = 'mem_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
+    const fragmentId = 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
+    const canary = 'CONSUMER_MEMORY_CANARY_8f3a7c1e5b2d';
+    graph.createNode({
+      id: nodeId,
+      personaId: PERSONA,
+      kind: 'Experience',
+      vividness: 0.5,
+      accessibility: 0.5,
+      stability: 0.5,
+      salience: 0.5,
+      subjectiveConfidence: 0.5,
+      payload: { text: canary, keyPointer: pointer },
+    });
+    graph.createFragment({
+      id: fragmentId,
+      personaId: PERSONA,
+      nodeId,
+      ordinal: 0,
+      content: { text: 'alpha beta beta', keyPointer: pointer },
+    });
+    const read = graph.getNode(PERSONA, nodeId);
+    assert.equal(read.payload.take(), canary);
+    assert.equal(read.payload.consumed, true);
+    assert.equal(JSON.stringify(read).includes(canary), false);
+    assert.equal(`${read.payload}`.includes(canary), false);
+
+    const session = memoryGraph.openLexicalIndexSession(graph, { personaId: PERSONA });
+    assert.equal(session.search('beta')[0].fragmentId, fragmentId);
+    session.close();
+    assert.throws(
+      () => session.search('alpha'),
+      (error) =>
+        memoryGraph.isMemoryGraphError(error) && error.code === 'memory_index_session_closed',
+    );
+
+    // Tamper the stored ciphertext: decryption must fail closed without content.
+    const row = repos.memoryNodes.getById(PERSONA, nodeId);
+    const tampered = Buffer.from(row.payloadEnc);
+    tampered[tampered.length - 1] ^= 0xff;
+    persistence.withWrite(store, (tx) => {
+      tx.prepare('UPDATE memory_nodes SET payload_enc = ? WHERE id = ?').run(tampered, nodeId);
+    });
+    assert.throws(
+      () => graph.getNode(PERSONA, nodeId),
+      (error) => memoryGraph.isMemoryGraphError(error) && error.code === 'memory_decrypt_failed',
+    );
+
+    assert.equal(
+      provider.invalidate({ personaId: PERSONA, domain: 'subjective', keyPointer: pointer }),
+      true,
+    );
+    assert.throws(
+      () => provider.resolveKey({ personaId: PERSONA, domain: 'subjective', keyPointer: pointer }),
+      (error) => memoryGraph.isMemoryGraphError(error) && error.code === 'memory_key_invalidated',
+    );
+
+    const ftsTables = persistence.withRead(store, (tx) =>
+      tx.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'memory_fts%'").all(),
+    );
+    assert.equal(ftsTables.length, 0, 'Plan A: no FTS tables');
+    const versions = persistence.withRead(store, (tx) =>
+      tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
+    );
+    assert.equal(versions.at(-1).version, 9, 'E3 adds zero migrations');
+
+    // Canary scan: no plaintext marker on disk or in WAL.
+    const canaryBytes = Buffer.from(canary, 'utf8');
+    const scanned = readdirSync(mgDir);
+    for (const name of scanned) {
+      assert.equal(
+        readFileSync(join(mgDir, name)).includes(canaryBytes),
+        false,
+        `canary leaked into ${name}`,
+      );
+    }
+    provider.destroyAll();
+  } finally {
+    store.close();
+  }
+  await assert.rejects(import('@soul-harness/memory-graph/src/index.ts'));
+  await assert.rejects(import('@soul-harness/memory-graph/dist/crypto/aead.js'));
+} finally {
+  rmSync(mgDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
+// D8 allocator smoke through the built runtime entry.
+assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('mem'), true);
+assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('edg'), true);
+assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('frg'), true);
+assert.equal(runtime.allocateMemoryNodeId().length, 30);
+assert.equal(runtime.allocateMemoryEdgeId().length, 30);
+assert.equal(runtime.allocateMemoryFragmentId().length, 30);
+
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok`,
 );

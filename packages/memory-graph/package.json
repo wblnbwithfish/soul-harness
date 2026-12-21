@@ -1,0 +1,36 @@
+{
+  "name": "@soul-harness/memory-graph",
+  "version": "0.0.0",
+  "private": true,
+  "license": "LGPL-3.0-only",
+  "description": "Soul Harness memory graph (SH-013 E3): AEAD encryption/decryption over the E2 storage foundation, in-memory KeyProvider, one-shot plaintext handles, temporary lexical index sessions, and fragment-level forgetting primitives. No cognition, no gates, no forgetting transaction.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@soul-harness/contracts": "workspace:*",
+    "@soul-harness/persistence": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}
