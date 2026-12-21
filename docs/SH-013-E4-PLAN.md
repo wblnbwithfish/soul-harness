@@ -106,7 +106,7 @@ packages/factual-record/
 | | 选项 A：复用 memory-graph（依赖声明后） | 选项 B：包内自实现 |
 | --- | --- | --- |
 | 依赖变化 | `factual-record` 允许依赖新增 `memory-graph`；需先改 `MODULES.md §3` 该行并获 Owner 核准（同层依赖显式声明） | 维持 `contracts, persistence`，不改 MODULES |
-| 改动面 | `memory-graph` 增补：`AeadEntity` 增 `factual_record`（`AeadField` 允许 `content_enc`，实体 ID 用 `isFactualRecordId` 校验；AAD 可用现有前缀 `soul.memory.aead.v1` 并绑定 `domain=factual`，或新增 factual 规范串——二选一在实现方案中固定并写测试）；`KeyProvider` 增补按 `(personaId, domain='factual')` 整域失效（返回失效数量）；测试/README 同步 | 在 `factual-record` 内复制 AES-256-GCM 布局/AAD 绑定/随机 nonce/所有缓冲零化（含 E3 F1/F2 修复口径）＋内存 `KeyProvider`（仅 `factual` 域）＋一次性句柄；AAD 建议独立规范串 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc` |
+| 改动面 | `memory-graph` 增补：`AeadEntity` 增 `factual_record`（`AeadField` 允许 `content_enc`，实体 ID 用 `isFactualRecordId` 校验；采用 §4.1 定稿的唯一 factual AAD 规范串，不沿用 `soul.memory.aead.v1`）；`KeyProvider` 增补 `invalidateDomain` 与可信内存 `injectKey`（§3.2/§3.3）；测试/README 同步 | 在 `factual-record` 内复制 AES-256-GCM 布局/AAD 绑定/随机 nonce/所有缓冲零化（含 E3 F1/F2 修复口径）＋内存 `KeyProvider`（仅 `factual` 域）＋一次性句柄；AAD 使用与 DP1 A 相同的 §4.1 定稿唯一规范串 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc`（不另立第二串） |
 | 优点 | 单一密码实现、继承 E3 F1/F2 修复与金丝雀测试口径；密钥零化/一次性句柄一致；DP3 收敛可一次覆盖 | 不触碰 E3 已合并包；不改 MODULES；AAD/域隔离更"物理"；迁移风险最小 |
 | 代价/风险 | 改共享包（E3 已合并）；需审核 memory-graph AAD 兼容性（新旧实体互不串用）；需 Owner 先批 MODULES §3 | 约两套密码/密钥代码并存，后续修复需双改；需补同等强度的 AEAD/零化/金丝雀测试；跨库 AAD 规范不统一 |
 | 边界后果 | 若 Owner 不批 MODULES §3 改动，本选项不可用 | 若后续 E5 需共享，可再评估抽取，不在 E4 做 |
@@ -125,14 +125,19 @@ packages/factual-record/
 ### 3.2 KeyProvider 接口与本批实现（注入式，DP2 选项 A）
 
 - 复用 E3 口径：`createMemoryKeyProvider(seeds)` 纯进程内，仅内存；不读文件、不读环境变量、不写盘、不进日志、不入库、不进检查点、不进异常体。
-- 若 DP1 选项 A：在 memory-graph `KeyProvider` 增补一个**按 persona+域整域失效**方法（名称待实现定，如 `invalidateDomain({ personaId, domain })`；语义：零化并删除该 persona 该域全部密钥、写墓碑、返回失效数量）；若选 B 则 `factual-record` 的 provider 直接包含该方法。
+- 若 DP1 选项 A：在 memory-graph `KeyProvider` 增补两个**附加**方法（不改变 E3 `resolveKey`/`invalidate`/`destroyAll` 的既有行为与错误语义）：
+  - `invalidateDomain({ personaId, domain }) : number`：零化并删除该 persona 该域**全部既有密钥**，对每个被销毁的既有指针按精确复合键 `(personaId, domain, pointer)` 写墓碑，返回失效数量；用于 ②→①（覆盖无行引用的孤儿密钥）。
+  - `injectKey(seed)`：可信内存注入（等价于构造期 seed 校验：persona/domain/pointer/32 字节 key）；复合键已存在（重复）或已墓碑 → 拒绝（墓碑命中 `memory_key_invalidated`），**新指针允许**；不读文件/env、不写盘、不进日志。用于 ①→② 注入新指针与测试。若 Owner 要求完全不增注入方法，则 ①→② 只能以新 provider 实例注入（旧墓碑不跨实例，见 §14 限制），不推荐。
+- 若 DP1 选项 B：`factual-record` 自有的内存 provider 直接实现同等 `invalidateDomain` / `injectKey` 语义（校验/墓碑规则相同）。
 - 写入者不自行生成/落盘密钥；只从注入的 provider 解析。密钥副本在 `finally` 中 `fill(0)`；服务不缓存解析结果。
 
 ### 3.3 指针约定与销毁语义
 
 - `createFactualRecord` 的受信任调用方提供 `keyPointer`（必须 `factual:` 且等于 provider 注入项；服务不接受原始密钥串、不接受 `subjective:` 指针）。
 - 推荐约定：按人格/批次独立指针（例如 `factual:psn_<...>` 风格由测试或未来 E7 供给决定），**不得复用已被 ②→① 销毁过的指针**；①→② 的新记录必须使用新指针（否则旧保留密文可能被新密钥重新解开）。该约束写入 README；E4 测试覆盖"旧指针失效后新记录用新指针"。
-- **②→① 销毁**：调用整域失效（覆盖该 persona 无行引用的孤儿密钥），不依赖扫描行指针；若 provider 无该能力，不得声称"模式①无钥"。
+- **②→① 销毁**：调用 `invalidateDomain({ personaId, domain: 'factual' })`（覆盖该 persona 无行引用的孤儿密钥），不依赖扫描行指针；若 provider 无该能力，不得声称"模式①无钥"。
+- **墓碑语义（P5 定稿）**：墓碑按**精确复合键** `(personaId, domain, pointer)` 记录（与 E3 内部 `compositeKey` 的 `personaId\ndomain\nkeyPointer` 一致，不做跨 persona/跨 pointer 的模糊匹配）。`invalidateDomain` 只为销毁时**已存在**的指针写墓碑；①→② 通过 `injectKey` 注入**新指针**不受旧墓碑阻挡（旧墓碑只针对旧指针）。**禁止复用已销毁指针**：同一 provider 实例内 `injectKey` 命中旧墓碑即拒绝（`memory_key_invalidated`）；调用方/文档/测试约束永不复用旧指针；重启后内存墓碑不保留（见 §14 已知限制，生产持久化销毁状态归 E7）。
+- **与 E3 单键 `invalidate` / `destroyAll` 的关系**：E3 `invalidate({ personaId, domain, keyPointer })` 是单键零化＋删除＋墓碑、返回 boolean、跨 persona 不影响；`destroyAll()` 零化全部并清空 keys/tombstones（关闭/测试清理语义，非生产销毁入口）；新增 `invalidateDomain`/`injectKey` 不改变二者行为。DP1 A 修改 memory-graph 时 **E3 既有测试必须零修改全绿**（不回归），再新增域失效/注入/墓碑精确键测试。
 
 ### 3.4 DP2 范围选项
 
@@ -157,6 +162,16 @@ packages/factual-record/
 | 3. AEAD 解密入一次性内存 | 解析行 `enc_key_id` → KeyProvider `resolveKey(personaId,'factual',pointer)` → `decrypt`（AAD 绑定 domain/persona/entity/recordId/field）→ 包装 `EphemeralText`；错误/中间 Buffer 在 `finally` 零化 | 无模块级/实例级明文缓存；每次读取重新解密；不落盘、不进日志/检查点/非密文列/异常体 |
 | 4. 访问审计（仅元数据） | 写 `factual_gate_audits.append({personaId, recordId, at, caller, resultCode})`；`caller` 由路由传入受控 `adapterId`（不传 capability 明文/摘要） | 成功写 `granted`；失败写 `denied`；**审计失败则不放行明文**（失败关闭）；行内绝无正文/哈希/密钥/密文；日志仅元数据或为空 |
 | 5. 不读 Archive | 包不 import/不查询 Archive 任何表/文件/接口；DB 无 archive 表访问路径 | 测试断言包源码无 archive 引用、运行路径不触碰 archive 存储 |
+
+**AAD 规范串（定稿，DP1 A/B 统一，不留"实现时二选一"）**：
+
+```text
+soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc
+```
+
+- 六段 UTF-8 字节、`\n` 分隔；逐段必绑：前缀固定 `soul.factual.aead.v1`、`domain` 固定 `factual`、`personaId`、`entity` 固定 `factual_record`、`entityId` = `recordId`（`FactualRecordId`）、`field` 固定 `content_enc`；不写入 blob，加解密两侧按同一规范串重建；参与字段均为受控 ASCII，ID 正则不含换行，无歧义。
+- **不沿用 `soul.memory.aead.v1` 的论证**：factual 与主观域在协议/密钥域均分离（ADR-MEM-MODE-001 D4、TRUST-BOUNDARIES §2.1）；独立前缀从字节层面即与 memory 实体（`node`/`fragment`）不兼容，避免领域混淆，也不需要 memory-graph 为旧前缀增加兼容分支。DP1 A 在 memory-graph 增补 `factual_record` 支持时直接产出该串；DP1 B 同样产出该串。
+- 负例要求（T8）：篡改任一绑定段（personaId、recordId、domain 改为 `subjective`、entity 改为 `node`/`fragment`、field 改为 `payload_enc`）、把 memory 实体密文移入 factual 行或反向移入、跨 persona/跨行替换 blob，均必须 GCM 认证失败并统一按拒绝处理；即使同一密钥材料被错误注入两域也不得串用。
 
 ### 4.2 服务接口（草案，均为同步/短事务）
 
@@ -192,23 +207,26 @@ interface FactualRecordService {
 }
 ```
 
-- **写入路径**：`createRecord` 先读 persona；不存在 → 固定错误；`securityMode !== 'complete_record'` → `factual_write_denied`（模式①不得写入/开启完整事实，ADR-MEM-MODE-001 D3）。`recordId` 由服务生成（`crypto.randomBytes` → 内容无关的受控标记，如 `fact_<32位小写hex>`，经 `isFactualRecordId` 校验；不接受外部调用方指定 ID；内部测试可注入失效随机源见 DP3），`content_enc = encrypt(content, key, AAD)`，`ciphertextSha256 = sha256(ciphertextBlob)`（禁止对原文做普通 SHA-256），`createdAt/updatedAt = now()`；明文/密钥 Buffer 用后零化；`sourceEventId` 可空、不建唯一索引、不去重（幂等 E5）。写入**不暴露适配器 HTTP 端点**（守住 R2：模型只提案，提交器 E5 才是写入入口；E4 只提供受信任服务级写入，供 E5 与测试调用）。
+- **写入路径**：`createRecord` 先读 persona；不存在 → 固定错误；`securityMode !== 'complete_record'` → `factual_write_denied`（模式①不得写入/开启完整事实，ADR-MEM-MODE-001 D3）。`recordId` 由服务生成，是 **opaque 非身份令牌**（E1 `FACTUAL_RECORD_ID_PATTERN` / `isFactualRecordId`）：**不属六类核心身份、不参与权限判断**；`fact_` 只是本批的**约定前缀**，**不是** IDENTITY-PROTOCOL §3.1 的辅助前缀（不采用 Crockford Base32 算法、不走 runtime ID 分配器）。生成形态 `fact_` + `crypto.randomBytes(16)` 的 32 位小写 hex（128-bit 熵），生成后经 `isFactualRecordId` 校验；不接受外部调用方指定 ID；内部测试的确定性随机源遵循 DP3 选项 B 的内部螺栓（公开入口不含 `randomBytes`），见 §8。
+- **ID 碰撞与重试（P2 定稿）**：`insert` 命中主键 `unique_conflict` 时**不得静默覆盖、不得 upsert/替换既有行**；按 IDENTITY-PROTOCOL §3.3"生成器碰撞时重试生成，仍冲突则报错"处理：单次 `createRecord` 重试预算为 **3 次总尝试**（首次生成 + 最多 2 次重生成，每次重新取随机数）；预算耗尽抛 `factual_id_collision`（固定文案，无底层 driver 文本），既有行保持不变。碰撞测试通过内部确定性随机源强制相同 ID：第 1 次 `unique_conflict` → 重生成成功；强制持续冲突 → 3 次后 `factual_id_collision`（负例见 T17）。
+- **加密与落库**：`content_enc = encrypt(content, key, AAD)`（AAD 用 §4.1 定稿串），`ciphertextSha256 = sha256(ciphertextBlob)`（禁止对原文做普通 SHA-256），`createdAt/updatedAt = now()`；明文/密钥 Buffer 用后零化；`sourceEventId` 可空、不建唯一索引、不去重（幂等 E5）。写入**不暴露适配器 HTTP 端点**（守住 R2：模型只提案，提交器 E5 才是写入入口；E4 只提供受信任服务级写入，供 E5 与测试调用）。
 - **闸门读取**：读行前做 `ciphertext_sha256` 与 blob 重算比对（不匹配按解密失败处理）；解析 `encKeyId` 必须 `factual:` 域；`resolveKey` 失败/`decrypt` 失败/跨行密文替换均统一拒绝；成功先写 `granted` 审计再返回；返回响应不含密文/密钥/指针；`EphemeralText` 由路由 `take()` 一次写入 JSON 响应。
-- 服务显式拒绝的失败集合（内部闭集码，固定文案，无 `cause`，不携带底层异常/明文/密钥/密文）：`factual_invalid_argument`、`factual_write_denied`、`factual_gate_denied`、`factual_mode_transition_invalid`、`factual_mode_conflict`、`factual_notice_ack_required`、`factual_storage_failed`、`factual_key_unavailable`（外部路由统一折叠为固定拒绝，见 §4.3）。包内错误消息不拼接输入。
+- 服务显式拒绝的失败集合（内部闭集码，固定文案，无 `cause`，不携带底层异常/明文/密钥/密文）：`factual_invalid_argument`、`factual_write_denied`、`factual_gate_denied`、`factual_mode_transition_invalid`、`factual_mode_conflict`、`factual_notice_ack_required`、`factual_id_collision`、`factual_storage_failed`、`factual_key_unavailable`（外部路由统一折叠为固定拒绝，见 §4.3）。包内错误消息不拼接输入。
 
 ### 4.3 HTTP 闸门契约（建议，须 Owner 确认路由与错误面）
 
 - 路由：`POST /v1/factual/gate`（loopback；body 严格匹配 `factualGateRequestSchema`：`{personaId, recordId}`，`additionalProperties:false`）。成功 200，body 匹配 `factualGateResponseSchema`（`personaId/recordId/content/sourceEventId?/createdAt?`）。
 - 认证：`Authorization: Bearer <per-adapter capability>`；**不接受管理 Bearer**（管理 Token 不是 capability，registry 认证必失败）；沿用 `registry.authenticate`（摘要恒定比较、吊销/过期拒绝）与 scope 校验（DP6）：entry 必须含 `factual:gate`、`personaId === body.personaId`，且 P3 scope 签发时 `personaIds` 仅单一值（E0 决议）。
+- 路由防护继承（P6，已核实，仅声明无需补代码）：Host/Origin 精确 allowlist 与全局 token bucket 是 `server.ts` 的全局 `onRequest` hook（`server.ts:175–177`、`92/179`），闸门路由**自动继承**；不为这两项新增代码。
 - 错误面（对齐 TRUST-BOUNDARIES §9 固定文案；按 contracts `errorResponseSchema` 输出，测试用真实 ajv 校验）：
   - 闸门拒绝（模式①、无 scope/跨 persona、记录不存在、密钥不可用/已失效、解密/完整性失败、跨行密文）：HTTP 403 `{error:{code:'factual_gate_denied',message:'factual gate denied'}}`——**单一码单一文案**，防探测。
   - 缺失/非法/过期 capability：HTTP 401 `auth_failed`（`'authentication failed'`）。
   - body 不合 schema：HTTP 400 `schema_invalid`（`'envelope failed schema validation'`）。
-  - 限流：沿用全局 token bucket，429 `rate_limited`。
+  - 限流（P6 定稿：继承全局＋**per-capability**）：除全局 token bucket 外，闸门路由使用 `AdapterRateLimiter`（复用 `adapters/rate-limit.ts`，按 `capabilityId` 分桶）的**独立实例**（不复用 stimuli 的桶）；阈值由闸门专用配置/常量固定（实现时随 Daemon config/装配落地）。任一超限 → HTTP 429 `rate_limited`（固定错误体）。理由：闸门响应含一次性明文且每次涉及 AEAD 解密，global-only 无法防单适配器高频滥用放大 CPU 与明文暴露面；per-capability 与 `/v1/stimuli`（`stimuli.ts:146`）既有防护一致。测试覆盖全局 429 与 per-capability 429（含 A 适配器超限时 B 不受影响，T20）。
   - 未预期内部错误：500 `internal_error`（`'internal error'`），不返回异常文本。
   - 说明：现有 `/v1/stimuli` 返回 daemon `ApiError` 本地信封（`unauthorized` 等），与本建议不同；闸门按 E0/契约要求输出 contracts 固定错误；该不一致作为既存现象记录（X4），不顺手改 `/v1/stimuli`。
 - 响应头：`Cache-Control: no-store`；Content-Type `application/json`；Fastify `logger:false` 保持不记录请求/响应体；路由审计写 DB 元数据（`caller=entry.entry.adapterId`），日志只可记无内容元数据。
-- 审计写入时机与失败：`denied` 在返回拒绝前尽力写入（若 persona 存在且 recordId 合法，满足表约束）；`granted` 写入失败时**销毁一次性句柄并返回固定拒绝/错误**，不返回明文。persona 不存在（FK 无法审计）或 schema 不合法时不做 gate 审计；capability 未认证/无 scope 时不做 gate 审计（避免未绑定调用者向目标 persona 写审计污染；拒绝响应仍为固定文案）。
+- 审计写入时机与失败：`denied` 在返回拒绝前尽力写入（若 persona 存在且 recordId 合法，满足表约束）；`granted` 写入失败时**销毁一次性句柄并返回固定拒绝/错误**，不返回明文。persona 不存在（FK 无法审计）或 schema 不合法时不做 gate 审计；capability 未认证/无 scope 时不做 gate 审计（避免未绑定调用者向目标 persona 写审计污染；拒绝响应仍为固定文案）。（P7 评估：不采纳"先写 granted 再解密"——`result_code` 仅 `granted`/`denied`，先写会把解密失败误记为 `granted`；保持"解密成功→写 `granted`→返回；失败写 `denied`；审计失败销毁句柄并拒绝明文"的 fail-closed 顺序。）
 
 ---
 
@@ -234,9 +252,9 @@ interface FactualRecordService {
 
 - 顺序（建议）：
   1. 读 persona（存在性、当前模式）；CAS 校验前置不写入。
-  2. `KeyProvider` 按 `(personaId, 'factual')` **整域销毁**（零化＋墓碑；即使随后删除/切模式失败，闸门也因无钥而拒绝——fail-closed）。
+  2. `KeyProvider` 调用 `invalidateDomain({ personaId, domain: 'factual' })` **整域销毁**（零化＋精确复合键墓碑＋返回数量，见 §3.2/§3.3；即使随后删除/切模式失败，闸门也因无钥而拒绝——fail-closed）。
   3. 若 `disposition=delete_factual_records`：按 persona 分页取出 `factual_records` 并逐条 `deleteById`（E2 仓储各自短事务；不做跨仓单事务；完整遗忘事务归 E7）；若 `retain_ciphertext_without_key`：保留行字节不变。
-  4. `personas.compareAndSetSecurityMode`（DP5）把模式改为 `subjective_forgetting` 并 `version+1`、`updated_at` 更新；CAS 失配 → 冲突错误（已销毁密钥仍保持销毁状态，安全）。
+  4. `personas.compareAndSetSecurityMode`（DP5）把模式改为 `subjective_forgetting` 并 `version+1`、`updated_at` 更新；与 lifecycle CAS 共享 `version`，失配返回 `null` → 服务映射 `factual_mode_conflict`（管理路由 409；已销毁密钥保持销毁状态，失败关闭）；冲突与重试策略详见 §5.6。
   5. 写切换审计（DP4；仅元数据：personaId/from/to/at/actor/disposition）。审计失败处理：不把已生效的切换说成失败；建议切换成功后追加审计，失败仅记录无内容告警（同 adapter admin 风格）或按 Owner 偏好改为失败关闭（列出）。
 - 重复请求/崩溃恢复：模式已是 ① 时再次 ②→① 为无副作用（幂等 no-op 或冲突，固定其一）；中途崩溃后模式仍为 ② 但密钥已销毁 → 闸门拒绝，可重试完成；**不做** `wal_checkpoint(TRUNCATE)` 编排、不写墓碑、不提升 Persona `epoch`（E7）。
 - 密钥销毁持久性限制：E4 密钥仅内存；进程重启后密钥自然不存在（`securityMode` 在 DB 为 ① 时闸门拒绝）；若未来 E7 重新供给密钥，必须使用新指针/新密钥且保留"旧指针已销毁"的持久状态（写入 README 已知限制；E4 不实现持久销毁状态机）。
@@ -256,6 +274,23 @@ interface FactualRecordService {
 
 - ②→① 的验收证据（实现阶段测试）：销毁密钥后 `resolveKey` 失败/`readViaGate` 拒绝；对库文件与 `-wal` 原始字节扫描金丝雀明文命中 0（完整事实本来只存 AEAD 密文，明文仅一次性内存）；`retain_ciphertext_without_key` 下行仍在但不可解；`delete_factual_records` 下行删除。
 - **不做**：E7 的遗忘事务编排、墓碑、Persona `epoch+1`、`wal_checkpoint(TRUNCATE)`、备份恢复金丝雀全流程。若 Owner 要求 E4 调用 `wal_checkpoint` 或写墓碑，属于范围变更，须另行核准。
+
+### 5.6 治理归属与并发（列级分工，P1 定稿）
+
+- **列级治理分工（不是第二写权威）**：
+  - `personas` 的**生命周期状态机**（`state` 合法迁移、状态事件/查询）治理归 **runtime `PersonaLifecycle`**（MODULES §2：runtime 负责 Persona 生命周期）。
+  - `personas.security_mode` **列**的语义、切换、处置与切换审计治理归 **factual-record**（MODULES §2/§3：factual-record 负责模式②完整事实、模式校验与闸门；ADR-MEM-MODE-001 D1/D6）。
+  - 两者**都只经 persistence 的 `personas` 仓储接口写**（`createPersonaRepository` 既有方法 + 新增 `compareAndSetSecurityMode`），符合 DATA-MODEL §8.5（§8 第 5 条）"表归属唯一：每张表只属于一个包，跨包访问必须走该包接口"：表定义与仓储接口归 persistence，业务包不得裸 SQL/直写表。这是**列级治理分工**，不是同一张表存在两个写权威。
+  - **纠正表述**：persistence 的"单一写入口"指**单写入协调器**（`withWrite` 将并发写串行化、短事务），它保证并发写不交错，**不等于**表治理归属唯一；表治理归属唯一指 `personas` 表只由 persistence 持有/暴露接口（即 DATA-MODEL §8 第 5 条）。§13 DP5 不再使用"单一表写入口在 persistence"的措辞，统一改为"列级治理分工 + 实际写路径只经 persistence 仓储接口 + 单写入协调器串行"。
+- **共享 `version` 与 OCC 冲突语义**：
+  - `personas.version` 是整行版本（DATA-MODEL §1：每次已提交变更 `version + 1`）；`compareAndSetSecurityMode` 与 runtime lifecycle 的 CAS 写（如 `compareAndSetState` / `commitLifecycle`）**共享同一 `version`**。
+  - `compareAndSetSecurityMode({ id, expectedMode, expectedVersion, nextMode, updatedAt })` 以 `WHERE id = ? AND security_mode = ? AND version = ?` 提交，成功则写 `security_mode / version + 1 / updated_at`，任一期望不匹配返回 `null`（不写任何列）→ 服务映射 **`factual_mode_conflict`**（管理路由 409 conflict，固定文案）。
+  - 模式切换（②→①）与并发生命周期变更（start/suspend/resume/stop 等 CAS）交错时：先提交者成功并 `version + 1`；后提交者 CAS 失配。**失败关闭保证**：②→① 在 CAS 前已完成密钥整域销毁（§5.2 顺序 2），CAS 失配时模式仍为 ② 但密钥已无 → 闸门保持拒绝。**重试策略**：调用方（管理端/用户命令）须**重新读取** persona 当前模式与 version 后重新发起切换请求（不做静默 CAS 自动循环）；重试时密钥销毁幂等（返回失效数 0）、行删除幂等（已删除跳过），最终 CAS 成功并写切换审计。并发方（lifecycle）自身 CAS 失败按其既有 `version_conflict` 语义返回，不因模式切换获得特殊行为。
+  - ①→② 同样先读 version 再 CAS；失配 → `factual_mode_conflict` 重试；不修改任何既有行。
+- **正交性（runtime 不动的论证）**：
+  - `security_mode` 是与 Persona 生命周期正交的人格属性（ADR-MEM-MODE-001 D1/D8：默认①、仅用户命令切换，不随状态机/对话/模型改变）；切换不改变 `personas.state`、不触发 state 迁移/事件/调度、不写 `runtime_state`。
+  - 因此**不需要改 runtime `PersonaLifecycle` 与 `PersonaSnapshot`**；runtime 侧无需也不应新增 factual-record 编排路径（MODULES §3 的 runtime 允许依赖不含 factual-record）。`version` 增长对 runtime 的 CAS 是正常 OCC 可见性（重读/重试即可），不属于 runtime 逻辑变更。
+  - 闸门每次仍实时读取 `personas.security_mode`（§4.1 步骤 1），不依赖 runtime 缓存/快照；故 runtime 不感知模式切换也不会导致越权读取。
 
 ---
 
@@ -308,7 +343,8 @@ interface FactualRecordService {
   - adapter capability 打 `/v1/personas/:id/security-mode` → 401；
   - 缺/错 capability → 401 `auth_failed` 固定文案；
   - 带 `/v1/factual/gate/` 等变形路径不绕过（Fastify 404 固定信封）。
-- 新路由文件：`src/api/routes/factual-gate.ts`（注册 `POST /v1/factual/gate`，校验 schema、认证/scope、调用服务、映射固定错误、`no-store`、`take()` 一次）；`src/api/routes/security-mode.ts`（`GET/POST /v1/personas/:personaId/security-mode`，Bearer 已由 server hook 强制；解析/校验 body；错误映射 daemon 本地枚举——403/400/409/404 固定文案）。
+- 闸门限流（P6）：Daemon 装配**独立的 `AdapterRateLimiter` 实例**（不复用 stimuli 桶），以 `capabilityId` 分桶，阈值由闸门专用配置/常量固定；`FactualGateRouteServices` 携带 `registry`、`gate`、`rateLimiter`、`now`，路由在 capability 认证通过后、解密前调用 `rateLimiter.take(capabilityId)`，超限返回 429 `rate_limited` 固定错误体。Host/Origin 精确 allowlist 与全局 token bucket 由既有 `server.ts` 全局 hook 自动继承（§4.3），无新增代码。
+- 新路由文件：`src/api/routes/factual-gate.ts`（注册 `POST /v1/factual/gate`，校验 schema、认证/scope、per-capability 限流、调用服务、映射固定错误、`no-store`、`take()` 一次）；`src/api/routes/security-mode.ts`（`GET/POST /v1/personas/:personaId/security-mode`，Bearer 已由 server hook 强制；解析/校验 body；错误映射 daemon 本地枚举——403/400/409/404 固定文案）。
 - 管理端 `PersonaView` 增 `securityMode`（由 daemon facade 通过 factual-record/或 persistence personas 读取组合；不改 runtime `PersonaSnapshot`）。若 Owner 不希望改 `PersonaView`，可仅由 `GET /security-mode` 返回（见 DP5 后果）。
 
 ### 7.3 日志
@@ -406,7 +442,7 @@ ALTER TABLE adapter_registry
 | T5 | 闸门固定错误面 | 401 `auth_failed`、403 `factual_gate_denied`、400 `schema_invalid`、429 `rate_limited`、500 `internal_error` 均匹配 contracts `errorResponseSchema`；所有失败路径 body/审计/日志无金丝雀；错误对象无 `cause`/堆栈/底层文本 | 所有失败路径参数化扫描金丝雀=0 |
 | T6 | 一次性明文与无缓存 | `EphemeralText` 重复 `take()` 抛固定错误；`JSON.stringify`/`util.inspect`/模板字符串不含明文；篡改库中密文/密文 sha 后下一次读取失败（证明无实例/模块缓存）；服务不保存句柄 | 金丝雀扫描 + inspect/stringify 断言 |
 | T7 | 密文落盘与审计元数据 | 写入后库文件与 `-wal` 无明文标记；`factual_records.content_enc` 为 AEAD 密文、`ciphertext_sha256` 只对密文计算；`factual_gate_audits` 行仅 6 列元数据（无正文/哈希/密钥/密文）；`caller`=`adapterId` 不出现 capability 明文/摘要 | 直接读仓储行与原始 DB 字节扫描 |
-| T8 | AEAD/AAD 完整性 | 篡改 nonce/密文/tag/版本/截断、错密钥、错 AAD（persona/entityId/field/domain 任一改动）、跨行 blob 替换 → 统一拒绝且无 oracle；同 blob 连续两次解密成功（E3 F1 口径回归） | 若 DP1 复用，factual 实体 AAD 必须绑定 recordId |
+| T8 | AEAD/AAD 完整性（P3 定稿串） | 篡改 nonce/密文/tag/版本/截断、错密钥；factual 实体 AAD 负例逐项：跨 persona（personaId 改）、跨行（recordId 改）、跨域（domain 改 `subjective`）、跨实体（entity 改 `node`/`fragment`，或 field 改 `payload_enc`）；memory 实体密文与 factual 行互换/跨行 blob 替换 → 统一拒绝且无 oracle；同密钥材料错误注入两域也不串用；同 blob 连续两次解密成功（E3 F1 口径回归） | 绑定 §4.1 唯一规范串 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc`；负例覆盖全部绑定段 |
 | T9 | 模式切换 ②→① | 两种 disposition 行为正确：删行后行计数 0；保留时行字节不变；两者销毁后 `resolveKey` 失败/闸门拒绝/`denied` 审计；切换审计行字段正确（from/to/actor/disposition/at，无内容）；重复请求无副作用 | 真实 SQLite＋真实 provider；金丝雀命中=0（库＋`-wal`） |
 | T10 | 模式切换 ①→② | 缺/错 `noticeVersion` 拒绝；成功切②后写路径即刻可用、历史行不会自动生成/迁移（无主观→事实通道）；审计 `new_records_only`；`target==current` 固定行为；CAS 并发冲突返回冲突且状态一致 | 断言返回的告知包含三条完整文案 |
 | T11 | 模式切换失败关闭 | 模拟删除/审计/切换步骤失败（在不 mock 权威 SQLite 前提下用约束/关闭 store/注入故障点）验证：密钥已销毁不可回退、模式不半更新或失败关闭、错误固定文案 | 不 mock 权威路径 |
@@ -415,8 +451,26 @@ ALTER TABLE adapter_registry
 | T14 | 持久化与升级 | 空库重放＋0001–0009 旧库升级到新末版；`verifySchema` 通过；迁移 checksum 不可改；旧行默认模式①、旧数据不变；新表/列/索引结构漂移负例 | 真实 SQLite 迁移测试（E2 同款口径） |
 | T15 | Daemon 路由 E2E | 真实 Daemon/Fastify（loopback、管理 Bearer、adapter capability、真实 store）：切换路由、闸门路由、PersonaView `securityMode`（如采纳）、`/v1/stimuli` 不回归、磁盘/日志金丝雀扫描 | 不以 unit mock 替代路由 E2E |
 | T16 | consumer-check 与全量 | 按包名导入 `@soul-harness/factual-record` 做真实 SQLite 冒烟（写→闸门→②→①→金丝雀；契约 schema 校验）；负例：子路径拒绝/无 randomBytes 参数；干净克隆 `pnpm run check`（如遇既有并发超时按 E3 口径用 `--maxWorkers=2` 复跑并记录） | 提交物上干净 checkout 执行，工作区代证无效 |
+| T17 | factual record ID 语义与碰撞（P2） | 生成 ID 满足 `FACTUAL_RECORD_ID_PATTERN`/`isFactualRecordId`；不匹配六类核心正则与辅助前缀正则；`fact_` 非 §3.1 辅助前缀；ID 不参与权限（换 recordId 仍受 capability/persona/scope 约束）；碰撞负例（内部确定性随机源强制同 ID）：第 1 次 `unique_conflict` → 重试成功；持续冲突 → 3 次总尝试后 `factual_id_collision`，既有行不被覆盖/不 upsert | 碰撞测试走内部 seam（DP3 选项 B），公开 API 无随机源注入；同时断言插入冲突后原行字节不变 |
+| T18 | version 共享与 OCC 冲突（P1） | 模式切换与并发生命周期 CAS 交错：先提交成功者 `version+1`，后提交者得 `null`→`factual_mode_conflict`/409；②→① 冲突后密钥已销毁、闸门拒绝（失败关闭），管理端重读后重试成功并写审计；①→② 冲突无副作用；切换不改 `personas.state`/不写 `runtime_state`；共享 version 的 lifecycle CAS 语义不回归 | 真实 SQLite 并发/故障点；断言重试期间不静默覆盖/不循环重放 CAS |
+| T19 | 整域失效与墓碑精确键（P5） | `invalidateDomain(personaId,'factual')` 零化删除该 persona 该域全部既有密钥并返回数量；既有指针全部不可解（`memory_key_invalidated`）；新指针经 `injectKey` 注入成功且可用（①→② 新记录）；旧指针再次 `injectKey` 被旧墓碑拒绝（`memory_key_invalidated`）；跨 persona 同 token 不受影响；E3 单键 `invalidate`/`destroyAll` 语义不变且**既有 E3 测试零修改全绿** | 真实 KeyProvider/服务；防止模糊墓碑误伤新指针或跨 persona |
+| T20 | 闸门防护继承与限流（P6） | Host/Origin 非法 → 403（全局 hook 继承）；全局 token bucket 超限 → 429 `rate_limited`；per-capability 限流超限 → 429 固定错误体，且适配器 A 超限不影响适配器 B；429 响应匹配 contracts `errorResponseSchema`、无明文；限流发生在解密前（计数/日志可证） | 用真实 server/路由装配＋可控时钟 TokenBucket；断言 global-only 不足：单 capability 高频请求必被 per-capability 拦截 |
 
 **证据口径（沿 E3/规则 §8）**：实施方测试报告不是独立复跑证据；独立审查方的独立复跑＋金丝雀扫描由 Owner 安排。否决项测试须证明"若移除该防护，测试会失败"（旧实现/去掉校验变体会失败），不能写成仅"返回 403"的弱断言。
+
+### 10.1 P0 安全复核（E4 验收显式步骤，P4）
+
+- **依据**：MODULES §7 `factual-record` 启用门槛为"P3 设计冻结 ＋ 模式②显式启用 ＋ 读取闸门 / AEAD 按人格密钥 / 访问审计 ＋ **P0 安全复核**"；未达门槛不得启用完整事实（现状态"不启用；模式①不存在完整事实库"）。本方案把 **P0 安全复核**显式列为 E4 验收步骤，**不等同于**实施方测试矩阵中的 V1a/V1b 守护测试。
+- **复核范围**：
+  1. 模式①真实遗忘守护：模式①不可写/不可读完整事实；②→① 销毁密钥后不可解；库文件＋`-wal` 金丝雀命中=0。
+  2. 跨模式/跨 persona 泄漏：模式边界、闸门统一固定拒绝、AAD 跨 persona/跨行/跨域/跨实体替换、密文行复制、审计按 persona 隔离。
+  3. 三域密钥隔离：subjective/factual 不混用不派生；无 archive 域/不读 Archive；KeyProvider 作用域；②→① 整域销毁与墓碑精确键。
+  4. 审计无明文：`factual_gate_audits` 与切换审计仅元数据；日志/错误体/检查点/异常体无明文、密钥、密文或 capability 凭据。
+  5. 闸门 fail-closed：模式校验、缺钥/已失效/解密失败、审计失败不放行明文、路由认证隔离（管理 Bearer vs capability）、全局限流与 per-capability 限流。
+  6. 启用门槛核对：模式①默认、模式②仅用户命令＋三条告知；符合 MODULES §7 的启用条件与"未达门槛不启用"口径。
+- **执行方与独立性**：实施方（DSH）提供守护测试与证据包（T1/T2/T3/T7/T8/T9/T11/T17/T18/T19/T20 等），但**不得自审结案**；P0 安全复核由 **Owner 安排**（独立审查方执行，或 Owner 指定的独立安全审视），进行独立全链复跑＋金丝雀扫描＋静态边界审视，并逐项书面回答 TRUST-BOUNDARIES §10 边界自检清单。复核执行方、日期、范围、发现与处置写入验收记录。
+- **证据口径**：复核报告（范围/发现/处置/结论）＋独立复跑记录（干净克隆、真实 SQLite、金丝雀 0 命中）＋否决项"移除防护必失败"的变异/旧实现验证记录（V1a/V1b/V2）＋边界与依赖审计（公开导出面、无 randomBytes 注入、无 Archive 路径、无第三方运行时依赖）。实施方自己跑出绿灯不构成 P0 复核结论。
+- **验收衔接**：P0 安全复核通过是 Owner 签署 E4 整批验收、并解除 `factual-record`"未达门槛不启用"的前提；未通过不得宣称"模式②可用/E4 验收通过"，维持"不启用"声明。P0 安全复核不代替 E7 的完整遗忘事务/金丝雀恢复流程（仍归 E7 独立验收门槛）。
 
 ---
 
@@ -435,17 +489,19 @@ ALTER TABLE adapter_registry
 | 文件 | 改动 | 触发条件 |
 | --- | --- | --- |
 | `docs/architecture/MODULES.md` | §3 `factual-record` 允许依赖增 `memory-graph`；§2 状态行更新（另含 E4 落地状态 doc-fix） | 仅 DP1 选项 A；改前先获 Owner 核准 |
-| `packages/memory-graph/src/crypto/aead.ts`、`src/index.ts`、`test/**`、`README.md` | 增 `factual_record` 实体/字段/AAD 测试；`KeyProvider` 增按 persona 域失效；若 DP3 同步收敛则迁 randomBytes 注入面 | 仅 DP1 选项 A 或 DP3 同步改造 |
-| `packages/memory-graph/src/crypto/key-provider.ts`、`src/service/memory-graph-service.ts` | 同上（接口/实现/测试） | 同上 |
+| `packages/memory-graph/src/crypto/aead.ts`、`src/index.ts`、`test/**`、`README.md` | 增 `factual_record` 实体/字段与 §4.1 定稿 factual AAD 测试；`KeyProvider` 增 `invalidateDomain` / `injectKey`（精确复合键墓碑）；E3 既有测试零修改全绿；若 DP3 同步收敛则迁 randomBytes 注入面 | 仅 DP1 选项 A 或 DP3 同步改造 |
+| `packages/memory-graph/src/crypto/key-provider.ts`、`src/service/memory-graph-service.ts` | 同上（接口/实现/测试；不改 E3 `resolveKey`/`invalidate`/`destroyAll` 既有语义） | 同上 |
 | `packages/persistence/migrations/0010_security_mode_audits.sql`（新增，不是改旧文件） | 切换审计表 | 仅 DP4 选项 A |
 | `packages/persistence/migrations/0011_adapter_registry_scopes.sql`（新增） | `adapter_registry.scopes_json` | 仅 DP6 6-② 选项 i |
 | `packages/persistence/src/migrations/expected-schema.ts` | 新表/列/索引与 schema 指纹 | 触发任一 migration |
-| `packages/persistence/src/repositories/personas.ts` | 增 `compareAndSetSecurityMode`（CAS：当前模式匹配→更新模式、`version+1`、`updated_at`；返回更新行或 null） | DP5 选项 A（必经） |
+| `packages/persistence/src/repositories/personas.ts` | 增 `compareAndSetSecurityMode`（CAS：当前模式与 `version` 同时匹配→更新模式、`version+1`、`updated_at`；返回更新行或 null；与 lifecycle CAS 共享 `version`，冲突语义见 §5.6） | DP5 选项 A（必经） |
 | `packages/persistence/src/types/rows.ts`、`src/repositories/index.ts`、`src/index.ts` | 新审计行类型/仓储工厂/导出（`PersonaSecurityModeAuditRow`、`createPersonaSecurityModeAuditRepository`） | DP4 选项 A |
 | `packages/persistence/src/repositories/security-mode-audits.ts`（新增） | 元数据审计 append/listPageByPersona | DP4 选项 A |
 | `packages/persistence/src/repositories/adapter-registry.ts`、`apps/soul-daemon/src/adapters/registry.ts`、`admin.ts`、`api/routes/adapter-management.ts` | `scopes` 字段解析/校验/签发/轮换/视图；P3 scope 单 persona 规则 | DP6 6-② 选项 i |
 | `packages/persistence/test/**` | 新 migration/新仓储/新写方法/registry scopes 测试 | 对应触发 |
 | `packages/contracts/**` | 仅若 DP6 6-① 选 ii：模式切换 schema/常量/tests/README | 非默认；须 Owner 批准 |
+| `docs/architecture/IDENTITY-PROTOCOL.md` | doc-sync（P2）：在 §3.4 非身份标识符表（或新小节）补 factual record ID 语义条目——opaque 非身份令牌、不参与权限、不适用 §3.1 算法、`fact_` 为约定前缀而非辅助前缀；不改变六类核心/辅助前缀定义 | Owner 核准 doc-sync 后修改（共享核心文档；不改契约实质） |
+| `apps/soul-daemon/src/config.ts` | 如需闸门 per-capability 限流专用配置项（或复用 adapters 现有配置风格） | P6 口径落地时 |
 | `packages/adapter-sdk/**` | 默认不改 | 仅 Owner 另批 |
 | `apps/soul-daemon/package.json`、根 `package.json`、`pnpm-lock.yaml` | 增 `@soul-harness/factual-record` 依赖（根 devDependency 供 consumer-check）、lockfile 手工/`pnpm install` 更新 | 必经 |
 | `apps/soul-daemon/src/api/server.ts` | 注册新路由；`/v1/factual/gate` 精确豁免管理 Bearer；服务选项注入 | 必经 |
@@ -457,7 +513,7 @@ ALTER TABLE adapter_registry
 
 ### 11.3 明确禁止（未经新授权）
 
-- 0001–0009 migration 文件；已冻结 ADR、`docs/P3-MEMORY-PLAN.md`；`docs/architecture/*` 除 Owner 先批的 MODULES §3/状态行；`packages/runtime/src/**`（默认不动）；`packages/adapter-sdk/src/**`；Archive/action/dream 任何表或代码；新增第三方运行时依赖；`memory_fts*`；读取 Sealed Archive 的任何路径；任何 `git push main`/auto-merge。
+- 0001–0009 migration 文件；已冻结 ADR、`docs/P3-MEMORY-PLAN.md`；`docs/architecture/*` 除 Owner 先批的 MODULES §3/状态行与 IDENTITY-PROTOCOL factual record ID doc-sync；`packages/runtime/src/**`（默认不动）；`packages/adapter-sdk/src/**`；Archive/action/dream 任何表或代码；新增第三方运行时依赖；`memory_fts*`；读取 Sealed Archive 的任何路径；任何 `git push main`/auto-merge。
 
 ---
 
@@ -478,7 +534,7 @@ ALTER TABLE adapter_registry
 | DP2 | 事实密钥供给范围 | A 本批注入式（同 E3；生产文件主密钥/包裹/轮换/销毁持久化归 E7/Daemon）；B 本批含生产主密钥/包裹（扩围） | A | A 必须显式写"生产密钥未交付"，模式②生产默认失败关闭；B 需范围变更与密钥文件安全设计。二者不得悬空 |
 | DP3 | F4：闸门 API 的 `randomBytes` 注入收敛 | A `./testing` 子路径；B 内部符号（不导出）；C 维持现状（不推荐）；并裁定是否同步收敛 memory-graph 公开面 | B（factual-record）；memory-graph 是否同步由 Owner 定 | 生产 API 不得可注入确定性 nonce；A 需新增 exports 子路径与负例；B 外部测试不可用确定性 |
 | DP4 | 切换审计持久化形态 | A 新表 `persona_security_mode_audits`（migration 0010，DDL 见 §9.2）；B 复用既有审计（语义不符，不推荐）；C 仅结构化日志（不推荐） | A | A 引入新 migration（forward-only 回滚现实）、expected-schema 更新；仅元数据无内容 |
-| DP5 | `security_mode` 切换写路径与表归属 | A persistence `personas` 仓储加 CAS 写方法、`factual-record` 服务编排（runtime 不动，单一表写入口仍在 persistence）；B 放 runtime `PersonaLifecycle`（需改 runtime，且 runtime 依赖不含 factual-record，需额外依赖/编排变更） | A | A 不触碰 runtime；`PersonaView.securityMode` 由 daemon 组合读取。B 需批 MODULES/runtime 改动，且切换处置跨层顺序更难保证 |
+| DP5 | `security_mode` 切换写路径与表归属 | A persistence `personas` 仓储加 `compareAndSetSecurityMode`（与 lifecycle CAS 共享 `version`，失配→`factual_mode_conflict`/409 重试见 §5.6）、`factual-record` 服务编排（列级治理分工：生命周期归 runtime、`security_mode` 列归 factual-record，均经 persistence 仓储接口写；runtime 不动）；B 放 runtime `PersonaLifecycle`（需改 runtime，且 runtime 依赖不含 factual-record，需额外依赖/编排变更） | A | A 不触碰 runtime；`personas` 表仍归 persistence、实际写只经其仓储接口，单写入协调器仅串行并发（非治理归属）；`PersonaView.securityMode` 由 daemon 组合读取。B 需批 MODULES/runtime 改动，且切换处置跨层顺序更难保证 |
 | DP6 | contracts / adapter-sdk / Registry scope | 6-① contracts：i 不改（管理切换本地协议，闸门用既有契约）或 ii 增模式切换契约；6-② Registry：i 新 migration 0011 加 `scopes_json` 并按规则签发/校验，或 ii 不改（无法满足 `factual:gate` scope 门控）；6-③ adapter-sdk：不改（E8） | 6-① i、6-② i、6-③ 不改 | 6-② i 引入第二张/第二个 migration（0011）并改 adapter registry 仓储/管理端/测试；若 6-② ii，则 E4 适配器闸门无法按 E0 验收，需缩范围并记录 |
 
 ### 附加确认项（不另占 DP 编号，请 Owner 一并回复）
@@ -491,13 +547,14 @@ ALTER TABLE adapter_registry
 6. **`PersonaView.securityMode`**：是否同意管理 API 的 persona 视图增加 `securityMode`（daemon 组合读取，不改 runtime）。
 7. **切换审计失败与同模式请求语义**：切换已生效但审计写入失败时的处理（告警并继续 vs 失败关闭）、同模式请求（幂等 200 vs 409）请固化。
 8. **DP2 若选 A**：授权后在 docs/PLAN、persistence/README、E2 计划中做 X1 措辞同步（doc-fix，不改 ADR/契约实质）。
+9. **P2 doc-sync**：授权后在 `docs/architecture/IDENTITY-PROTOCOL.md` 补 factual record ID 语义条目（§3.4 或新小节：opaque 非身份、不参与权限、不适用 §3.1 算法、`fact_` 非辅助前缀）；实施前按共享核心文档经 Owner 核准。
 
 ---
 
 ## 14. 已知限制 / 状态诚实
 
 - 本文件是方案稿；**未获得实施授权**；在 Owner 对 DP1–DP6 与附加项裁决前，不进行任何代码实现、migration 编写或分支/PR 实现提交。
-- 实现完成且通过审查前，不得声称"E4 完成/闸门可用/模式②可用/记忆功能完成/遗忘完成/认知完成"。
+- 实现完成且通过审查前，不得声称"E4 完成/闸门可用/模式②可用/记忆功能完成/遗忘完成/认知完成"。E4 整批验收前须完成 Owner 安排的独立 **P0 安全复核**（§10.1）；未通过不得宣称通过验收或解除 MODULES §7 启用门槛。
 - 模式①默认不启用完整事实；模式②只有用户命令可开启，且开启文案三条须全部呈现。
 - DP2 选 A 时：Daemon 默认无生产密钥供给；模式②写入/读取需注入的 KeyProvider，否则失败关闭；生产密钥托管/包裹/轮换/销毁持久化未交付（E7/Daemon）。
 - 密钥/明文受 JS 字符串不可原地零化限制（沿 E3 A2d 口径）：保证为无缓存、短作用域、Buffer 零化、一次性句柄、固定错误文案及金丝雀扫描命中=0，不声称 GC 物理抹除。
@@ -510,6 +567,6 @@ ALTER TABLE adapter_registry
 
 1. 本方案稿提交独立审查方预审（AI 架构审查）。
 2. Owner 依据审查意见与 §13 裁决 DP1–DP6 及附加项，核准方案。
-3. Owner 另行授权实施（从基线 `46e42c7b4344ba93d8986ea26bf5bf3f3932f1b6` 创建实现分支）→ DSH 实现 → PR → 独立审查逐行审查 → Owner 合并 → Owner 整批验收签署。
+3. Owner 另行授权实施（从基线 `46e42c7b4344ba93d8986ea26bf5bf3f3932f1b6` 创建实现分支）→ DSH 实现 → PR → 独立审查逐行审查 → Owner 合并 → Owner 安排独立 **P0 安全复核**（§10.1，实施方不自审）→ Owner 整批验收签署。
 4. 共享核心文件（MODULES/persistence/memory-graph/contracts/daemon 装配）按规则 §5/§6 先方案后审查；禁 push main、禁 auto-merge。
 5. 实施交付报告按 AI-DEVELOPMENT-RULES §12 模板（做了什么/状态/测试/是否改运行时/边界安全/未决/下一步），证据口径按 §10。
