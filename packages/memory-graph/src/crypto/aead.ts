@@ -9,13 +9,21 @@
  *
  * The AAD context binds domain / personaId / entity / entityId / field so a
  * ciphertext moved to another row, persona, entity, or field fails
- * authentication. Nonce randomness defaults to `crypto.randomBytes(12)`; an
- * injected `randomBytes` exists only for deterministic tests.
+ * authentication. Subjective entities use the `soul.memory.aead.v1` prefix;
+ * the E4 `factual_record` entity uses the independent `soul.factual.aead.v1`
+ * prefix (fixed canonical string, see SH-013 E4 plan §4.1). Nonce randomness
+ * defaults to `crypto.randomBytes(12)`; an injected `randomBytes` exists only
+ * for deterministic tests (legacy E3 seam; not exposed by factual-record).
  */
 
 import { createCipheriv, createDecipheriv, randomBytes as cryptoRandomBytes } from 'node:crypto';
 
-import { isMemoryFragmentId, isMemoryNodeId, isPersonaId } from '@soul-harness/contracts';
+import {
+  isFactualRecordId,
+  isMemoryFragmentId,
+  isMemoryNodeId,
+  isPersonaId,
+} from '@soul-harness/contracts';
 
 import { MemoryGraphError } from '../errors.js';
 
@@ -27,7 +35,7 @@ export const AEAD_HEADER_BYTES = 1 + AEAD_NONCE_BYTES;
 export const AEAD_MIN_BLOB_BYTES = AEAD_HEADER_BYTES + AEAD_TAG_BYTES;
 
 export type AeadDomain = 'subjective' | 'factual';
-export type AeadEntity = 'node' | 'fragment';
+export type AeadEntity = 'node' | 'fragment' | 'factual_record';
 export type AeadField = 'payload_enc' | 'content_enc';
 
 export interface AeadContext {
@@ -44,6 +52,7 @@ export interface AeadOptions {
 }
 
 const AAD_PREFIX = 'soul.memory.aead.v1';
+const FACTUAL_AAD_PREFIX = 'soul.factual.aead.v1';
 
 function invalidContext(field: string): never {
   throw new MemoryGraphError('memory_invalid_argument', { details: { field } });
@@ -59,7 +68,11 @@ function assertContext(context: AeadContext): void {
   if (!isPersonaId(context.personaId)) {
     invalidContext('personaId');
   }
-  if (context.entity !== 'node' && context.entity !== 'fragment') {
+  if (
+    context.entity !== 'node' &&
+    context.entity !== 'fragment' &&
+    context.entity !== 'factual_record'
+  ) {
     invalidContext('entity');
   }
   if (context.entity === 'node' && !isMemoryNodeId(context.entityId)) {
@@ -68,9 +81,18 @@ function assertContext(context: AeadContext): void {
   if (context.entity === 'fragment' && !isMemoryFragmentId(context.entityId)) {
     invalidContext('entityId');
   }
+  if (context.entity === 'factual_record') {
+    if (context.domain !== 'factual') {
+      invalidContext('domain');
+    }
+    if (!isFactualRecordId(context.entityId)) {
+      invalidContext('entityId');
+    }
+  }
   if (
     (context.entity === 'node' && context.field !== 'payload_enc') ||
-    (context.entity === 'fragment' && context.field !== 'content_enc')
+    (context.entity === 'fragment' && context.field !== 'content_enc') ||
+    (context.entity === 'factual_record' && context.field !== 'content_enc')
   ) {
     invalidContext('field');
   }
@@ -79,7 +101,8 @@ function assertContext(context: AeadContext): void {
 /** Canonical UTF-8 AAD bytes; never stored in the blob. */
 export function buildAad(context: AeadContext): Uint8Array {
   assertContext(context);
-  const canonical = `${AAD_PREFIX}\n${context.domain}\n${context.personaId}\n${context.entity}\n${context.entityId}\n${context.field}`;
+  const prefix = context.entity === 'factual_record' ? FACTUAL_AAD_PREFIX : AAD_PREFIX;
+  const canonical = `${prefix}\n${context.domain}\n${context.personaId}\n${context.entity}\n${context.entityId}\n${context.field}`;
   return Buffer.from(canonical, 'utf8');
 }
 
