@@ -2,8 +2,9 @@
  * Harness identifier allocator.
  *
  * This is the first code that assigns persona / session / thread / run /
- * event / action identifiers, plus the auxiliary `tsk` and `cnf` forms that
- * share the same frozen algorithm (IDENTITY-PROTOCOL §3.1–§3.3).
+ * event / action identifiers, plus the auxiliary `tsk`, `cnf`, `mem`, `edg`
+ * and `frg` forms that share the same frozen algorithm (IDENTITY-PROTOCOL
+ * §3.1–§3.3).
  *
  * What it refuses to be:
  *   - no caller-supplied identifier (external parties may ask for a create,

@@ -9,6 +9,7 @@
 
 export const MEMORY_GRAPH_ERROR_CODES = [
   'memory_invalid_argument',
+  'memory_storage_failed',
   'memory_invalid_group_token',
   'memory_invalid_causal_root',
   'memory_invalid_edge_endpoint',
@@ -30,6 +31,7 @@ export type MemoryGraphErrorCode = (typeof MEMORY_GRAPH_ERROR_CODES)[number];
 /** Stable, content-free messages. Callers branch on `code`, never on text. */
 export const MEMORY_GRAPH_ERROR_MESSAGES: Readonly<Record<MemoryGraphErrorCode, string>> = {
   memory_invalid_argument: 'memory graph argument is invalid',
+  memory_storage_failed: 'memory storage operation failed',
   memory_invalid_group_token: 'memory group token is invalid',
   memory_invalid_causal_root: 'memory causal root is invalid',
   memory_invalid_edge_endpoint: 'memory edge endpoint is invalid',

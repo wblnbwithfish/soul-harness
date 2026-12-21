@@ -663,6 +663,30 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
     expect(JSON.stringify(invalidated)).not.toContain(canary);
   });
 
+  it('rejects invalid emotionJson through E2 codec on create and update', () => {
+    const invalidEmotion = {
+      schema: 'not.soul.memory.emotion.v1',
+      vector: 'not-an-array',
+      labels: ['x'],
+    } as unknown as typeof EMOTION;
+    const createError = errorOf(() =>
+      fx.service.createNode(baseNodeInput({ emotionJson: invalidEmotion })),
+    );
+    expect(createError.code).toBe('memory_invalid_argument');
+
+    fx.service.createNode(baseNodeInput({ id: NODE_1 }));
+    const updateError = errorOf(() =>
+      fx.service.updateNode({
+        personaId: PERSONA_A,
+        id: NODE_1,
+        expectedStateVersion: 0 as StateVersion,
+        changes: { emotionJson: invalidEmotion },
+      }),
+    );
+    expect(updateError.code).toBe('memory_invalid_argument');
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.emotionJson).toBeNull();
+  });
+
   it('validates service construction options and malformed arguments', () => {
     expect(errorOf(() => createMemoryGraphService(null as never)).code).toBe(
       'memory_invalid_argument',

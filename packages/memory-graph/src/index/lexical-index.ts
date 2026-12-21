@@ -253,67 +253,73 @@ export function openLexicalIndexSession(
   let fragmentCount = 0;
   let totalChars = 0;
 
-  for (;;) {
-    const nodes = service.listNodes({
-      personaId,
-      limit: MAX_LIST_LIMIT,
-      ...(afterId === undefined ? {} : { afterId }),
-    });
-    if (nodes.length === 0) {
-      break;
-    }
-    for (const node of nodes) {
-      nodeCount += 1;
-      if (nodeCount > budget.maxNodes) {
-        throw new MemoryGraphError('memory_index_budget_exceeded', {
-          details: { budget: 'maxNodes' },
-        });
+  try {
+    for (;;) {
+      const nodes = service.listNodes({
+        personaId,
+        limit: MAX_LIST_LIMIT,
+        ...(afterId === undefined ? {} : { afterId }),
+      });
+      if (nodes.length === 0) {
+        break;
       }
-      const rows = internals.listFragmentRows(personaId, node.nodeId, MAX_LIST_LIMIT);
-      for (const row of rows) {
-        if (row.contentEnc === null && row.keyId === null) {
-          continue;
-        }
-        fragmentCount += 1;
-        if (fragmentCount > budget.maxFragments) {
+      for (const node of nodes) {
+        nodeCount += 1;
+        if (nodeCount > budget.maxNodes) {
           throw new MemoryGraphError('memory_index_budget_exceeded', {
-            details: { budget: 'maxFragments' },
+            details: { budget: 'maxNodes' },
           });
         }
-        const handle = internals.decryptFragmentRow(personaId, row);
-        if (handle === null) {
-          continue;
-        }
-        let text: string;
-        try {
-          text = handle.take();
-        } finally {
-          handle.dispose();
-        }
-        totalChars += text.length;
-        if (totalChars > budget.maxTotalChars) {
-          throw new MemoryGraphError('memory_index_budget_exceeded', {
-            details: { budget: 'maxTotalChars' },
-          });
-        }
-        const counts = countTerms(text);
-        for (const [term, count] of counts) {
-          let list = postings.get(term);
-          if (list === undefined) {
-            list = new Map<MemoryFragmentId, number>();
-            postings.set(term, list);
+        const rows = internals.listFragmentRows(personaId, node.nodeId, MAX_LIST_LIMIT);
+        for (const row of rows) {
+          if (row.contentEnc === null && row.keyId === null) {
+            continue;
           }
-          list.set(row.id, count);
+          fragmentCount += 1;
+          if (fragmentCount > budget.maxFragments) {
+            throw new MemoryGraphError('memory_index_budget_exceeded', {
+              details: { budget: 'maxFragments' },
+            });
+          }
+          const handle = internals.decryptFragmentRow(personaId, row);
+          if (handle === null) {
+            continue;
+          }
+          let text: string;
+          try {
+            text = handle.take();
+          } finally {
+            handle.dispose();
+          }
+          totalChars += text.length;
+          if (totalChars > budget.maxTotalChars) {
+            throw new MemoryGraphError('memory_index_budget_exceeded', {
+              details: { budget: 'maxTotalChars' },
+            });
+          }
+          const counts = countTerms(text);
+          for (const [term, count] of counts) {
+            let list = postings.get(term);
+            if (list === undefined) {
+              list = new Map<MemoryFragmentId, number>();
+              postings.set(term, list);
+            }
+            list.set(row.id, count);
+          }
+          meta.set(row.id, { nodeId: row.nodeId, ordinal: row.ordinal });
         }
-        meta.set(row.id, { nodeId: row.nodeId, ordinal: row.ordinal });
       }
+      const last = nodes[nodes.length - 1];
+      if (last === undefined || nodes.length < MAX_LIST_LIMIT) {
+        break;
+      }
+      afterId = last.nodeId;
+      assertMemoryNodeId(afterId, 'afterId');
     }
-    const last = nodes[nodes.length - 1];
-    if (last === undefined || nodes.length < MAX_LIST_LIMIT) {
-      break;
-    }
-    afterId = last.nodeId;
-    assertMemoryNodeId(afterId, 'afterId');
+  } catch (error) {
+    postings.clear();
+    meta.clear();
+    throw error;
   }
 
   return new LexicalIndexSessionImpl(postings, meta, budget.maxQueryTerms);

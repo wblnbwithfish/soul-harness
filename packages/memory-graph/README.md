@@ -14,6 +14,7 @@
 - **D5 索引抽象（方案 A）**：`openLexicalIndexSession` 从解密片段在进程内存构建倒排词表，会话关闭即清空；不建表、不写 WAL、不落盘。向量索引仅导出接口类型占位，E3 不实现。
 - **D6 来源分组一致性**：`sourceGroup` / `originGroup` 为 `null` 或匹配 `MEMORY_GROUP_ID_PATTERN` 的不透明 token；`causalRootId` 必须为 `mem_` 且同 persona 存在；边端点必须同 persona 存在。分组赋值策略归 E5。
 - **D7 片段级遗忘结构原语**：`forgetFragment` 删除片段行＋失效该行指针对应密钥；`forgetNodeFragments` 分页清空节点全部片段＋失效收集到的指针。**不做**节点/边删除、节点 payload 密钥失效、epoch 提升、墓碑、检查点或恢复流程（E7）。
+- **明确边界**：`deleteNode` / `deleteEdge` 是 E2 仓储的结构删除（不级联、不做遗忘语义、不销毁密钥），**不得用作遗忘路径**（遗忘属 E7，须经 `forgetFragment` / `forgetNodeFragments` 及 E7 事务编排）。
 
 不负责：Daemon 认知装配、闸门/模式切换、提交器/幂等、activation 引擎/记忆 API 路由、遗忘事务、密钥文件主密钥/包裹/轮换/备份隔离、常驻 FTS/向量表、contracts 变更。
 
@@ -66,7 +67,7 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 - `JSON.stringify(handle)`、`util.inspect(handle)`、模板字符串/`String(handle)`、`JSON.stringify(read)` 均不包含明文（`toString`/`toJSON` 仅返回 `[EphemeralText consumed=…]` / `{ type, consumed }` 作为纵深防御，结构性保证是私有字段）。
 - `take()` 仅首次返回 UTF-8 字符串，并把内部 Buffer `fill(0)`、标记消费；再次调用抛 `memory_plaintext_consumed`。`dispose()` 零化并标记消费。
 - JS 字符串不可原地零化：本包承诺「无模块级/实例级明文缓存 + 本地作用域 + Buffer 零化 + 一次性句柄 + 固定错误文案」，不承诺 GC 后物理抹除（对齐 P3 计划 §5.4.5 A2d）。
-- **`updateNode` 替换正文不顺手提升 `contentEpoch`**：epoch 属遗忘语义；E2 CAS 仅在 `changes` 显式包含 `contentEpoch` 时要求 `expectedContentEpoch` 且强制 `+1`。仅替换 payload 时 epoch 保持不变。
+- **`updateNode` 替换正文不自动提升 `contentEpoch`（Owner E3 R1 指令）**：按 DATA-MODEL §6，`memory_nodes.content_epoch` 是节点内容/派生索引的一致性代际（记忆遗忘代际是 Persona `epoch`，不是它）。E3 不重新定义该字段语义；按 Owner R1 指令，E3 服务在仅替换 payload 时保持 `contentEpoch` 不变，仅当 `changes` 显式包含 `contentEpoch` 时走 E2 CAS（要求 `expectedContentEpoch` 且强制 `+1`）。正文替换何时必须伴随 `contentEpoch +1`（供 E6 派生索引判新旧、H13 迟到丢弃等）需由 **E5 任务书显式承接**；若项目决定把 `content_epoch` 改为遗忘-only，须走 DATA-MODEL 修订并由 Owner 裁决。
 
 ### 4.3 密钥材料生命周期
 

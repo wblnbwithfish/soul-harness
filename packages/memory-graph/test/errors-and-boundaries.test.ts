@@ -153,7 +153,7 @@ describe('package surface and boundary', () => {
 
 describe('error model', () => {
   it('gives every code a fixed, content-free message', () => {
-    expect(MEMORY_GRAPH_ERROR_CODES.length).toBe(15);
+    expect(MEMORY_GRAPH_ERROR_CODES.length).toBe(16);
     for (const code of MEMORY_GRAPH_ERROR_CODES) {
       const error = new MemoryGraphError(code, { details: { field: 'x' } });
       expect(error.name).toBe('MemoryGraphError');
@@ -240,6 +240,16 @@ describe('error model', () => {
     for (const spy of spies) {
       expect(spy).not.toHaveBeenCalled();
     }
+  });
+
+  it('maps closed-store storage failures to memory_storage_failed without raw details', () => {
+    fx.store.close();
+    const error = captureError(() => fx.service.listNodes({ personaId: PERSONA_A }));
+    expect(isMemoryGraphError(error)).toBe(true);
+    expect((error as MemoryGraphError).code).toBe('memory_storage_failed');
+    expect(error.message).toBe(MEMORY_GRAPH_ERROR_MESSAGES.memory_storage_failed);
+    expect(error.cause).toBeUndefined();
+    expect(JSON.stringify(error)).not.toContain('closed');
   });
 
   it('EphemeralText rejects non-string/non-bytes input without echoing it', () => {

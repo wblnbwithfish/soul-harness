@@ -160,8 +160,12 @@ export interface MemoryNodeMetadataChanges {
 /**
  * `payload: null` clears stored text (ciphertext and pointer both null). A
  * payload replacement re-encrypts with a fresh nonce and does NOT bump
- * contentEpoch: epoch is forgetting semantics and changes only when the caller
- * explicitly includes `contentEpoch` (E2 CAS then requires expected + 1).
+ * contentEpoch: per Owner E3 R1 instruction, callers change `contentEpoch` only
+ * by explicitly including it (E2 CAS then requires expectedContentEpoch + 1).
+ * `content_epoch` itself is the node content/index generation defined by
+ * DATA-MODEL §6 (the persona-level epoch is the forgetting generation); E3
+ * does not redefine its semantics, and when payload replacement must bump the
+ * generation is owned by the E5 submitter.
  */
 export interface UpdateMemoryNodeInput {
   readonly personaId: PersonaId;

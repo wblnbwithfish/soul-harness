@@ -175,11 +175,9 @@ export function decrypt(
   const nonceStart = 1;
   const cipherStart = AEAD_HEADER_BYTES;
   const tagStart = ciphertextBlob.byteLength - AEAD_TAG_BYTES;
-  const nonce = Buffer.from(
-    ciphertextBlob.buffer,
-    ciphertextBlob.byteOffset + nonceStart,
-    AEAD_NONCE_BYTES,
-  );
+  // Copy the nonce: a Buffer view over the caller's blob would be mutated by
+  // the zeroization below (and a second decrypt of the same blob would fail).
+  const nonce = Buffer.from(ciphertextBlob.subarray(nonceStart, nonceStart + AEAD_NONCE_BYTES));
   const ciphertext = Buffer.from(
     ciphertextBlob.buffer,
     ciphertextBlob.byteOffset + cipherStart,
@@ -205,11 +203,23 @@ export function decrypt(
     if (tail.byteLength > 0) {
       parts.push(tail);
     }
-    return Buffer.concat(parts);
+    // Copy into a fresh output and zero every intermediate plaintext chunk on
+    // the success path too (matches the catch path and A2d discipline).
+    const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const output = Buffer.alloc(total);
+    let offset = 0;
+    for (const part of parts) {
+      part.copy(output, offset);
+      offset += part.byteLength;
+      part.fill(0);
+    }
+    parts.length = 0;
+    return output;
   } catch {
     for (const part of parts) {
       part.fill(0);
     }
+    parts.length = 0;
     throw new MemoryGraphError('memory_decrypt_failed');
   } finally {
     nonce.fill(0);

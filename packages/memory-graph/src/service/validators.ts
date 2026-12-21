@@ -160,6 +160,18 @@ export function assertPlainObject(
  * Maps persistence/SQLite failures to a fixed structured error without echoing
  * raw messages or values. Existing MemoryGraphErrors pass through untouched.
  */
+const ARGUMENT_PERSISTENCE_CODES: ReadonlySet<string> = new Set([
+  'invalid_identifier',
+  'invalid_argument',
+  'invalid_field_name',
+  'invalid_column_value',
+  'invalid_json_column',
+  'unique_conflict',
+  'foreign_key_violation',
+  'check_violation',
+  'not_null_violation',
+]);
+
 export function translatePersistenceFailure<T>(operation: () => T): T {
   try {
     return operation();
@@ -168,8 +180,18 @@ export function translatePersistenceFailure<T>(operation: () => T): T {
       throw error;
     }
     if (isPersistenceError(error)) {
+      if (ARGUMENT_PERSISTENCE_CODES.has(error.code)) {
+        throw new MemoryGraphError('memory_invalid_argument');
+      }
+      throw new MemoryGraphError('memory_storage_failed');
+    }
+    // Raw driver failures: constraint violations are argument errors; anything
+    // else (I/O, lock, corruption) is a storage failure. The raw message is
+    // never copied into the structured error.
+    const message = error instanceof Error ? error.message : '';
+    if (/constraint failed/iu.test(message)) {
       throw new MemoryGraphError('memory_invalid_argument');
     }
-    throw new MemoryGraphError('memory_invalid_argument');
+    throw new MemoryGraphError('memory_storage_failed');
   }
 }

@@ -102,6 +102,25 @@ describe('AEAD primitive', () => {
     expect(error.code).toBe('memory_invalid_argument');
   });
 
+  it('does not mutate the caller blob: decrypting the same blob twice succeeds', () => {
+    const blob = encrypt('repeatable decrypt', KEY, CONTEXT);
+    const snapshot = Uint8Array.from(blob);
+    const first = decrypt(blob, KEY, CONTEXT);
+    expect(Buffer.from(blob).equals(Buffer.from(snapshot))).toBe(true);
+    expect(Buffer.from(first).toString('utf8')).toBe('repeatable decrypt');
+    // Second decrypt of the exact same blob must still authenticate (F1 regression).
+    const second = decrypt(blob, KEY, CONTEXT);
+    expect(Buffer.from(second).toString('utf8')).toBe('repeatable decrypt');
+    expect(Buffer.from(blob).equals(Buffer.from(snapshot))).toBe(true);
+    // Large multi-chunk plaintext round-trips and still leaves the blob intact.
+    const large = 'L'.repeat(200_000);
+    const largeBlob = encrypt(large, KEY, CONTEXT);
+    const largeSnapshot = Uint8Array.from(largeBlob);
+    expect(Buffer.from(decrypt(largeBlob, KEY, CONTEXT)).toString('utf8')).toBe(large);
+    expect(Buffer.from(largeBlob).equals(Buffer.from(largeSnapshot))).toBe(true);
+    expect(Buffer.from(decrypt(largeBlob, KEY, CONTEXT)).toString('utf8')).toBe(large);
+  });
+
   it('builds the canonical AAD context string', () => {
     const aad = Buffer.from(
       buildAad({
