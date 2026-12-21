@@ -91,10 +91,14 @@
 |---|---|---|---|
 | `bootId`（`personas.boot_id`、`runtime_state.boot_id`） | Daemon，**每次进程启动**一个 | 部署内唯一的不透明字符串（建议 UUIDv4），只回答"这是哪个实例" | **P1 建表前**（已定） |
 | `archiveRef`（`events.archive_ref`） | Archive Writer，`append` 成功时 | `^[A-Za-z0-9._:-]{1,128}$` 不透明 token，**不保证等于 `eventId`**，消费者不得解析其内部结构 | P1 恒为 `NULL`；生成算法属 P8（OPEN-8） |
+| `factualRecordId`（`factual_records.id`） | `factual-record` 服务（模式②写入时生成；非 Adapter/模型可指定） | opaque token，遵循 E1 `FACTUAL_RECORD_ID_PATTERN = ^[A-Za-z0-9._:-]{1,128}$`；E4 约定形态为 `fact_` + 32 位小写 hex（128-bit 随机）；**不是** §3.1 辅助前缀，不采用 Crockford Base32，不走 runtime 分配器 | P3 E4 建表前（形状已定 E1；生成口径 E4 定；`fact_` 为约定前缀） |
 
 - 两者都**不得**参与去重、幂等键或权限判定；`bootId` 尤其不能当"实例凭据"。
 - `archiveRef` 只回答"这条事件归档过没有、能不能对账"，**不是**读取凭据。
 - 归档冲突记录 ID 使用辅助前缀 `cnf`（见 §3.1），**不得**复用 `eventId`（`events.id` 是主键，冒充即冲突）。
+- `factualRecordId` **不属六类核心身份**，不适用 §3.1 算法，**不参与任何权限判断**（拿到 ID 不代表可读；闸门以 capability + persona scope + `security_mode` 判定）；按 persona 作用域读写（按 ID 查询必须携带 `personaId`）。
+- 生成碰撞按 §3.3 处理：数据库主键为最终防线，碰撞时重试生成（E4 预算 3 次总尝试，耗尽报 `factual_id_collision`，不得静默覆盖）。
+- `fact_` 仅为本类 ID 的约定前缀，不得作为 §3.1 辅助前缀使用，也不得复用于其他标识；辅助前缀表（`tsk/cnf/mem/edg/frg`）与六类核心正则均不改动。
 
 ## 4. 逐类决议
 
