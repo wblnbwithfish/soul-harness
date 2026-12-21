@@ -199,7 +199,10 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
     });
     expect(updated).not.toBeNull();
     expect(updated?.stateVersion).toBe(1);
-    // Epoch is forgetting semantics: payload replacement alone must not bump it.
+    // Per Owner E3 R1 instruction, payload replacement alone must not bump
+    // contentEpoch (the node content/index generation in DATA-MODEL §6; the
+    // persona-level epoch is the forgetting generation). Explicit bumps go
+    // through changes.contentEpoch + expectedContentEpoch in E2 CAS.
     expect(updated?.contentEpoch).toBe(1 as ContentEpoch);
     expect(updated?.vividness).toBe(0.9);
 
