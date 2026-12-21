@@ -13,6 +13,7 @@ const persona = {
   id: 'psn_01J00000000000000000000000',
   displayName: 'Alice',
   state: 'RUNNING',
+  securityMode: 'subjective_forgetting',
   version: 3,
   createdAt: 1,
   updatedAt: 2,

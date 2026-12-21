@@ -123,6 +123,7 @@ function personaView(personaId: PersonaId = PERSONA): PersonaView {
     id: personaId,
     displayName: personaId,
     state: 'RUNNING',
+    securityMode: 'subjective_forgetting',
     version: 1,
     createdAt: 0,
     updatedAt: 0,

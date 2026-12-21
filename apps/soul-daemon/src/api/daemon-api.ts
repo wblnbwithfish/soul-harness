@@ -7,6 +7,7 @@
  * composition and never in a route.
  */
 
+import type { SecurityMode } from '@soul-harness/contracts';
 import {
   TASK_STATES,
   type EventRepository,
@@ -52,6 +53,8 @@ export interface DaemonApiFacadeDependencies {
   readonly status: () => DaemonStatus;
   readonly readiness: () => Readiness;
   readonly personas: PersonaFacade;
+  /** Daemon-composed read of the orthogonal security_mode column. */
+  readonly securityModeOf: (personaId: string) => SecurityMode;
   readonly events: EventFacade;
   readonly tasks: TaskFacade;
   readonly sessions: SessionFacade;
@@ -111,11 +114,15 @@ export interface DaemonApi {
 type RuntimePersonaId = Parameters<PersonaLifecycle['getPersona']>[0];
 type RepositoryPersonaId = Parameters<EventRepository['getById']>[0]['personaId'];
 
-function toPersonaView(persona: PersonaSnapshot): PersonaView {
+function toPersonaView(
+  persona: PersonaSnapshot,
+  securityModeOf: (personaId: string) => SecurityMode,
+): PersonaView {
   return {
     id: persona.id,
     displayName: persona.displayName,
     state: persona.state,
+    securityMode: securityModeOf(persona.id),
     version: persona.version,
     createdAt: persona.createdAt,
     updatedAt: persona.updatedAt,
@@ -207,23 +214,29 @@ export function createDaemonApiFacade(deps: DaemonApiFacadeDependencies): Daemon
         : deps.personas.queryPersonas({ state: query.state })
       )
         .slice(0, query.limit)
-        .map(toPersonaView),
+        .map((persona) => toPersonaView(persona, deps.securityModeOf)),
 
     getPersona: (id: PersonaId): PersonaView | null => {
       const persona = deps.personas.getPersona(asRuntimePersonaId(id));
-      return persona === null ? null : toPersonaView(persona);
+      return persona === null ? null : toPersonaView(persona, deps.securityModeOf);
     },
 
     createPersona: async (input: { readonly displayName: string }): Promise<PersonaView> =>
-      toPersonaView(await deps.personas.createPersona({ displayName: input.displayName })),
+      toPersonaView(
+        await deps.personas.createPersona({ displayName: input.displayName }),
+        deps.securityModeOf,
+      ),
     startPersona: async (id: PersonaId): Promise<PersonaView> =>
-      toPersonaView(await deps.personas.startPersona(asRuntimePersonaId(id))),
+      toPersonaView(await deps.personas.startPersona(asRuntimePersonaId(id)), deps.securityModeOf),
     suspendPersona: async (id: PersonaId): Promise<PersonaView> =>
-      toPersonaView(await deps.personas.suspendPersona(asRuntimePersonaId(id))),
+      toPersonaView(
+        await deps.personas.suspendPersona(asRuntimePersonaId(id)),
+        deps.securityModeOf,
+      ),
     resumePersona: async (id: PersonaId): Promise<PersonaView> =>
-      toPersonaView(await deps.personas.resumePersona(asRuntimePersonaId(id))),
+      toPersonaView(await deps.personas.resumePersona(asRuntimePersonaId(id)), deps.securityModeOf),
     stopPersona: async (id: PersonaId): Promise<PersonaView> =>
-      toPersonaView(await deps.personas.stopPersona(asRuntimePersonaId(id))),
+      toPersonaView(await deps.personas.stopPersona(asRuntimePersonaId(id)), deps.securityModeOf),
 
     listEvents: (input: {
       readonly personaId: PersonaId;

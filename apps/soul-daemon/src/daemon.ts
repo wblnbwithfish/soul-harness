@@ -37,6 +37,8 @@ import {
   verifySchema,
   type Store,
 } from '@soul-harness/persistence';
+import { createFactualRecordService } from '@soul-harness/factual-record';
+import { createMemoryKeyProvider, type KeyProvider } from '@soul-harness/memory-graph';
 import type {
   NotificationDispatcherState,
   RetentionCoordinatorState,
@@ -91,6 +93,11 @@ export interface DaemonOptions {
   readonly clock?: () => Date;
   /** Test seam / future assembly override; production uses the component factory. */
   readonly createNotifications?: typeof createDaemonNotifications;
+  /**
+   * E4 injected factual key provider (DP2 A). Production defaults to an empty
+   * in-memory provider; no file/env key supply is read here (E7/Daemon).
+   */
+  readonly keyProvider?: KeyProvider;
 }
 
 export interface StepOutcome {
@@ -242,6 +249,7 @@ export class SoulDaemon {
   readonly #logger: Logger;
   readonly #clock: () => Date;
   readonly #createNotifications: typeof createDaemonNotifications;
+  readonly #keyProvider: KeyProvider;
 
   #phase: DaemonPhase = 'BOOTING';
   #resources: Resource[] = [];
@@ -280,6 +288,7 @@ export class SoulDaemon {
     this.#logger = options.logger;
     this.#clock = options.clock ?? ((): Date => new Date());
     this.#createNotifications = options.createNotifications ?? createDaemonNotifications;
+    this.#keyProvider = options.keyProvider ?? createMemoryKeyProvider([]);
     // A shutdown rejection is reported to whoever awaits `whenStopped()`; this
     // handler only prevents an unhandled-rejection crash when nobody does.
     this.#shutdownDone.promise.catch(() => undefined);
@@ -684,6 +693,11 @@ export class SoulDaemon {
   async #releaseAll(): Promise<StepOutcome[]> {
     const outcomes: StepOutcome[] = [];
     const apiCloseFailed = await this.#closeApi(outcomes);
+    try {
+      this.#keyProvider.destroyAll?.();
+    } catch {
+      // Key material is best-effort zeroed; shutdown outcome steps stay fixed.
+    }
     this.#closeIngress(outcomes);
     const schedulerFailed = await this.#stopScheduler(outcomes);
     const notificationFailed = await this.#stopNotifications(outcomes);
@@ -1002,10 +1016,21 @@ export class SoulDaemon {
       if (lifecycle === null || token === null) {
         throw new DaemonError('http_api_start_failed', 'local API prerequisites are missing');
       }
+      const factual = createFactualRecordService({
+        store,
+        keyProvider: this.#keyProvider,
+        now,
+        logger: this.#logger,
+      });
+      const securityModeOf = (
+        personaId: string,
+      ): ReturnType<typeof factual.getMode>['securityMode'] =>
+        factual.getMode(personaId as Parameters<typeof factual.getMode>[0]).securityMode;
       const api = createDaemonApiFacade({
         status: () => this.status,
         readiness: () => this.#readiness(),
         personas: lifecycle,
+        securityModeOf,
         events: repositories.events,
         tasks: repositories.tasks,
         sessions: repositories.sessions,
@@ -1036,6 +1061,10 @@ export class SoulDaemon {
         refillPerSecond: this.#config.adapters.stimulusRatePerSecond,
         burst: this.#config.adapters.stimulusRateBurst,
       });
+      const factualGateRateLimiter = createAdapterRateLimiter({
+        refillPerSecond: this.#config.factualGate.ratePerSecond,
+        burst: this.#config.factualGate.rateBurst,
+      });
       this.#api = createLocalApiServer({
         api,
         token,
@@ -1054,6 +1083,13 @@ export class SoulDaemon {
           logger: this.#logger,
           now,
         },
+        factualGate: {
+          registry: adapterRegistry,
+          gate: factual,
+          rateLimiter: factualGateRateLimiter,
+          now,
+        },
+        securityModes: { service: factual },
         v2: {
           api,
           now,

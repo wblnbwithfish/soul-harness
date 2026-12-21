@@ -7,9 +7,11 @@
 
 import {
   isAdapterId,
+  isCapabilityScope,
   isPersonaId,
   isSourceId,
   type AdapterId,
+  type CapabilityScope,
   type PersonaId,
   type SourceId,
 } from '@soul-harness/contracts';
@@ -52,6 +54,8 @@ export interface IssueAdapterInput {
   readonly adapterId: AdapterId;
   readonly sources: readonly SourceId[];
   readonly personaIds: readonly PersonaId[];
+  /** E4 capability scopes; omitted means `[]` (stimulus-only adapter). */
+  readonly scopes?: readonly CapabilityScope[];
   /** Optional, must be after now and no later than now + 30d. */
   readonly expiresAt?: number;
 }
@@ -131,6 +135,27 @@ function assertScopeInput(input: IssueAdapterInput): void {
     }
     personas.add(personaId);
   }
+  if (input.scopes !== undefined) {
+    if (!Array.isArray(input.scopes)) {
+      throw new AdapterAuthorizationError('invalid_input', 'scopes must be an array');
+    }
+    const scopes = new Set<string>();
+    for (const scope of input.scopes) {
+      if (!isCapabilityScope(scope)) {
+        throw new AdapterAuthorizationError('invalid_input', 'scope is not a controlled value');
+      }
+      if (scopes.has(scope)) {
+        throw new AdapterAuthorizationError('invalid_input', 'scopes must be unique');
+      }
+      scopes.add(scope);
+    }
+    if (input.scopes.length > 0 && personas.size !== 1) {
+      throw new AdapterAuthorizationError(
+        'invalid_input',
+        'personaIds must contain exactly one personaId when capability scopes are granted',
+      );
+    }
+  }
 }
 
 function mapPersistenceError(error: unknown): never {
@@ -191,6 +216,7 @@ export function createAdapterRegistryService(
         adapterId: input.adapterId,
         sources: input.sources,
         personaIds: input.personaIds,
+        ...(input.scopes === undefined ? {} : { scopes: input.scopes }),
         capabilityId: issued.capabilityId,
         capabilityHash: issued.digest,
         createdAt: at,

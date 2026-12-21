@@ -25,7 +25,12 @@ import { TokenBucket } from './http/limits.js';
 import { WebSocketHub } from './ws.js';
 import type { WsV2Services } from './ws-v2.js';
 import { hasSubprotocol, WS_MAX_FRAME_BYTES, WS_SUBPROTOCOL } from './ws-protocol.js';
-import { selectWsSubprotocol, WS_V2_SUBPROTOCOL } from '@soul-harness/contracts';
+import {
+  ERROR_HTTP_STATUS,
+  ERROR_MESSAGES,
+  selectWsSubprotocol,
+  WS_V2_SUBPROTOCOL,
+} from '@soul-harness/contracts';
 import { registerEventReadRoutes } from './routes/events-read.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerPersonaReadRoutes } from './routes/personas-read.js';
@@ -42,6 +47,8 @@ import {
   type AdapterManagementServices,
 } from './routes/adapter-management.js';
 import { registerStimulusRoutes, type StimulusServices } from './routes/stimuli.js';
+import { registerFactualGateRoutes, type FactualGateRouteServices } from './routes/factual-gate.js';
+import { registerSecurityModeRoutes, type SecurityModeServices } from './routes/security-mode.js';
 
 export type LocalApiState = 'assembled' | 'running' | 'draining' | 'stopped' | 'failed';
 
@@ -71,7 +78,14 @@ export interface LocalApiServerOptions {
   readonly adapters?: AdapterManagementServices;
   /** E3 external stimulus transport; omitted in v1-only tests. */
   readonly stimuli?: StimulusServices;
+  /** E4 factual reading gate (per-adapter capability, not management Bearer). */
+  readonly factualGate?: FactualGateRouteServices;
+  /** E4 security_mode management routes (management Bearer). */
+  readonly securityModes?: SecurityModeServices;
 }
+
+/** Exact POST paths exempt from management Bearer (capability-authenticated). */
+const CAPABILITY_POST_ROUTES: ReadonlySet<string> = new Set(['/v1/factual/gate']);
 
 interface ServerRuntime {
   readonly app: FastifyInstance;
@@ -163,6 +177,12 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
   if (options.stimuli !== undefined) {
     registerStimulusRoutes(app, options.stimuli);
   }
+  if (options.factualGate !== undefined) {
+    registerFactualGateRoutes(app, options.factualGate);
+  }
+  if (options.securityModes !== undefined) {
+    registerSecurityModeRoutes(app, options.securityModes);
+  }
 
   app.addHook('onRequest', async (request, reply) => {
     // Upgrade validation and reservation happen in the websocket transport's
@@ -190,9 +210,12 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
       if (getState() === 'draining') {
         throw new ApiError('unavailable');
       }
-      // `/v1/stimuli` uses its own per-adapter capability verifier; management
-      // Bearer must not be accepted there.
-      if (path !== '/v1/stimuli') {
+      // `/v1/stimuli` and `POST /v1/factual/gate` use their own per-adapter
+      // capability verifier; management Bearer must not be accepted there.
+      // The gate exemption is exact (method + path), never a prefix.
+      const capabilityRoute =
+        path === '/v1/stimuli' || (request.method === 'POST' && CAPABILITY_POST_ROUTES.has(path));
+      if (!capabilityRoute) {
         assertBearer(request.headers.authorization, options.token);
       }
     }
@@ -202,7 +225,21 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
     hub.releasePending(request.raw);
   });
 
-  app.setErrorHandler((error, request, reply) => sendHttpError(error, request, reply));
+  app.setErrorHandler((error, request, reply) => {
+    // Parser-level failures (malformed JSON / oversized body) happen before the
+    // gate handler runs; keep the contracts fixed ErrorResponse surface there.
+    const path = request.url.split('?', 1)[0] ?? '';
+    if (request.method === 'POST' && path === '/v1/factual/gate' && !(error instanceof ApiError)) {
+      const status = (error as { statusCode?: unknown }).statusCode;
+      const code: 'schema_invalid' | 'internal_error' =
+        status === 400 || status === 413 || status === 415 ? 'schema_invalid' : 'internal_error';
+      return reply
+        .code(ERROR_HTTP_STATUS[code])
+        .header('cache-control', 'no-store')
+        .send({ error: { code, message: ERROR_MESSAGES[code] } });
+    }
+    return sendHttpError(error, request, reply);
+  });
 
   // Fastify's default 404 object would leak framework text; the method-not-
   // allowed path is normalized to the same fixed not_found envelope.

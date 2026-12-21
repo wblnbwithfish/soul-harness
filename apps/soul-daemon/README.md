@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration、Schema 校验、Persona 归一、`recoverRuntime`、无传输层的进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。**E4（待独立审查/P0 安全复核）**新增：注入式 `KeyProvider`（生产默认空 provider，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -132,6 +132,8 @@ RUNNING/READY → DRAINING → CLOSING → STOPPED
 | `SOUL_INGRESS_QUEUE_CAPACITY` | ❌ | `256` | 1–1000000 |
 | `SOUL_INGRESS_BUFFER_TTL_MS` | ❌ | `300000` | 1–86400000 |
 | `SOUL_INGRESS_PERSONA_CAPACITY` | ❌ | `8` | 1–1024 |
+| `SOUL_FACTUAL_GATE_RATE_PER_SECOND` | ❌ | `5` | 1–1000；闸门独立 per-capability 桶补充速率 |
+| `SOUL_FACTUAL_GATE_RATE_BURST` | ❌ | `10` | 1–1000；闸门独立 per-capability 桶容量 |
 
 Ingress 配置存在不代表外部输入已接入；Scheduler 并发参数存在不代表有 Handler。
 
@@ -174,8 +176,8 @@ API Token 语义：
 - 只监听 IPv4 loopback；
 - Host 必须是精确的 `127.0.0.1:18700`；
 - Origin 只能是 `http://127.0.0.1:18701`（Studio 预留开发源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
-- 管理路由必须带 `Authorization: Bearer <token>`；
-- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；
+- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate` 豁免，改由 adapter capability 鉴权；`/v1/factual/gate/` 等变形路径不豁免）；
+- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`），在解密前限流；
 - JSON body 上限 64 KiB；
 - 错误使用固定信封：
 
@@ -200,13 +202,17 @@ API Token 语义：
 | GET | `/v1/personas/:personaId/events` | Bearer | Event 列表 |
 | GET | `/v1/personas/:personaId/events/:eventId` | Bearer | Persona 范围内 Event 单查 |
 | GET | `/v1/personas/:personaId/tasks` | Bearer | Task 列表 |
-| GET | `/v1/personas/:personaId/sessions` | Bearer | Session 列表 |
+| GET | `/v1/personas/:personaId/sessions` | Bearer | Session 列表；`PersonaView` 含 `securityMode` |
+| GET | `/v1/personas/:personaId/security-mode` | Bearer | 读取 `securityMode` 与完整记录告知文案 |
+| POST | `/v1/personas/:personaId/security-mode` | Bearer | 切换 `securityMode`（①→② 需告知版本；②→① 需处置；同模式幂等；audit gap 不失败关闭） |
+| POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
 
 补充事实：
 
 - 非法 Persona ID 在进入 Store/Runtime 前返回 400；合法但不存在的单查保持 404。
-- 不存在 `POST /v1/stimuli`、Task 写接口、Archive/Action 接口、远程 shutdown 或配置修改接口。
-- 管理 API **不是**外部 Stimulus transport；不接受 Adapter 事件。
+- 不存在 Task 写接口、Archive/Action 接口、远程 shutdown 或配置修改接口；`POST /v1/stimuli`（E3）与 `POST /v1/factual/gate`（E4）只接受 capability，不改变管理路由的 Bearer 要求。
+- `/v1/factual/gate` 不提供服务级写入端点；请求/响应失败统一返回 contracts `ErrorResponse` 固定码与文案（401 `auth_failed`、400 `schema_invalid`、403 `factual_gate_denied`、429 `rate_limited`、500 `internal_error`），不记录正文、密文、密钥或 capability；审计只落元数据。
+- 闸门 capability 必须含 `factual:gate` 且 `personaIds` 恰为绑定请求的 1 个 persona；无效/无 scope/跨 persona 不写闸门审计。管理切换路由错误仍用本地固定信封（400 `invalid_request` / 404 `not_found` / 409 `conflict` / 500 `internal_error`）。
 - Health 只有最小 live/ready；没有完整健康指标、队列深度、最近提交时间或 health loop/supervisor。
 - 没有 Cookie Token、URL query Token 或 Token bootstrap endpoint。
 - 没有 HTTP/WS 管理写命令扩展现有 Persona 写接口之外的能力。
@@ -271,6 +277,8 @@ API Token 语义：
 | `test/api-lifecycle.test.ts` | 真实 Daemon 的 HTTP/WS 生命周期与 Store/Lock 释放 |
 | `test/process.test.ts` | 构建产物真实进程：HTTP/WS、Token 创建、非法 Token 启动、marker SIGTERM、SIGKILL/重启、锁与数据库 |
 | `test/logger.test.ts` | 结构化日志、敏感字段打码、API Token 错误码 |
+| `test/factual-e4.test.ts` | 闸门成功/错误契约 schema（ajv）、capability/scope/模式①拒绝、Host/Origin/精确豁免/管理隔离、全局与独立 per-capability 限流、切换路由与审计、adapter scopes 签发 |
+| `test/factual-e4-daemon.test.ts` | 真实 SoulDaemon E2E：模式切换、PersonaView.securityMode、管理签发 scope、闸门读取、②→①后拒绝、/stimuli 回归、数据目录/日志金丝雀=0 |
 
 进程测试在 `beforeAll` 构建 `dist/` 后运行 `apps/soul-daemon/dist/main.js`，不是 Fastify `inject`。Windows 不能向子进程投递 POSIX SIGTERM，测试使用同进程 `process.emit('SIGTERM')` 路径；这不声称验证了 Windows OS 信号投递。Linux CI 执行同一路径及 POSIX 权限测试。
 
@@ -297,7 +305,8 @@ node apps/soul-daemon/dist/main.js
 | 能力 | 事实 |
 |---|---|
 | 真实任务派发 | Handler Map 固定为空；Scheduler 在跑但不执行任务 |
-| 外部 Stimulus transport | Ingress 无 transport；HTTP/WS 仅管理 |
+| 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；仍无 Adapter 写入 API |
+| 生产密钥文件 | E4 只接受注入式 `KeyProvider`；生产默认空 provider（失败关闭），文件主密钥/包裹/轮换/备份隔离归 E7/Daemon |
 | 认知循环 | 无主观记忆生成、思维循环、扫描 A/B、检查点编排 |
 | 完整健康指标 | 只有最小 live/ready |
 | Studio / CLI | 目录不存在；Studio dev port 仅为预留 |
