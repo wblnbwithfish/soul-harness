@@ -221,3 +221,20 @@ export interface FactualGateAuditRow {
   readonly caller: string;
   readonly resultCode: FactualGateAuditResult;
 }
+
+export const SECURITY_MODE_SWITCH_DISPOSITIONS = [
+  'delete_factual_records',
+  'retain_ciphertext_without_key',
+  'new_records_only',
+] as const;
+export type SecurityModeSwitchDisposition = (typeof SECURITY_MODE_SWITCH_DISPOSITIONS)[number];
+
+export interface PersonaSecurityModeAuditRow {
+  readonly id: number;
+  readonly personaId: PersonaId;
+  readonly fromMode: SecurityMode;
+  readonly toMode: SecurityMode;
+  readonly at: number;
+  readonly actor: string;
+  readonly disposition: SecurityModeSwitchDisposition;
+}

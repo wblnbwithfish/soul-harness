@@ -95,6 +95,7 @@ export {
   createActivationStateRepository,
   createFactualRecordRepository,
   createFactualGateAuditRepository,
+  createPersonaSecurityModeAuditRepository,
   MAX_ACTIVATION_SNAPSHOT_ENTRIES,
   DEFAULT_LIST_LIMIT,
   JSON_SCHEMA_IDS,
@@ -121,6 +122,7 @@ export type {
   ActivationStateEntry,
   ActivationStateRepository,
   AppendFactualGateAuditInput,
+  AppendSecurityModeAuditInput,
   CleanupBlockReason,
   DeleteSubscriberInput,
   DeleteSubscriberResult,
@@ -153,6 +155,11 @@ export type {
   FailTaskInput,
   FactualGateAuditRepository,
   FactualRecordRepository,
+  CompareAndSetSecurityModeInput,
+  ListPersonaSecurityModeAuditPageInput,
+  PersonaSecurityModeAuditRepository,
+  PersonaSecurityModeAuditRow,
+  SecurityModeSwitchDisposition,
   InsertMemoryEdgeInput,
   InsertMemoryFragmentInput,
   InsertMemoryNodeInput,
@@ -232,7 +239,7 @@ export {
 } from './checkpoint/format.js';
 export type { Checkpoint, CheckpointRefs } from './checkpoint/format.js';
 
-export { PERSONA_STATES, TASK_STATES } from './types/rows.js';
+export { PERSONA_STATES, TASK_STATES, SECURITY_MODE_SWITCH_DISPOSITIONS } from './types/rows.js';
 export type {
   ActivationStateRow,
   AppliedMigrationRow,

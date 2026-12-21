@@ -41,6 +41,7 @@ export const P1_TABLE_COLUMNS = {
     'previous_capability_id',
     'previous_capability_hash',
     'previous_expires_at',
+    'scopes_json',
   ],
   personas: [
     'id',
@@ -230,6 +231,15 @@ export const P1_TABLE_COLUMNS = {
     'updated_at',
   ],
   factual_gate_audits: ['id', 'persona_id', 'record_id', 'at', 'caller', 'result_code'],
+  persona_security_mode_audits: [
+    'id',
+    'persona_id',
+    'from_mode',
+    'to_mode',
+    'at',
+    'actor',
+    'disposition',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type P1TableName = keyof typeof P1_TABLE_COLUMNS;
@@ -259,6 +269,8 @@ export const P1_INDEXES = [
   'ix_factual_records_persona',
   'ix_factual_gate_audits_persona',
   'ix_factual_gate_audits_at',
+  'ix_persona_security_mode_audits_persona',
+  'ix_persona_security_mode_audits_at',
 ] as const;
 
 /**
@@ -272,7 +284,7 @@ export const P1_SCHEMA_SQL = {
   ix_adapter_registry_audits_happened_at:
     'CREATE INDEX ix_adapter_registry_audits_happened_at ON adapter_registry_audits (happened_at)',
   adapter_registry:
-    "CREATE TABLE adapter_registry ( adapter_id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK (status IN ('active','revoked')), sources_json TEXT NOT NULL CHECK ( json_valid(sources_json) AND json_type(sources_json) = 'array' AND json_array_length(sources_json) > 0 ), persona_ids_json TEXT NOT NULL CHECK ( json_valid(persona_ids_json) AND json_type(persona_ids_json) = 'array' AND json_array_length(persona_ids_json) > 0 ), capability_id TEXT NOT NULL UNIQUE, capability_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK (expires_at > created_at), rotated_at INTEGER, revoked_at INTEGER, version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1), previous_capability_id TEXT, previous_capability_hash TEXT, previous_expires_at INTEGER, CHECK (status = 'active' OR revoked_at IS NOT NULL), CHECK (status = 'revoked' OR revoked_at IS NULL), CHECK ( (previous_capability_id IS NULL AND previous_capability_hash IS NULL AND previous_expires_at IS NULL) OR (previous_capability_id IS NOT NULL AND previous_capability_hash IS NOT NULL AND previous_expires_at IS NOT NULL) ), CHECK (rotated_at IS NULL OR rotated_at >= created_at) )",
+    "CREATE TABLE adapter_registry ( adapter_id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK (status IN ('active','revoked')), sources_json TEXT NOT NULL CHECK ( json_valid(sources_json) AND json_type(sources_json) = 'array' AND json_array_length(sources_json) > 0 ), persona_ids_json TEXT NOT NULL CHECK ( json_valid(persona_ids_json) AND json_type(persona_ids_json) = 'array' AND json_array_length(persona_ids_json) > 0 ), capability_id TEXT NOT NULL UNIQUE, capability_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK (expires_at > created_at), rotated_at INTEGER, revoked_at INTEGER, version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1), previous_capability_id TEXT, previous_capability_hash TEXT, previous_expires_at INTEGER, scopes_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(scopes_json) AND json_type(scopes_json) = 'array'), CHECK (status = 'active' OR revoked_at IS NOT NULL), CHECK (status = 'revoked' OR revoked_at IS NULL), CHECK ( (previous_capability_id IS NULL AND previous_capability_hash IS NULL AND previous_expires_at IS NULL) OR (previous_capability_id IS NOT NULL AND previous_capability_hash IS NOT NULL AND previous_expires_at IS NOT NULL) ), CHECK (rotated_at IS NULL OR rotated_at >= created_at) )",
   ux_adapter_registry_previous_capability:
     'CREATE UNIQUE INDEX ux_adapter_registry_previous_capability ON adapter_registry (previous_capability_hash) WHERE previous_capability_hash IS NOT NULL',
   ix_adapter_registry_status:
@@ -310,6 +322,12 @@ export const P1_SCHEMA_SQL = {
   ix_factual_gate_audits_persona:
     'CREATE INDEX ix_factual_gate_audits_persona ON factual_gate_audits (persona_id, at)',
   ix_factual_gate_audits_at: 'CREATE INDEX ix_factual_gate_audits_at ON factual_gate_audits (at)',
+  persona_security_mode_audits:
+    "CREATE TABLE persona_security_mode_audits ( id INTEGER PRIMARY KEY AUTOINCREMENT, persona_id TEXT NOT NULL REFERENCES personas(id), from_mode TEXT NOT NULL CHECK (from_mode IN ('subjective_forgetting','complete_record')), to_mode TEXT NOT NULL CHECK (to_mode IN ('subjective_forgetting','complete_record')), at INTEGER NOT NULL, actor TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128), disposition TEXT NOT NULL CHECK (disposition IN ('delete_factual_records','retain_ciphertext_without_key','new_records_only')), CHECK (from_mode <> to_mode), CHECK ( (from_mode = 'complete_record' AND to_mode = 'subjective_forgetting' AND disposition IN ('delete_factual_records','retain_ciphertext_without_key')) OR (from_mode = 'subjective_forgetting' AND to_mode = 'complete_record' AND disposition = 'new_records_only') ) )",
+  ix_persona_security_mode_audits_persona:
+    'CREATE INDEX ix_persona_security_mode_audits_persona ON persona_security_mode_audits (persona_id, at)',
+  ix_persona_security_mode_audits_at:
+    'CREATE INDEX ix_persona_security_mode_audits_at ON persona_security_mode_audits (at)',
   runtime_state:
     'CREATE TABLE runtime_state ( persona_id TEXT PRIMARY KEY REFERENCES personas(id), state TEXT NOT NULL, boot_id TEXT, epoch INTEGER NOT NULL, checkpoint_json TEXT, updated_at INTEGER NOT NULL )',
   schema_migrations:

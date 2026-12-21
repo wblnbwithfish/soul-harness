@@ -74,14 +74,14 @@ afterEach(() => {
   }
 });
 
-describe('SH-013 E2 migrations (0001→0009)', () => {
-  it('replays 0001→0009 on an empty database and passes verifySchema', () => {
+describe('SH-013 E2/E4 migrations (0001→0011)', () => {
+  it('replays 0001→0011 on an empty database and passes verifySchema', () => {
     const store = freshStore();
 
     const result = migrate(store);
 
-    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(result.currentVersion).toBe(9);
+    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(result.currentVersion).toBe(11);
     expect(() => verifySchema(store)).not.toThrow();
     expect(tableNames(store)).toStrictEqual([...Object.keys(P1_TABLE_COLUMNS)].sort());
     expect(indexNames(store)).toStrictEqual([...P1_INDEXES].sort());
@@ -99,7 +99,7 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
     expect(fts).toHaveLength(0);
   });
 
-  it('upgrades a 0006 database to 0009 and defaults legacy personas to mode 1', () => {
+  it('upgrades a 0006 database to the latest schema and defaults legacy personas to mode 1', () => {
     const store = freshStore();
     const all = loadMigrationsFromDir(defaultMigrationsDir());
     const through6 = all.filter((migration) => migration.version <= 6);
@@ -114,9 +114,9 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
 
     const upgrade = migrate(store);
 
-    expect(upgrade.applied).toStrictEqual([7, 8, 9]);
+    expect(upgrade.applied).toStrictEqual([7, 8, 9, 10, 11]);
     expect(upgrade.alreadyApplied).toStrictEqual([1, 2, 3, 4, 5, 6]);
-    expect(upgrade.currentVersion).toBe(9);
+    expect(upgrade.currentVersion).toBe(11);
     expect(() => verifySchema(store)).not.toThrow();
 
     const raw = allRows<{ security_mode: string; version: number; epoch: number }>(
@@ -136,7 +136,7 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
     const store = openStore({ file: dbPathIn(dir) });
     stores.push(store);
 
-    expect(migrate(store, { dir: migrationsDir }).currentVersion).toBe(9);
+    expect(migrate(store, { dir: migrationsDir }).currentVersion).toBe(11);
     appendFileSync(join(migrationsDir, '0008_memory_graph.sql'), '\n-- tampered\n', 'utf8');
 
     expect(errorCode(() => migrate(store, { dir: migrationsDir }))).toBe(
@@ -145,7 +145,7 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
     const count = allRows<{ n: number }>(
       databaseOf(store).prepare('SELECT count(*) AS n FROM schema_migrations'),
     )[0];
-    expect(count?.n).toBe(9);
+    expect(count?.n).toBe(11);
   });
 
   it('rejects a duplicate migration version', () => {
@@ -165,7 +165,7 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
     const without7 = all.filter((migration) => migration.version !== 7);
 
     expect(migrate(store, { migrations: without7 }).applied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 8, 9,
+      1, 2, 3, 4, 5, 6, 8, 9, 10, 11,
     ]);
     expect(errorCode(() => migrate(store))).toBe('migration_out_of_order');
   });
@@ -203,7 +203,7 @@ describe('SH-013 E2 migrations (0001→0009)', () => {
     stores.push(store);
 
     expect(migrate(store, { dir: migrationsDir }).applied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     appendFileSync(join(migrationsDir, '0009_factual_records.sql'), '\n-- tampered\n', 'utf8');
 

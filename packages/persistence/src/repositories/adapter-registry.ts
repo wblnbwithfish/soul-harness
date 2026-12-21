@@ -9,9 +9,11 @@
 
 import {
   isAdapterId,
+  isCapabilityScope,
   isPersonaId,
   isSourceId,
   type AdapterId,
+  type CapabilityScope,
   type PersonaId,
   type SourceId,
 } from '@soul-harness/contracts';
@@ -33,6 +35,7 @@ export interface AdapterRegistryRecord {
   readonly status: AdapterRegistryStatus;
   readonly sources: readonly SourceId[];
   readonly personaIds: readonly PersonaId[];
+  readonly scopes: readonly CapabilityScope[];
   readonly capabilityId: string;
   readonly capabilityHash: string;
   readonly createdAt: number;
@@ -49,6 +52,8 @@ export interface InsertAdapterRegistryInput {
   readonly adapterId: AdapterId;
   readonly sources: readonly SourceId[];
   readonly personaIds: readonly PersonaId[];
+  /** E4 capability scopes; omitted means `[]` (stimulus-only adapter). */
+  readonly scopes?: readonly CapabilityScope[];
   readonly capabilityId: string;
   readonly capabilityHash: string;
   readonly createdAt: number;
@@ -131,6 +136,50 @@ function assertScope(input: {
   }
 }
 
+function normalizeScopes(
+  scopes: readonly CapabilityScope[] | undefined,
+  personaIds: readonly PersonaId[],
+): readonly CapabilityScope[] {
+  if (scopes === undefined) {
+    return [];
+  }
+  if (!Array.isArray(scopes)) {
+    invalid('scopes', 'must be an array');
+  }
+  const seen = new Set<string>();
+  for (const scope of scopes) {
+    if (!isCapabilityScope(scope)) {
+      invalid('scopes', 'must contain only controlled CapabilityScope values');
+    }
+    if (seen.has(scope)) invalid('scopes', 'must not contain duplicates');
+    seen.add(scope);
+  }
+  if (scopes.length > 0 && personaIds.length !== 1) {
+    invalid('personaIds', 'must contain exactly one personaId when capability scopes are granted');
+  }
+  return scopes;
+}
+
+function parseScopesJson(value: unknown): readonly CapabilityScope[] {
+  if (typeof value !== 'string') invalid('scopes', 'must be stored as JSON text');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    invalid('scopes', 'must be valid JSON');
+  }
+  if (!Array.isArray(parsed)) invalid('scopes', 'must be an array');
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== 'string' || !isCapabilityScope(item)) {
+      invalid('scopes', 'contains an invalid capability scope');
+    }
+    if (seen.has(item)) invalid('scopes', 'must not contain duplicates');
+    seen.add(item);
+  }
+  return parsed as readonly CapabilityScope[];
+}
+
 function mapRow(row: Record<string, unknown>): AdapterRegistryRecord {
   const sources = parseScopeJson(row['sources_json'], 'sources');
   const personaIds = parseScopeJson(row['persona_ids_json'], 'personaIds');
@@ -147,6 +196,7 @@ function mapRow(row: Record<string, unknown>): AdapterRegistryRecord {
     status: String(row['status']) as AdapterRegistryStatus,
     sources: sources.map((value) => value as SourceId),
     personaIds: personaIds.map((value) => value as PersonaId),
+    scopes: parseScopesJson(row['scopes_json']),
     capabilityId: String(row['capability_id']),
     capabilityHash: String(row['capability_hash']),
     createdAt: Number(row['created_at']),
@@ -192,6 +242,7 @@ export function createAdapterRegistryRepository(store: Store): AdapterRegistryRe
     insert(input) {
       if (!isAdapterId(input.adapterId)) invalid('adapterId', 'must be a valid AdapterId');
       assertScope(input);
+      const scopes = normalizeScopes(input.scopes, input.personaIds);
       assertCapabilityId(input.capabilityId);
       assertCapabilityHash(input.capabilityHash);
       assertSafeInt(input.createdAt, 'createdAt');
@@ -200,14 +251,15 @@ export function createAdapterRegistryRepository(store: Store): AdapterRegistryRe
       withWrite(store, (tx) => {
         tx.prepare(
           `INSERT INTO adapter_registry
-             (adapter_id, status, sources_json, persona_ids_json, capability_id, capability_hash,
+             (adapter_id, status, sources_json, persona_ids_json, scopes_json, capability_id, capability_hash,
               created_at, expires_at, rotated_at, revoked_at, version,
               previous_capability_id, previous_capability_hash, previous_expires_at)
-           VALUES (?, 'active', ?, ?, ?, ?, ?, ?, NULL, NULL, 1, NULL, NULL, NULL)`,
+           VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, NULL, NULL, NULL)`,
         ).run(
           input.adapterId,
           JSON.stringify(input.sources),
           JSON.stringify(input.personaIds),
+          JSON.stringify(scopes),
           input.capabilityId,
           input.capabilityHash,
           input.createdAt,
