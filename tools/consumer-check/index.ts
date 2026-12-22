@@ -19,6 +19,7 @@ import {
   STIMULUS_INPUT_VERSION,
   isMemoryNodeId,
   isPersonaId,
+  type ActiveMemorySet,
   type AdapterId,
   type AdapterEventRef,
   type ArchiveAppendResponse,
@@ -28,12 +29,29 @@ import {
   type FactualGateResponse,
   type FactualRecordId,
   type MemoryEncodeProposal,
+  type MemoryNodeId,
+  type MemoryReadRequest,
+  type MemoryReadResponse,
+  type PersonaEpoch,
   type RenderedMemoryView,
   type PersonaId,
   type RequestNonce,
   type SourceId,
   type StimulusInputV1,
 } from '@soul-harness/contracts';
+import {
+  ACTIVATION_DEFAULTS,
+  ACTIVATION_ERROR_CODES,
+  ActivationError,
+  activationHubFactor,
+  createActivationEngine,
+  stepActivation,
+  type ActivationEngine,
+  type ActivationGraphSnapshot,
+  type ActivationParams,
+  type ActivationResult,
+  type ActivationStepInput,
+} from '@soul-harness/activation';
 import {
   CHECKPOINT_SCHEMA,
   CHECKPOINT_VERSION,
@@ -62,19 +80,26 @@ import {
   MEMORY_KEY_DOMAINS,
   MemoryGraphError,
   buildAad,
+  createDeterministicEmbeddingProvider,
+  createInMemoryVectorIndexFactory,
   createMemoryGraphService,
   createMemoryKeyProvider,
+  createVolatileVectorIndexCache,
   decrypt,
   encrypt,
   isMemoryGraphError,
   openLexicalIndexSession,
+  openVectorIndexSession,
   type AeadContext,
+  type EmbeddingProvider,
   type KeyProvider,
   type LexicalIndexSession,
   type MemoryGraphErrorCode,
   type MemoryGraphService,
   type MemoryKeyDomain,
   type VectorIndexFactory,
+  type VectorIndexSession,
+  type VolatileVectorIndexCache,
 } from '@soul-harness/memory-graph';
 import {
   COMPLETE_RECORD_NOTICE,
@@ -94,12 +119,16 @@ import {
   allocateMemoryNodeId,
   allocatePersonaId,
   allocateSessionId,
+  createMemoryReadService,
   createPersonaLifecycle,
   createScheduler,
   createStimulusIngress,
   recoverRuntime,
+  type MemoryReadService,
+  type MemoryReadServiceOptions,
   type PersonaLifecycle,
   type PersonaSnapshot,
+  type ReadMemoryInput,
   type RecoverRuntimeOptions,
   type RecoveryPolicy,
   type RecoveryReport,
@@ -416,8 +445,15 @@ export const consumerLexicalSession: LexicalIndexSession = openLexicalIndexSessi
   consumerMemoryService,
   { personaId },
 );
-// @ts-expect-error E3 ships vector index types only, no implementation factory
-export const consumerVectorFactory: VectorIndexFactory = null;
+export const consumerVectorFactory: VectorIndexFactory = createInMemoryVectorIndexFactory();
+export const consumerEmbeddingProvider: EmbeddingProvider = createDeterministicEmbeddingProvider();
+export const consumerVectorSession = (): VectorIndexSession =>
+  openVectorIndexSession(consumerMemoryService, {
+    personaId,
+    embeddingProvider: consumerEmbeddingProvider,
+    dimension: consumerEmbeddingProvider.dimension,
+  });
+export const consumerVectorCache: VolatileVectorIndexCache = createVolatileVectorIndexCache();
 export const consumerMemoryErrorIsError: boolean = isMemoryGraphError(
   new MemoryGraphError('memory_decrypt_failed'),
 );
@@ -469,3 +505,73 @@ export const consumerFactualSwitch: SecurityModeSwitchResult = consumerFactualSe
   disposition: 'new_records_only',
   noticeVersion: COMPLETE_RECORD_NOTICE_VERSION,
 });
+
+// --- SH-013 E6 contracts / activation / read-service consumer boundary ------
+
+const consumerPersonaEpoch = 1 as PersonaEpoch;
+export const consumerSeedNode: MemoryNodeId = 'mem_01JQ8Z3K5M7P9R2T4V6X8ZA001' as MemoryNodeId;
+export const consumerReadRequest: MemoryReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  limit: 20,
+  seedNodeIds: [consumerSeedNode],
+};
+export const consumerReadRequestBare: MemoryReadRequest = { personaId: CONSUMER_PERSONA };
+export const consumerBadReadSeed: MemoryReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  // @ts-expect-error a PersonaId is not a MemoryNodeId seed
+  seedNodeIds: [CONSUMER_PERSONA],
+};
+export const consumerActiveSet: ActiveMemorySet = {
+  personaId: CONSUMER_PERSONA,
+  baseEpoch: consumerPersonaEpoch,
+  nodes: [],
+  edges: [],
+  fragments: [],
+};
+export const consumerBadActiveSetEpoch: ActiveMemorySet = {
+  ...consumerActiveSet,
+  // @ts-expect-error ActiveMemorySet.baseEpoch is PersonaEpoch, not node ContentEpoch
+  baseEpoch: 1 as ContentEpoch,
+};
+export const consumerReadResponse: MemoryReadResponse = {
+  baseVersion: 0,
+  activeSet: consumerActiveSet,
+};
+
+export const consumerActivationDefaults: ActivationParams = ACTIVATION_DEFAULTS;
+export const consumerActivationErrors: readonly string[] = ACTIVATION_ERROR_CODES;
+export const consumerActivationHubFactor: number = activationHubFactor(16, 8);
+export const consumerActivationSnapshot: ActivationGraphSnapshot = {
+  personaId,
+  nodes: [],
+  edges: [],
+};
+export const consumerActivationInput: ActivationStepInput = {
+  personaId,
+  baseEpoch: consumerPersonaEpoch,
+  now: 0,
+  dtMs: 0,
+  seeds: [],
+  graph: consumerActivationSnapshot,
+};
+export const consumerActivationResult: ActivationResult = stepActivation(consumerActivationInput);
+export const consumerActivationEngine: ActivationEngine = createActivationEngine();
+export const consumerActivationClosedError: ActivationError = new ActivationError(
+  'activation_state_closed',
+);
+
+export const consumerReadServiceOptions: MemoryReadServiceOptions = {
+  store,
+  memoryGraph: consumerMemoryService,
+  logger: consumerLogger,
+  now: () => 0,
+};
+export const consumerReadService: MemoryReadService = createMemoryReadService(
+  consumerReadServiceOptions,
+);
+export const consumerReadInput: ReadMemoryInput = {
+  body: consumerReadRequest,
+  boundPersonaId: CONSUMER_PERSONA,
+};
+// @ts-expect-error memoryGraph is required for the read service
+export const consumerReadServiceWithoutGraph = createMemoryReadService({ store });

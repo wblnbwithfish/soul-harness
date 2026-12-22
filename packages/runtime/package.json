@@ -38,6 +38,7 @@
     "check": "tsc -p tsconfig.json --noEmit && vitest run"
   },
   "dependencies": {
+    "@soul-harness/activation": "workspace:*",
     "@soul-harness/contracts": "workspace:*",
     "@soul-harness/memory-graph": "workspace:*",
     "@soul-harness/persistence": "workspace:*",

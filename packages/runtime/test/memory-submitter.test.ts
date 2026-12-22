@@ -15,6 +15,7 @@ import {
   migrate,
   openStore,
   withRead,
+  withWrite,
   type Store,
 } from '@soul-harness/persistence';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -309,6 +310,27 @@ describe('E5 memory submitter (real SQLite)', () => {
     const logs = JSON.stringify(fixture.logs);
     expect(logs).not.toContain(CANARY);
     expect(dumpAllFiles(fixture.dir)).not.toContain(CANARY);
+  });
+
+  it('DP1 C-Fix: new node contentEpoch starts at 1 even when the persona forgetting epoch is higher', () => {
+    const fixture = openFixture();
+    seedPersona(fixture);
+    withWrite(fixture.store, (tx) => {
+      tx.prepare('UPDATE personas SET epoch = 2 WHERE id = ?').run(PERSONA);
+    });
+    seedAcceptedEvent(fixture);
+    const submitter = submitterFor(fixture);
+
+    const result = submitter.submitProposal({
+      proposal: proposal(PERSONA, EVENT, { baseEpoch: 2 }),
+      boundPersonaId: PERSONA,
+    });
+    expect(result.status).toBe('committed');
+    const repos = createRepositories(fixture.store);
+    expect(repos.personas.getById(PERSONA)?.epoch).toBe(2);
+    for (const nodeId of result.nodeIds) {
+      expect(repos.memoryNodes.getById(PERSONA, nodeId)?.contentEpoch).toBe(1);
+    }
   });
 
   it('T1 idempotency: same event returns duplicate without new rows; same event another persona is independent', () => {

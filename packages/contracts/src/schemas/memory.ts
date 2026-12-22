@@ -171,7 +171,16 @@ export const memoryReadRequestSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['personaId'],
-  properties: { personaId, limit: { type: 'integer', minimum: 1, maximum: 128 } },
+  properties: {
+    personaId,
+    limit: { type: 'integer', minimum: 1, maximum: 128 },
+    seedNodeIds: {
+      type: 'array',
+      maxItems: 20,
+      uniqueItems: true,
+      items: nodeId,
+    },
+  },
 } as const satisfies JsonSchema;
 
 export const memoryReadResponseSchema = {

@@ -66,7 +66,7 @@ function captureError(run: () => unknown): Error {
 }
 
 describe('package surface and boundary', () => {
-  it('exports no internal helpers, repositories, cache or Archive surface', () => {
+  it('exports no internal helpers, repositories, plaintext cache or Archive surface', () => {
     const exported = new Set(Object.keys(api));
     expect(exported.has('createMemoryGraphService')).toBe(true);
     expect(exported.has('createMemoryKeyProvider')).toBe(true);
@@ -92,10 +92,13 @@ describe('package surface and boundary', () => {
     }
     for (const name of exported) {
       expect(name.toLowerCase()).not.toContain('archive');
-      expect(name.toLowerCase()).not.toContain('cache');
+      if (name.toLowerCase().includes('cache')) {
+        // SH-013 E6 DP3-A deliberately ships only this volatile, non-persistent cache surface.
+        expect(name).toBe('createVolatileVectorIndexCache');
+      }
     }
     expect((api.MEMORY_KEY_DOMAINS as readonly string[]).includes('archive')).toBe(false);
-    expect(exported.has('openVectorIndexSession')).toBe(false);
+    expect(exported.has('openVectorIndexSession')).toBe(true);
   });
 
   it('publishes only the root entry point and only workspace dependencies', () => {

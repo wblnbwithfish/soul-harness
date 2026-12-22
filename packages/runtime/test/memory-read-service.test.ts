@@ -1,0 +1,477 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Ajv } from 'ajv';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  EPHEMERAL_KEYWORD,
+  memoryReadResponseSchema,
+  type MemoryEdgeId,
+  type MemoryFragmentId,
+  type MemoryNodeId,
+  type PersonaId,
+} from '@soul-harness/contracts';
+import {
+  createMemoryGraphService,
+  createMemoryKeyProvider,
+  type KeyProvider,
+  type MemoryGraphService,
+} from '@soul-harness/memory-graph';
+import {
+  createRepositories,
+  migrate,
+  openStore,
+  withRead,
+  withWrite,
+  type Store,
+} from '@soul-harness/persistence';
+
+import {
+  createMemoryReadService,
+  isMemoryReadError,
+  type MemoryReadService,
+} from '../src/index.js';
+
+const BODY = '01JQ8Z3K5M7P9R2T4V6X8Z';
+const PERSONA = `psn_${BODY}P001` as PersonaId;
+const OTHER_PERSONA = `psn_${BODY}P002` as PersonaId;
+const NODE_1 = `mem_${BODY}A001` as MemoryNodeId;
+const NODE_2 = `mem_${BODY}A002` as MemoryNodeId;
+const NODE_3 = `mem_${BODY}A003` as MemoryNodeId;
+const NODE_B = `mem_${BODY}B001` as MemoryNodeId;
+const FRAG_1 = `frg_${BODY}F001` as MemoryFragmentId;
+const FRAG_2 = `frg_${BODY}F002` as MemoryFragmentId;
+const FRAG_3 = `frg_${BODY}F003` as MemoryFragmentId;
+const EDGE_1 = `edg_${BODY}E001` as MemoryEdgeId;
+const EDGE_2 = `edg_${BODY}E002` as MemoryEdgeId;
+const KEY_1 = 'subjective:key-00000001';
+const KEY_2 = 'subjective:key-00000002';
+const CANARY_1 = 'CANARYREADSERVICEONE';
+const CANARY_2 = 'CANARYREADSERVICETWO';
+const CANARY_3 = 'CANARYREADSERVICETHREE';
+
+const ajv = new Ajv({ allErrors: false, strict: true });
+ajv.addKeyword(EPHEMERAL_KEYWORD as unknown as Parameters<Ajv['addKeyword']>[0]);
+const validateResponse = ajv.compile(
+  memoryReadResponseSchema as unknown as Record<string, unknown>,
+);
+
+interface LogEntry {
+  readonly level: string;
+  readonly event: string;
+  readonly fields: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+interface Fixture {
+  readonly dir: string;
+  readonly store: Store;
+  readonly service: MemoryGraphService;
+  readonly keyProvider: KeyProvider;
+  readonly readService: MemoryReadService;
+  readonly logs: LogEntry[];
+  readonly close: () => void;
+}
+
+function createFixture(options: { maxResponseBytes?: number } = {}): Fixture {
+  const dir = mkdtempSync(join(tmpdir(), 'sh-memread-'));
+  const store = openStore({ file: join(dir, 'soul.db') });
+  migrate(store);
+  const repos = createRepositories(store);
+  const now = 1_800_000_000_000;
+  repos.personas.insert({
+    id: PERSONA,
+    displayName: 'Persona A',
+    state: 'RUNNING',
+    createdAt: now,
+    updatedAt: now,
+  });
+  repos.personas.insert({
+    id: OTHER_PERSONA,
+    displayName: 'Persona B',
+    state: 'RUNNING',
+    createdAt: now,
+    updatedAt: now,
+  });
+  const keyProvider = createMemoryKeyProvider([
+    { personaId: PERSONA, domain: 'subjective', keyPointer: KEY_1, key: randomBytes(32) },
+    { personaId: PERSONA, domain: 'subjective', keyPointer: KEY_2, key: randomBytes(32) },
+    { personaId: OTHER_PERSONA, domain: 'subjective', keyPointer: KEY_1, key: randomBytes(32) },
+  ]);
+  const service = createMemoryGraphService({ store, keyProvider, now: () => now });
+  const baseNode = {
+    personaId: PERSONA,
+    kind: 'Experience' as const,
+    vividness: 0.5,
+    accessibility: 0.4,
+    stability: 0.6,
+    salience: 0.7,
+    subjectiveConfidence: 0.8,
+  };
+  service.createNode({ id: NODE_1, ...baseNode });
+  service.createNode({ id: NODE_2, ...baseNode });
+  service.createNode({ id: NODE_3, ...baseNode });
+  service.createNode({ id: NODE_B, ...baseNode, personaId: OTHER_PERSONA });
+  service.createFragment({
+    id: FRAG_1,
+    personaId: PERSONA,
+    nodeId: NODE_1,
+    ordinal: 0,
+    content: { text: `alpha ${CANARY_1}`, keyPointer: KEY_1 },
+  });
+  service.createFragment({
+    id: FRAG_2,
+    personaId: PERSONA,
+    nodeId: NODE_2,
+    ordinal: 0,
+    content: { text: `beta ${CANARY_2}`, keyPointer: KEY_2 },
+  });
+  service.createFragment({
+    id: FRAG_3,
+    personaId: PERSONA,
+    nodeId: NODE_3,
+    ordinal: 0,
+    content: { text: `gamma ${CANARY_3}`, keyPointer: KEY_1 },
+  });
+  service.createEdge({
+    id: EDGE_1,
+    personaId: PERSONA,
+    srcId: NODE_1,
+    dstId: NODE_2,
+    relation: 'Episodic',
+    weight: 1,
+    gain: 1,
+    decay: 0,
+    confidence: 1,
+    directional: true,
+  });
+  service.createEdge({
+    id: EDGE_2,
+    personaId: PERSONA,
+    srcId: NODE_2,
+    dstId: NODE_3,
+    relation: 'Episodic',
+    weight: 1,
+    gain: 1,
+    decay: 0,
+    confidence: 1,
+    directional: true,
+  });
+  const logs: LogEntry[] = [];
+  const logger = {
+    debug: (event: string, fields: LogEntry['fields']) =>
+      logs.push({ level: 'debug', event, fields }),
+    info: (event: string, fields: LogEntry['fields']) =>
+      logs.push({ level: 'info', event, fields }),
+    warn: (event: string, fields: LogEntry['fields']) =>
+      logs.push({ level: 'warn', event, fields }),
+    error: (event: string, fields: LogEntry['fields']) =>
+      logs.push({ level: 'error', event, fields }),
+  };
+  const readService = createMemoryReadService({
+    store,
+    memoryGraph: service,
+    logger,
+    now: () => now,
+    ...(options.maxResponseBytes === undefined
+      ? {}
+      : { maxResponseBytes: options.maxResponseBytes }),
+  });
+  return {
+    dir,
+    store,
+    service,
+    keyProvider,
+    readService,
+    logs,
+    close: () => {
+      readService.dispose();
+      keyProvider.destroyAll();
+      store.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    },
+  };
+}
+
+let fx: Fixture;
+
+beforeEach(() => {
+  fx = createFixture();
+});
+
+afterEach(() => {
+  fx.close();
+});
+
+function errorCode(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    expect(isMemoryReadError(error)).toBe(true);
+    return (error as { code: string }).code;
+  }
+  throw new Error('expected error');
+}
+
+describe('SH-013 E6 runtime read service', () => {
+  it('returns a schema-valid active subgraph with decrypted fragments only for active nodes', () => {
+    const response = fx.readService.read({
+      body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(response)).toBe(true);
+    expect(response.baseVersion).toBe(0);
+    expect(response.activeSet.personaId).toBe(PERSONA);
+    expect(response.activeSet.baseEpoch).toBe(1);
+    expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+    expect(response.activeSet.nodes.map((node) => node.activation)).toEqual([1, 0.5, 0.25]);
+    expect(response.activeSet.edges.map((edge) => edge.edgeId)).toEqual([EDGE_1, EDGE_2]);
+    expect(response.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([
+      FRAG_1,
+      FRAG_2,
+      FRAG_3,
+    ]);
+    expect(response.activeSet.fragments.map((fragment) => fragment.text)).toEqual([
+      `alpha ${CANARY_1}`,
+      `beta ${CANARY_2}`,
+      `gamma ${CANARY_3}`,
+    ]);
+    expect(Object.keys(response.activeSet.nodes[0] ?? {}).sort()).toEqual([
+      'activation',
+      'emotionJson',
+      'kind',
+      'nodeId',
+      'sourceImpression',
+      'subjectiveTime',
+    ]);
+    expect(Object.keys(response.activeSet.edges[0] ?? {}).sort()).toEqual([
+      'activation',
+      'dstId',
+      'edgeId',
+      'relation',
+      'srcId',
+    ]);
+    expect(Object.keys(response.activeSet.fragments[0] ?? {}).sort()).toEqual([
+      'fragmentId',
+      'nodeId',
+      'ordinal',
+      'text',
+    ]);
+    expect(JSON.stringify(response)).not.toContain('key-000000');
+
+    // EphemeralText is per-read, not a consumed shared cache: a second read works.
+    const second = fx.readService.read({
+      body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+      boundPersonaId: PERSONA,
+    });
+    expect(second).toEqual(response);
+
+    // Logs contain metadata only, never fragment plaintext or canaries.
+    const logText = JSON.stringify(fx.logs);
+    expect(logText).not.toContain(CANARY_1);
+    expect(logText).not.toContain(CANARY_2);
+    expect(logText).not.toContain('alpha');
+    expect(logText).not.toContain(KEY_1);
+    expect(fx.logs.some((entry) => entry.event === 'memory_read_completed')).toBe(true);
+  });
+
+  it('validates request schema, persona binding and returns empty active set without seeds or valid seeds', () => {
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: PERSONA, extra: true },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('schema_invalid');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: PERSONA, limit: 129 },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('schema_invalid');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: PERSONA, seedNodeIds: [NODE_1, NODE_1] },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('schema_invalid');
+    expect(
+      errorCode(() =>
+        fx.readService.read({ body: { personaId: PERSONA }, boundPersonaId: OTHER_PERSONA }),
+      ),
+    ).toBe('untrusted_source');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: OTHER_PERSONA },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('untrusted_source');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: `psn_${BODY}X999` },
+          boundPersonaId: `psn_${BODY}X999` as PersonaId,
+        }),
+      ),
+    ).toBe('untrusted_source');
+
+    const noSeeds = fx.readService.read({
+      body: { personaId: PERSONA },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(noSeeds)).toBe(true);
+    expect(noSeeds.activeSet.nodes).toEqual([]);
+    expect(noSeeds.activeSet.edges).toEqual([]);
+    expect(noSeeds.activeSet.fragments).toEqual([]);
+    expect(noSeeds.activeSet.baseEpoch).toBe(1);
+
+    const invalidSeedsOnly = fx.readService.read({
+      body: { personaId: PERSONA, seedNodeIds: [NODE_B, `mem_${BODY}A999`] },
+      boundPersonaId: PERSONA,
+    });
+    expect(invalidSeedsOnly.activeSet.nodes).toEqual([]);
+    expect(invalidSeedsOnly.activeSet.fragments).toEqual([]);
+    expect(JSON.stringify(invalidSeedsOnly)).not.toContain('CANARYREADSERVICETHREE');
+  });
+
+  it('enforces subgraph limit and response byte budget deterministically', () => {
+    const limited = fx.readService.read({
+      body: { personaId: PERSONA, seedNodeIds: [NODE_1], limit: 2 },
+      boundPersonaId: PERSONA,
+    });
+    expect(limited.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2]);
+    expect(limited.activeSet.edges.map((edge) => edge.edgeId)).toEqual([EDGE_1]);
+    expect(limited.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([
+      FRAG_1,
+      FRAG_2,
+    ]);
+
+    const small = createFixture({ maxResponseBytes: 12 });
+    try {
+      const response = small.readService.read({
+        body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+        boundPersonaId: PERSONA,
+      });
+      expect(validateResponse(response)).toBe(true);
+      expect(response.activeSet.fragments).toEqual([]);
+      expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+    } finally {
+      small.close();
+    }
+  });
+
+  it('repeated reads never write authoritative memory/activation tables or files', () => {
+    const repos = createRepositories(fx.store);
+    const before = {
+      nodes: repos.memoryNodes.listPageByPersona({ personaId: PERSONA, limit: 500 }).length,
+      fragments: repos.memoryFragments.listByNode(PERSONA, NODE_1, 500).length,
+      edges: repos.memoryEdges.listPageByPersona({ personaId: PERSONA, limit: 500 }).length,
+      personas: repos.personas.getById(PERSONA)?.version,
+    };
+    for (let i = 0; i < 100; i += 1) {
+      fx.readService.read({
+        body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+        boundPersonaId: PERSONA,
+      });
+    }
+    expect(repos.memoryNodes.listPageByPersona({ personaId: PERSONA, limit: 500 }).length).toBe(
+      before.nodes,
+    );
+    expect(repos.memoryFragments.listByNode(PERSONA, NODE_1, 500).length).toBe(before.fragments);
+    expect(repos.memoryEdges.listPageByPersona({ personaId: PERSONA, limit: 500 }).length).toBe(
+      before.edges,
+    );
+    expect(repos.personas.getById(PERSONA)?.version).toBe(before.personas);
+    const activationRows = withRead(fx.store, (db) =>
+      db.prepare('SELECT COUNT(*) AS count FROM activation_states').get(),
+    ) as { count: number } | undefined;
+    expect(activationRows?.count ?? 0).toBe(0);
+    const taskRows = withRead(fx.store, (db) =>
+      db.prepare('SELECT COUNT(*) AS count FROM tasks').get(),
+    ) as { count: number } | undefined;
+    expect(taskRows?.count ?? 0).toBe(0);
+  });
+
+  it('discards stale epoch plaintext and retries bounded on version-only change', () => {
+    const repos = createRepositories(fx.store);
+    let bumpEpochOnce = true;
+    let bumpVersionOnce = true;
+    const wrapped = new Proxy(fx.service, {
+      get(target, property, receiver) {
+        if (property === 'listEdges') {
+          return (...args: Parameters<MemoryGraphService['listEdges']>) => {
+            const result = target.listEdges(...args);
+            if (bumpEpochOnce) {
+              bumpEpochOnce = false;
+              withWrite(fx.store, (tx) => {
+                tx.prepare('UPDATE personas SET epoch = 2, version = version + 1 WHERE id = ?').run(
+                  PERSONA,
+                );
+              });
+            }
+            return result;
+          };
+        }
+        if (property === 'listNodes') {
+          return (...args: Parameters<MemoryGraphService['listNodes']>) => {
+            const result = target.listNodes(...args);
+            if (bumpVersionOnce) {
+              bumpVersionOnce = false;
+              withWrite(fx.store, (tx) => {
+                tx.prepare('UPDATE personas SET version = version + 1 WHERE id = ?').run(PERSONA);
+              });
+            }
+            return result;
+          };
+        }
+        const value: unknown = Reflect.get(target, property, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const service = createMemoryReadService({ store: fx.store, memoryGraph: wrapped });
+    try {
+      const response = service.read({
+        body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+        boundPersonaId: PERSONA,
+      });
+      expect(response).toMatchObject({
+        baseVersion: 2,
+        activeSet: { personaId: PERSONA, baseEpoch: 2, nodes: [], edges: [], fragments: [] },
+      });
+      expect(JSON.stringify(response)).not.toContain(CANARY_1);
+      expect(repos.personas.getById(PERSONA)?.epoch).toBe(2);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('skips undecryptable fragments without failing or leaking canaries', () => {
+    fx.keyProvider.invalidate({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer: KEY_1,
+    });
+    const response = fx.readService.read({
+      body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(response)).toBe(true);
+    // NODE_1 and NODE_3 use KEY_1 (invalidated); only FRAG_2 with KEY_2 decrypts.
+    expect(response.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([FRAG_2]);
+    expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+    expect(JSON.stringify(response)).not.toContain(CANARY_1);
+    expect(JSON.stringify(response)).not.toContain(CANARY_3);
+    const skipped = fx.logs.filter((entry) => entry.event === 'memory_read_fragment_skipped');
+    expect(skipped.length).toBeGreaterThan(0);
+    expect(JSON.stringify(fx.logs)).not.toContain(CANARY_2);
+    expect(JSON.stringify(fx.logs)).not.toContain('beta');
+  });
+});

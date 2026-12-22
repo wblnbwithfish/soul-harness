@@ -52,6 +52,7 @@ import {
   registerMemoryProposeRoutes,
   type MemoryProposeRouteServices,
 } from './routes/memory-propose.js';
+import { registerMemoryReadRoutes, type MemoryReadRouteServices } from './routes/memory-read.js';
 import { registerSecurityModeRoutes, type SecurityModeServices } from './routes/security-mode.js';
 
 export type LocalApiState = 'assembled' | 'running' | 'draining' | 'stopped' | 'failed';
@@ -86,6 +87,8 @@ export interface LocalApiServerOptions {
   readonly factualGate?: FactualGateRouteServices;
   /** E5 external memory proposal submission (per-adapter capability). */
   readonly memoryPropose?: MemoryProposeRouteServices;
+  /** E6 read-only subjective memory API (per-adapter capability). */
+  readonly memoryRead?: MemoryReadRouteServices;
   /** E4 security_mode management routes (management Bearer). */
   readonly securityModes?: SecurityModeServices;
 }
@@ -94,6 +97,7 @@ export interface LocalApiServerOptions {
 const CAPABILITY_POST_ROUTES: ReadonlySet<string> = new Set([
   '/v1/factual/gate',
   '/v1/memory/propose',
+  '/v1/memory/read',
 ]);
 
 interface ServerRuntime {
@@ -192,6 +196,9 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
   if (options.memoryPropose !== undefined) {
     registerMemoryProposeRoutes(app, options.memoryPropose);
   }
+  if (options.memoryRead !== undefined) {
+    registerMemoryReadRoutes(app, options.memoryRead);
+  }
   if (options.securityModes !== undefined) {
     registerSecurityModeRoutes(app, options.securityModes);
   }
@@ -243,7 +250,9 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
     const path = request.url.split('?', 1)[0] ?? '';
     if (
       request.method === 'POST' &&
-      (path === '/v1/factual/gate' || path === '/v1/memory/propose') &&
+      (path === '/v1/factual/gate' ||
+        path === '/v1/memory/propose' ||
+        path === '/v1/memory/read') &&
       !(error instanceof ApiError)
     ) {
       const status = (error as { statusCode?: unknown }).statusCode;

@@ -13,11 +13,20 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ArchiveAppendResponse } from '../src/archive/ipc.js';
-import type { ArchiveRef, EventId, FactualRecordId, PersonaId } from '../src/ids/types.js';
+import type {
+  ArchiveRef,
+  EventId,
+  FactualRecordId,
+  MemoryNodeId,
+  PersonaId,
+} from '../src/ids/types.js';
 import type { FactualGateResponse } from '../src/factual/types.js';
 import type {
+  ActiveMemorySet,
   ContentEpoch,
   MemoryEncodeProposal,
+  MemoryReadRequest,
+  PersonaEpoch,
   RenderedMemoryView,
   StateVersion,
 } from '../src/memory/types.js';
@@ -130,3 +139,30 @@ const renderedWithExtra: RenderedMemoryView = { ...legalRendered, extra: true };
 // @ts-expect-error ContentEpoch and StateVersion are distinct brands
 const crossVersion: ContentEpoch = 0 as StateVersion;
 void crossVersion;
+
+const legalReadRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  limit: 20,
+  seedNodeIds: ['mem_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as MemoryNodeId],
+};
+void legalReadRequest;
+
+const badSeedRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  // @ts-expect-error seedNodeIds only accepts MemoryNodeId, not PersonaId
+  seedNodeIds: [MEMORY_PERSONA],
+};
+void badSeedRequest;
+
+const legalActiveSet: ActiveMemorySet = {
+  personaId: MEMORY_PERSONA,
+  baseEpoch: 1 as PersonaEpoch,
+  nodes: [],
+  edges: [],
+  fragments: [],
+};
+void legalActiveSet;
+
+// @ts-expect-error PersonaEpoch and ContentEpoch are distinct brands
+const crossEpoch: ContentEpoch = 1 as PersonaEpoch;
+void crossEpoch;

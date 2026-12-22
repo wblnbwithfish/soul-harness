@@ -265,6 +265,7 @@ export type {
   ActiveMemorySet,
   ContentEpoch,
   EmotionJson,
+  PersonaEpoch,
   MemoryDraftEdge,
   MemoryDraftNode,
   MemoryEdge,

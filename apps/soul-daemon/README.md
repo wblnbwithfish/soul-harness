@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service，只按显式 `seedNodeIds` 做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -136,6 +136,8 @@ RUNNING/READY → DRAINING → CLOSING → STOPPED
 | `SOUL_FACTUAL_GATE_RATE_BURST` | ❌ | `10` | 1–1000；闸门独立 per-capability 桶容量 |
 | `SOUL_MEMORY_PROPOSE_RATE_PER_SECOND` | ❌ | `5` | 1–1000；SH-013 E5 `POST /v1/memory/propose` 独立 per-capability 桶补充速率 |
 | `SOUL_MEMORY_PROPOSE_RATE_BURST` | ❌ | `10` | 1–1000；`POST /v1/memory/propose` 独立 per-capability 桶容量 |
+| `SOUL_MEMORY_READ_RATE_PER_SECOND` | ❌ | `5` | 1–1000；SH-013 E6 `POST /v1/memory/read` 独立 per-capability 桶补充速率 |
+| `SOUL_MEMORY_READ_RATE_BURST` | ❌ | `10` | 1–1000；`POST /v1/memory/read` 独立 per-capability 桶容量 |
 
 Ingress 配置存在不代表外部输入已接入；Scheduler 并发参数存在不代表有 Handler。
 
@@ -178,8 +180,8 @@ API Token 语义：
 - 只监听 IPv4 loopback；
 - Host 必须是精确的 `127.0.0.1:18700`；
 - Origin 只能是 `http://127.0.0.1:18701`（Studio 预留开发源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
-- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate` 豁免，改由 adapter capability 鉴权；`/v1/factual/gate/` 等变形路径不豁免）；
-- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`），在解密前限流；
+- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
+- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）；
 - JSON body 上限 64 KiB；
 - 错误使用固定信封：
 
@@ -208,11 +210,14 @@ API Token 语义：
 | GET | `/v1/personas/:personaId/security-mode` | Bearer | 读取 `securityMode` 与完整记录告知文案 |
 | POST | `/v1/personas/:personaId/security-mode` | Bearer | 切换 `securityMode`（①→② 需告知版本；②→① 需处置；同模式幂等；audit gap 不失败关闭） |
 | POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
+| POST | `/v1/memory/propose` | Adapter capability (`memory:propose`) | E5 单次记忆编码提案；单 persona 绑定、独立限流；daemon-local 响应 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}` |
+| POST | `/v1/memory/read` | Adapter capability (`memory:read`) | E6 只读主观召回；单 persona 绑定、显式 `seedNodeIds`、独立限流；`Cache-Control: no-store`；`auth_failed`/`untrusted_source`/`schema_invalid`/`rate_limited`/`internal_error` 固定错误面 |
 
 补充事实：
 
 - 非法 Persona ID 在进入 Store/Runtime 前返回 400；合法但不存在的单查保持 404。
-- 不存在 Task 写接口、Archive/Action 接口、远程 shutdown 或配置修改接口；`POST /v1/stimuli`（E3）与 `POST /v1/factual/gate`（E4）只接受 capability，不改变管理路由的 Bearer 要求。
+- 不存在 Task 写接口、Archive/Action 接口、远程 shutdown 或配置修改接口；`POST /v1/stimuli`（E3）、`POST /v1/factual/gate`（E4）、`POST /v1/memory/propose`（E5）与 `POST /v1/memory/read`（E6）只接受 capability，不改变管理路由的 Bearer 要求。管理 Bearer 不能用于这些 capability 路由。
+- `POST /v1/memory/read` 不写权威库、不写激活状态、无新 migration；仅返回活跃子图与一次性解密片段；跨 persona/不存在 seed 静默不采纳；`untrusted_source` 403 为固定防探测面（无 scope、跨 persona、多 persona 绑定统一拒绝）；请求不合法由 contracts schema 固定 `schema_invalid` 400；响应不记录正文/密钥/密文日志。
 - `/v1/factual/gate` 不提供服务级写入端点；请求/响应失败统一返回 contracts `ErrorResponse` 固定码与文案（401 `auth_failed`、400 `schema_invalid`、403 `factual_gate_denied`、429 `rate_limited`、500 `internal_error`），不记录正文、密文、密钥或 capability；审计只落元数据。
 - 闸门 capability 必须含 `factual:gate` 且 `personaIds` 恰为绑定请求的 1 个 persona；无效/无 scope/跨 persona 不写闸门审计。管理切换路由错误仍用本地固定信封（400 `invalid_request` / 404 `not_found` / 409 `conflict` / 500 `internal_error`）。
 - Health 只有最小 live/ready；没有完整健康指标、队列深度、最近提交时间或 health loop/supervisor。
@@ -282,6 +287,7 @@ API Token 语义：
 | `test/factual-e4.test.ts` | 闸门成功/错误契约 schema（ajv）、capability/scope/模式①拒绝、Host/Origin/精确豁免/管理隔离、全局与独立 per-capability 限流、切换路由与审计、adapter scopes 签发 |
 | `test/factual-e4-daemon.test.ts` | 真实 SoulDaemon E2E：模式切换、PersonaView.securityMode、管理签发 scope、闸门读取、②→①后拒绝、/stimuli 回归、数据目录/日志金丝雀=0 |
 | `test/e5-memory-encode.test.ts` | SH-013 E5 真实 SoulDaemon E2E：stimulus→perception→attention→`stimulus.encode`→`POST /v1/memory/propose`→加密落库→Scheduler done、路由 401/403/429 固定错误面、独立 per-capability 限流、TTL 窗口<TTL、幂等 duplicate、迟到的 stale 409、盘/日志金丝雀=0；以及真实 SQLite 的 perception.clearSession 会话清理（缓冲清除、事件 expired(ttl_expired)、queued/paused 任务 cancelled、等待器解除、迟到提案 stale、0 记忆行） |
+| `test/e6-memory-read.test.ts` | SH-013 E6 真实 SoulDaemon E2E：stimulus→E5 propose 写加密节点/边/片段→`POST /v1/memory/read` 返回活跃子图（seed=1、边贡献 0.45）与一次性解密片段、`Cache-Control: no-store`、baseVersion/PersonaEpoch、不写库/不写 activation_states、盘与日志金丝雀=0；以及认证/scope/管理 Bearer 拒绝、单 persona 绑定、跨 persona 隔离、schema 负例、独立 per-capability 限流 429 与固定错误信封 |
 
 进程测试在 `beforeAll` 构建 `dist/` 后运行 `apps/soul-daemon/dist/main.js`，不是 Fastify `inject`。Windows 不能向子进程投递 POSIX SIGTERM，测试使用同进程 `process.emit('SIGTERM')` 路径；这不声称验证了 Windows OS 信号投递。Linux CI 执行同一路径及 POSIX 权限测试。
 
@@ -308,7 +314,7 @@ node apps/soul-daemon/dist/main.js
 | 能力 | 事实 |
 |---|---|
 | 真实任务派发 | SH-013 E5 起 Handler Map 仅含 1 个 `stimulus.encode` 处理器；其它任务 kind 不派发；这不是认知循环 |
-| 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；E5 新增 `POST /v1/memory/propose`（`memory:propose` scope+单 persona 绑定+独立限流）；不新增 Daemon 正文读取契约 |
+| 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；E5 新增 `POST /v1/memory/propose`（`memory:propose` scope+单 persona 绑定+独立限流）；E6 新增只读主观召回 `POST /v1/memory/read`（`memory:read` scope+单 persona 绑定+显式 seed+独立限流）；这不是完整记忆功能或自动召回 |
 | 生产密钥文件 | E4 只接受注入式 `KeyProvider`；生产默认空 provider（失败关闭），文件主密钥/包裹/轮换/备份隔离归 E7/Daemon |
 | 认知循环 | 无主观记忆生成、思维循环、扫描 A/B、检查点编排 |
 | 完整健康指标 | 只有最小 live/ready |
@@ -326,6 +332,15 @@ node apps/soul-daemon/dist/main.js
 - **派生索引刷新显式 no-op（S5）**：不建常驻明文索引。
 - **无生产会话关闭入口（S6）**：`perception.clearSession` + Ingress `closeSession`/`onSessionClosed` 钩子已落地，但当前没有生产 HTTP/生命周期路径自动调用。
 - **幂等无索引 O(N)（DP3 = A）**：逻辑键 `(persona_id, source_event_id)` 预查+事务内复核扫描；无 migration/index；无内容哈希/指纹。
-- **适配器版本来源待 E6（DP7）**：使用提案构造的 `baseVersion/baseEpoch` 与 persona 行双校验；版本来源契约归 E6。
+- **适配器版本来源（DP7）**：E5 使用提案构造的 `baseVersion/baseEpoch` 与 persona 行双校验；E6 已在 contracts 澄清 `ActiveMemorySet.baseEpoch` 为 `PersonaEpoch`（线协议 integer 不变）并在只读 API 返回 `baseVersion`/`baseEpoch`；E5 提案仍沿用既有 base 语义。
 - **响应为 daemon-local interim（S8）**：`POST /v1/memory/propose` 返回 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}`（不回正文、不回密钥/密文）；未改 contracts，偏离 contracts 唯一权威，后续可另立契约批。
 - 只写"编码提交器（提交器侧）已落地"，不写"记忆功能/认知循环/遗忘已完成"。
+
+### SH-013 E6 activation 数值引擎＋只读主观召回 API 诚实限制
+
+- **仅只读主观召回 API**：`POST /v1/memory/read` 只用请求显式 `seedNodeIds` 驱动单次 spreading activation；缺省/空/全无效 seed 返回合法空活跃集。没有默认种子策略、entry policy、自动向量召回、主动遗忘或渲染；`seedNodeIds` 上限 20、唯一、合法节点 ID，格式非法由 contracts schema 返回固定 `schema_invalid`。
+- **固定错误防探测**：未认证/管理 Bearer 统一 401 `auth_failed`；无 scope、跨 persona、多 persona 绑定统一 403 `untrusted_source`（不泄露具体原因）；独立限流 429 `rate_limited`；服务内部异常 500 `internal_error`；响应 `Cache-Control: no-store`。
+- **单 persona 与隔离**：capability `memory:read` 的 `personaIds` 必须恰为 1 个且等于请求 `personaId`；跨 persona seed 不采纳；图快照按绑定 persona 读取；不回显其它 persona 数据。
+- **不写盘/易失**：不写权威记忆表、不写 `activation_states`、不改 persona version/epoch、无新 migration；激活状态只在单次调用内存，向量索引/缓存亦为 `memory-graph` 项目内存易失（不参与 HTTP 读路径）；默认注入式 `KeyProvider` 为空（失败关闭），重启后 E5 密钥不可解（S4，持久密钥归 E7）。
+- **一次性明文**：片段经真实 `memoryGraph.getFragment` 返回 `EphemeralText`，读取一次并 `dispose()`；跳过解密失败，日志不记正文/密钥/密文；生产语义嵌入归 E8，P4/自动认知与遗忘不属 E6。
+- 只写"activation 数值引擎＋只读主观召回 API 已落地"，不写"记忆功能/认知循环/遗忘已完成"。

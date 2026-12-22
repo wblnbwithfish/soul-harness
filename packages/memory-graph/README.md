@@ -1,8 +1,8 @@
 # `@soul-harness/memory-graph` — 记忆图加解密能力（SH-013 E3）
 
 - **地位**：记忆域能力包（[MODULES](../../docs/architecture/MODULES.md) §3：`memory-graph`＝contracts＋persistence 之上的领域能力）。
-- **当前状态**：**记忆图加解密能力已落地（E3）；E4 增补 factual_record AAD 实体与域级密钥失效/注入原语**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话，以及片段级遗忘结构原语。
-- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换实现（E4 归 `factual-record`）、提交器/幂等/编码管线（E5）、activation 引擎/只读 API 路由（E6）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
+- **当前状态**：**记忆图加解密能力已落地（E3）；E4 增补 factual_record AAD 实体与域级密钥失效/注入原语；E6 增补进程内易失向量索引、`EmbeddingProvider` 端口、确定性非语义嵌入基线与易失缓存失效（DP3-A）**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话、进程内向量索引会话/缓存，以及片段级遗忘结构原语。
+- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换实现（E4 归 `factual-record`）、提交器/幂等/编码管线（E5 归 `runtime`）、activation 数值引擎/只读 API 路由（E6 归 `activation` / `runtime` / Daemon；本包只提供向量索引与嵌入端口）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
 
 ## 1. 负责什么 / 不负责什么
 
@@ -11,12 +11,12 @@
 - **D2 AEAD 原语**：AES-256-GCM（`node:crypto`），32 字节内容密钥，12 字节随机 nonce，16 字节 tag；blob 布局 `0x01 || nonce || ciphertext || tag`。AAD 强制绑定规范化上下文 `soul.memory.aead.v1\n<domain>\n<personaId>\n<entity>\n<entityId>\n<field>`（`entity='factual_record'` 时使用固定 E4 前缀 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc`），防止跨 persona/跨行/跨字段/跨域/跨实体密文替换。
 - **D3 KeyProvider**：接口 `resolveKey` / `invalidate` / `invalidateDomain` / `injectKey`（按 `(personaId, domain, keyPointer)` 作用域）＋内存注入实现 `createMemoryKeyProvider(seeds)`。`invalidateDomain` 零化删除该 persona 该域全部既有密钥，并为每个被销毁指针写精确复合键墓碑（旧指针不可复用）；`injectKey` 走同构校验，墓碑命中抛 `memory_key_invalidated`，重复指针拒绝，新指针可用。只支持 `subjective` / `factual` 两个域，**无 Archive 域（R1）**。密钥只来自调用方注入，**不读文件、不读环境变量、不写盘、不进日志**。
 - **D4 加解密服务**：`createMemoryGraphService({ store, keyProvider, now?, randomBytes? })`。节点/片段写入前加密并落 E2 仓储（密文＋指针）；读取时按 persona 作用域取行、解析指针、解密并返回 `EphemeralText`；每次读取重新解密，**无明文缓存层**。边无密文列，只做结构读写。
-- **D5 索引抽象（方案 A）**：`openLexicalIndexSession` 从解密片段在进程内存构建倒排词表，会话关闭即清空；不建表、不写 WAL、不落盘。向量索引仅导出接口类型占位，E3 不实现。
+- **D5 索引抽象（方案 A）**：`openLexicalIndexSession` 从解密片段在进程内存构建倒排词表，会话关闭即清空；不建表、不写 WAL、不落盘。E6（DP3-A）实现进程内易失向量索引：`createInMemoryVectorIndexFactory`、`openVectorIndexSession`、`createDeterministicEmbeddingProvider`、`createVolatileVectorIndexCache`；仅返回片段 ID/分数，不返回正文或向量；不建常驻表、无新 migration、无模型/网络/文件 IO。
 - **D6 来源分组一致性**：`sourceGroup` / `originGroup` 为 `null` 或匹配 `MEMORY_GROUP_ID_PATTERN` 的不透明 token；`causalRootId` 必须为 `mem_` 且同 persona 存在；边端点必须同 persona 存在。分组赋值策略归 E5。
 - **D7 片段级遗忘结构原语**：`forgetFragment` 删除片段行＋失效该行指针对应密钥；`forgetNodeFragments` 分页清空节点全部片段＋失效收集到的指针。**不做**节点/边删除、节点 payload 密钥失效、epoch 提升、墓碑、检查点或恢复流程（E7）。
 - **明确边界**：`deleteNode` / `deleteEdge` 是 E2 仓储的结构删除（不级联、不做遗忘语义、不销毁密钥），**不得用作遗忘路径**（遗忘属 E7，须经 `forgetFragment` / `forgetNodeFragments` 及 E7 事务编排）。
 
-不负责：Daemon 认知装配、闸门/模式切换、提交器/幂等、activation 引擎/记忆 API 路由、遗忘事务、密钥文件主密钥/包裹/轮换/备份隔离、常驻 FTS/向量表、contracts 变更。
+不负责：Daemon 认知装配、闸门/模式切换、提交器/幂等、activation 引擎/记忆 API 路由、遗忘事务、密钥文件主密钥/包裹/轮换/备份隔离、常驻 FTS/向量表、生产语义嵌入模型（E8）、contracts 变更。
 
 ## 2. 依赖与被依赖
 
@@ -50,7 +50,12 @@ createMemoryGraphService({ store, keyProvider, now?, randomBytes? }): MemoryGrap
 // 一次性明文与索引
 EphemeralText // take(): string / dispose(): void / consumed: boolean
 openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
-// 向量索引仅类型：VectorIndexEntry / VectorIndexSession / VectorIndexFactory
+// E6 内存向量索引、确定性嵌入与易失缓存（DP3-A）
+createInMemoryVectorIndexFactory(): VectorIndexFactory
+openVectorIndexSession(service, { personaId, embeddingProvider?, dimension?, budget? }): VectorIndexSession
+createDeterministicEmbeddingProvider({ dimension?, id? }): EmbeddingProvider
+createVolatileVectorIndexCache(): VolatileVectorIndexCache
+// EmbeddingProvider: { id, dimension, embed(text): Float32Array }
 ```
 
 安全元数据视图（`MemoryNodeView` / `MemoryFragmentView` / `MemoryEdgeView`）不暴露 `payloadEnc` / `contentEnc` 原始 BLOB，也不暴露 `keyId` 指针。包内错误统一为 `MemoryGraphError`（`code` 闭集 + 固定文案，不含明文/密钥/密文/底层异常，不挂 `cause`）。
@@ -92,6 +97,15 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 - 命中只返回 `{ fragmentId, nodeId, ordinal, score }`，不复制正文；`close()` 幂等并清空词表/元数据，之后 `search` 抛 `memory_index_session_closed`。
 - 持久化限制：E2 `memoryFragments.listByNode` 单次上限 `MAX_LIST_LIMIT=500`，索引按该上限逐节点读取片段。
 
+### 4.6 易失向量索引与确定性嵌入基线（SH-013 E6 DP3-A）
+
+- **纯内存、不写盘**：`createInMemoryVectorIndexFactory().open({ personaId, dimension, budget? })` 只存在进程内；无 SQLite 表、无 migration、无文件/WAL/网络/日志 IO。`dimension` 范围 1..1024（默认 64），`maxEntries` 默认 5000、最大 100000；超预算抛 `memory_index_budget_exceeded`，关闭后操作抛 `memory_index_session_closed`，非法参数抛 `memory_invalid_argument`。
+- **检索纪律**：`upsert/remove/search/close`；`search` 按 cosine 相似度只返回 `{ fragmentId, score }`，不返回正文、节点 ID 或向量。插入时复制向量；替换/删除/关闭时对持有的 `Float32Array` `fill(0)`。`close()` 幂等并用 `closed` 可观察。
+- **EmbeddingProvider 端口**：`{ id, dimension, embed(text): Float32Array }`。默认 `createDeterministicEmbeddingProvider()` 为 `deterministic-hash-v1`、维度 64：NFKC + lower、token 特征与字符 trigram 的 FNV 签名哈希、L2 归一化。它是**确定性非语义基线**，不加载模型、不联网、不持久化、不写日志；生产语义嵌入归 E8，可注入替换。
+- **真实 SQLite 构建**：`openVectorIndexSession(service, { personaId, ... })` 分页读取该 persona 节点，仅索引 `ACTIVE` / `FADING` 生命周期；逐片段 `getFragment` 解密为一次性 `EphemeralText`，立即嵌入后 `take()/dispose()` 并丢弃明文。密钥不可用/失效/解密失败（`memory_key_not_found` / `memory_key_invalidated` / `memory_key_invalid` / `memory_decrypt_failed` / `memory_key_scope_mismatch`）跳过该片段并继续，不将明文或错误底层信息写入索引/缓存。
+- **易失缓存失效**：`createVolatileVectorIndexCache()` 按 persona 保存会话；`refresh({ service, personaId, baseEpoch, ... })` 读取图指纹（`baseEpoch` + 节点 `nodeId/contentEpoch/lifecycle` + 片段 `fragmentId@ordinal`，**不含正文**）；指纹未变复用会话，变化则关闭旧会话并重建。支持 `invalidatePersona` / `invalidateNode` / `invalidateFragment`（关闭相关会话，后续 refresh 重建）与 `close()`。
+- **边界**：向量缓存/索引不参与 E6 `POST /v1/memory/read` 的默认读路径——读 API 只按请求显式 `seedNodeIds` 做激活图传播，不自动向量召回；向量检索入口供后续 E8/上层按需使用。缓存是进程内易失状态，重启即空，不改变权威库。
+
 ## 5. 测试与验证
 
 - `test/aead.test.ts`：往返、随机 nonce（同明文密文不同）、布局/版本、篡改/截断/错钥/错 AAD 失败语义、错误无内容。
@@ -102,5 +116,6 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 - `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针去重。
 - `test/index-session.test.ts`：检索命中/AND/大小写/计数评分、关闭后拒绝与清空、预算、无 FTS/虚拟表、迁移仍为 0001–0009。
 - `test/canary.test.ts`：真实 SQLite 写节点与片段后扫描库文件、`-wal`/`-shm` 与 BLOB 列，金丝雀标记命中=0；错误消息不含标记。
+- `test/vector-index.test.ts`（E6）：确定性嵌入基线、会话预算/搜索/删除/关闭与零化语义、真实 SQLite `openVectorIndexSession` 解密金丝雀、注入 provider/预算负例、易失缓存在 `contentEpoch` bump/`baseEpoch` 变化/密钥失效/片段遗忘时刷新重建与 `invalidateNode` 关闭重建、命中/会话不泄漏正文。
 - `test/errors-and-boundaries.test.ts`：导出面/子路径/依赖边界、源码不读文件/env/不写日志、固定错误码表、所有失败路径金丝雀=0、console 零输出。
 - 全量 `pnpm run check`（format/lint/typecheck/test/build/consumer-check）在提交物干净 checkout 上通过；`tools/consumer-check` 按包名导入并做真实 SQLite 冒烟与负例校验。

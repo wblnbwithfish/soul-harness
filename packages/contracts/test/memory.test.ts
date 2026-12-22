@@ -350,6 +350,39 @@ describe('memory wire schemas', () => {
   it('enforces read scope, baseVersion and active-set exposure', () => {
     expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, extra: true })).toBe(false);
     expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, limit: 129 })).toBe(false);
+    expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA })).toBe(true);
+    expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, limit: 20 })).toBe(true);
+    expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: [] })).toBe(
+      true,
+    );
+    expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: [NODE] }),
+    ).toBe(true);
+    const seedIds = Array.from(
+      { length: 21 },
+      (_, index) => `${NODE.slice(0, -1)}${'0123456789ABCDEFGHJKMNPQRST'[index]}`,
+    );
+    expect(
+      isValid('soul.memory.read.request.v1', {
+        personaId: PERSONA,
+        seedNodeIds: seedIds.slice(0, 20),
+      }),
+    ).toBe(true);
+    expect(
+      isValid('soul.memory.read.request.v1', {
+        personaId: PERSONA,
+        seedNodeIds: seedIds,
+      }),
+    ).toBe(false);
+    expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: [NODE, NODE] }),
+    ).toBe(false);
+    expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: ['psn_bad'] }),
+    ).toBe(false);
+    expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: 'mem_1' }),
+    ).toBe(false);
     expect(isValid('soul.memory.read.response.v1', { activeSet: activeSetDoc })).toBe(false);
     const { baseEpoch: _baseEpoch, ...withoutBaseEpoch } = activeSetDoc;
     void _baseEpoch;

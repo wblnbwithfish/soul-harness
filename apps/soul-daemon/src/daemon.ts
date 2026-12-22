@@ -44,11 +44,13 @@ import {
   type KeyProvider,
 } from '@soul-harness/factual-record';
 import { createAttentionGate } from '@soul-harness/attention';
+import { createMemoryGraphService } from '@soul-harness/memory-graph';
 import { createPerceptionService, type PerceptionService } from '@soul-harness/perception';
 import {
   MEMORY_ENCODE_TASK_KIND,
   createEncodeTaskHandler,
   createMemoryEncodeSessionCleanup,
+  createMemoryReadService,
   createMemorySubmitter,
   type MemoryEncodeSubmitter,
   type StimulusIngress,
@@ -952,6 +954,17 @@ export class SoulDaemon {
       submitter: memorySubmitter,
       now,
     });
+    const memoryGraph = createMemoryGraphService({
+      store,
+      keyProvider: this.#keyProvider,
+      now,
+    });
+    const memoryReadService = createMemoryReadService({
+      store,
+      memoryGraph,
+      logger,
+      now,
+    });
 
     let ingress: StimulusIngress;
     try {
@@ -1176,6 +1189,10 @@ export class SoulDaemon {
         refillPerSecond: this.#config.memoryPropose.ratePerSecond,
         burst: this.#config.memoryPropose.rateBurst,
       });
+      const memoryReadRateLimiter = createAdapterRateLimiter({
+        refillPerSecond: this.#config.memoryRead.ratePerSecond,
+        burst: this.#config.memoryRead.rateBurst,
+      });
       this.#api = createLocalApiServer({
         api,
         token,
@@ -1204,6 +1221,11 @@ export class SoulDaemon {
           registry: adapterRegistry,
           submitter: memorySubmitter,
           rateLimiter: memoryProposeRateLimiter,
+        },
+        memoryRead: {
+          registry: adapterRegistry,
+          readService: memoryReadService,
+          rateLimiter: memoryReadRateLimiter,
         },
         securityModes: { service: factual },
         v2: {
