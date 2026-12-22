@@ -34,6 +34,7 @@ import {
   isRetryableErrorCode,
   stimulusInputV1Schema,
 } from '@soul-harness/contracts';
+import * as factualRecord from '@soul-harness/factual-record';
 import * as memoryGraph from '@soul-harness/memory-graph';
 import * as persistence from '@soul-harness/persistence';
 import * as runtime from '@soul-harness/runtime';
@@ -109,7 +110,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 9, 'SH-013 E2 must migrate through 0009');
+  assert.equal(result.currentVersion, 11, 'SH-013 E4 must migrate through 0011');
 
   const repos = createRepositories(store);
   repos.personas.insert({
@@ -978,7 +979,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 9, 'E3 adds zero migrations');
+    assert.equal(versions.at(-1).version, 11, 'E4 adds migrations 0010 and 0011');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');
@@ -1000,6 +1001,134 @@ try {
   rmSync(mgDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
+// --- SH-013 E4 factual-record package-name consumer smoke -------------------
+
+for (const internal of [
+  'createFactualRecordServiceInternal',
+  'createMemoryKeyProvider',
+  'createRepositories',
+  'openStore',
+  'encrypt',
+  'decrypt',
+  'randomBytes',
+]) {
+  assert.equal(internal in factualRecord, false, `${internal} must not be exported`);
+}
+assert.equal(factualRecord.COMPLETE_RECORD_NOTICE_VERSION, 'complete_record_notice_v1');
+assert.equal(factualRecord.COMPLETE_RECORD_NOTICE.statements.length, 3);
+assert.equal(factualRecord.FACTUAL_RECORD_ERROR_CODES.includes('factual_gate_denied'), true);
+assert.equal(factualRecord.FACTUAL_RECORD_ERROR_CODES.length, 10);
+assert.equal(typeof factualRecord.createEmptyKeyProvider, 'function');
+const emptyFactualProvider = factualRecord.createEmptyKeyProvider();
+assert.equal(typeof emptyFactualProvider.injectKey, 'function');
+emptyFactualProvider.destroyAll();
+assert.equal(
+  factualRecord.isFactualRecordError(new factualRecord.FactualRecordError('factual_gate_denied')),
+  true,
+);
+
+const frDir = mkdtempSync(join(tmpdir(), 'sh-consumer-factual-record-'));
+try {
+  const store = persistence.openStore({ file: join(frDir, 'soul.db') });
+  try {
+    persistence.migrate(store);
+    const repos = persistence.createRepositories(store);
+    const FR_PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+    repos.personas.insert({
+      id: FR_PERSONA,
+      displayName: 'Factual consumer',
+      state: 'RUNNING',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const frPointer = 'factual:key-consumer01';
+    const provider = memoryGraph.createMemoryKeyProvider([
+      {
+        personaId: FR_PERSONA,
+        domain: 'factual',
+        keyPointer: frPointer,
+        key: cryptoRandomBytes(32),
+      },
+    ]);
+    const service = factualRecord.createFactualRecordService({
+      store,
+      keyProvider: provider,
+      now: () => NOW,
+    });
+    const canary = 'CONSUMER_FACTUAL_CANARY_7a3f9c21e5d2';
+    assert.throws(
+      () => service.createRecord({ personaId: FR_PERSONA, content: canary, keyPointer: frPointer }),
+      (error) => factualRecord.isFactualRecordError(error) && error.code === 'factual_write_denied',
+    );
+    const enabled = service.switchMode({
+      personaId: FR_PERSONA,
+      targetMode: 'complete_record',
+      actor: 'consumer',
+      disposition: 'new_records_only',
+      noticeVersion: factualRecord.COMPLETE_RECORD_NOTICE_VERSION,
+    });
+    assert.equal(enabled.changed, true);
+    assert.equal(enabled.auditRecorded, true);
+    assert.equal(enabled.completeRecordNotice.statements.length, 3);
+    const record = service.createRecord({
+      personaId: FR_PERSONA,
+      content: canary,
+      keyPointer: frPointer,
+    });
+    assert.equal(record.personaId, FR_PERSONA);
+    const gate = service.readViaGate({
+      personaId: FR_PERSONA,
+      recordId: record.recordId,
+      caller: 'consumer-adapter',
+    });
+    assert.equal(gate.content.take(), canary);
+    assert.equal(JSON.stringify(gate).includes(canary), false);
+    assert.throws(
+      () => gate.content.take(),
+      (error) =>
+        memoryGraph.isMemoryGraphError(error) && error.code === 'memory_plaintext_consumed',
+    );
+    assert.equal(
+      repos.factualGateAudits.listPageByPersona({ personaId: FR_PERSONA })[0].resultCode,
+      'granted',
+    );
+    const disabled = service.switchMode({
+      personaId: FR_PERSONA,
+      targetMode: 'subjective_forgetting',
+      actor: 'consumer',
+      disposition: 'retain_ciphertext_without_key',
+    });
+    assert.equal(disabled.changed, true);
+    assert.equal(disabled.securityMode, 'subjective_forgetting');
+    assert.throws(
+      () =>
+        service.readViaGate({
+          personaId: FR_PERSONA,
+          recordId: record.recordId,
+          caller: 'consumer-adapter',
+        }),
+      (error) => factualRecord.isFactualRecordError(error) && error.code === 'factual_gate_denied',
+    );
+    const canaryBytes = Buffer.from(canary, 'utf8');
+    for (const name of readdirSync(frDir)) {
+      assert.equal(
+        readFileSync(join(frDir, name)).includes(canaryBytes),
+        false,
+        `canary leaked into ${name}`,
+      );
+    }
+    provider.destroyAll();
+  } finally {
+    store.close();
+  }
+  await assert.rejects(import('@soul-harness/factual-record/src/index.ts'));
+  await assert.rejects(
+    import('@soul-harness/factual-record/dist/service/factual-record-service.js'),
+  );
+} finally {
+  rmSync(frDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 // D8 allocator smoke through the built runtime entry.
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('mem'), true);
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('edg'), true);
@@ -1009,5 +1138,5 @@ assert.equal(runtime.allocateMemoryEdgeId().length, 30);
 assert.equal(runtime.allocateMemoryFragmentId().length, 30);
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok`,
 );

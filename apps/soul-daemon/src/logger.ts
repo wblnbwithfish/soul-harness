@@ -67,6 +67,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'adapterId',
   'applied',
   'attempt',
+  'attempts',
   'batchSize',
   'bodyVerified',
   'bootId',
@@ -80,6 +81,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'databaseFile',
   'drained',
   'duplicate',
+  'disposition',
   'attemptsDeleted',
   'epoch',
   'error',
@@ -91,6 +93,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'expired',
   'failed',
   'from',
+  'fromMode',
   'gapsMarked',
   'handlers',
   'healthEndpoint',
@@ -146,6 +149,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'totalRows',
   'tasksRequeued',
   'to',
+  'toMode',
   'transport',
   'unit',
   'utilizationRatio',
@@ -180,6 +184,7 @@ const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   'daemon_stopped',
   'drain_started',
   'event_bus_start_failed',
+  'factual_mode_switch_audit_gap',
   'fatal',
   'ingress.accepted',
   'ingress.admission_backpressure',
@@ -393,6 +398,10 @@ const ALLOWED_STATES: ReadonlySet<string> = new Set([
 
 const ENUM_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['code', ALLOWED_CODES],
+  [
+    'disposition',
+    new Set(['delete_factual_records', 'new_records_only', 'retain_ciphertext_without_key']),
+  ],
   ['eventBus', new Set(['assembled_no_transport', 'not_implemented'])],
   [
     'eventIngress',
@@ -402,6 +411,7 @@ const ENUM_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     'from',
     new Set(['CREATED', 'FAILED', 'RUNNING', 'STARTING', 'STOPPED', 'STOPPING', 'SUSPENDED']),
   ],
+  ['fromMode', new Set(['complete_record', 'subjective_forgetting'])],
   [
     'healthEndpoint',
     new Set([
@@ -429,7 +439,7 @@ const ENUM_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     ]),
   ],
   ['logLevel', new Set(['debug', 'info', 'warn', 'error'])],
-  ['metric', new Set(['dedupe.body_unverifiable'])],
+  ['metric', new Set(['dedupe.body_unverifiable', 'factual_mode_switch_audit_gap'])],
   ['operation', new Set(['normalize', 'resume', 'start', 'stop', 'suspend'])],
   ['owner', new Set(['SH-008', 'SH-009', 'unassigned'])],
   ['personaLifecycle', new Set(['assembled', 'not_implemented'])],
@@ -443,6 +453,7 @@ const ENUM_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['step', ALLOWED_STEPS],
   ['taskDispatch', new Set(['not_implemented', 'unavailable_no_handlers'])],
   ['to', new Set(['CREATED', 'FAILED', 'RUNNING', 'STARTING', 'STOPPED', 'STOPPING', 'SUSPENDED'])],
+  ['toMode', new Set(['complete_record', 'subjective_forgetting'])],
   ['transport', new Set(['none', 'adapter_http'])],
   ['unit', new Set(['U1', 'U2', 'U3', 'U4', 'U4b', 'U5a', 'U5r', 'U6c', 'U6n', 'U6u'])],
 ]);

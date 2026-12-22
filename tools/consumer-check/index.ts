@@ -77,6 +77,18 @@ import {
   type VectorIndexFactory,
 } from '@soul-harness/memory-graph';
 import {
+  COMPLETE_RECORD_NOTICE,
+  COMPLETE_RECORD_NOTICE_VERSION,
+  FACTUAL_RECORD_ERROR_CODES,
+  FactualRecordError,
+  createEmptyKeyProvider,
+  createFactualRecordService,
+  isFactualRecordError,
+  type FactualRecordService,
+  type SecurityModeSwitchResult,
+  type SecurityModeView,
+} from '@soul-harness/factual-record';
+import {
   allocateMemoryEdgeId,
   allocateMemoryFragmentId,
   allocateMemoryNodeId,
@@ -426,3 +438,34 @@ export const consumerAllocatedMemoryFragment = allocateMemoryFragmentId({
 // @ts-expect-error a memory node id is not a memory edge id
 export const consumerMemoryNodeIsNotEdge: ReturnType<typeof allocateMemoryEdgeId> =
   allocateMemoryNodeId({ now: () => 0, randomBytes: zeroEntropy });
+
+// --- SH-013 E4 package-name consumer boundary (factual-record) ---------------
+export const consumerFactualError: FactualRecordError = new FactualRecordError(
+  'factual_gate_denied',
+);
+export const consumerFactualErrorCodes: readonly string[] = FACTUAL_RECORD_ERROR_CODES;
+export const consumerFactualErrorIsError: boolean = isFactualRecordError(consumerFactualError);
+export const consumerFactualEmptyProvider: KeyProvider = createEmptyKeyProvider();
+export const consumerFactualNoticeVersion: string = COMPLETE_RECORD_NOTICE_VERSION;
+export const consumerFactualNoticeStatements: readonly string[] = COMPLETE_RECORD_NOTICE.statements;
+export const consumerFactualService: FactualRecordService = createFactualRecordService({
+  store,
+  keyProvider: consumerMemoryKeyProvider,
+  now: () => 0,
+});
+export const consumerFactualRandomBytes = createFactualRecordService({
+  store,
+  keyProvider: consumerMemoryKeyProvider,
+  // @ts-expect-error the public factory never accepts randomBytes/nonce injection
+  randomBytes: zeroEntropy,
+});
+// @ts-expect-error keyProvider is required (injection-only key supply)
+export const consumerFactualNoProvider = createFactualRecordService({ store });
+export const consumerFactualMode: SecurityModeView = consumerFactualService.getMode(personaId);
+export const consumerFactualSwitch: SecurityModeSwitchResult = consumerFactualService.switchMode({
+  personaId,
+  targetMode: 'complete_record',
+  actor: 'operator',
+  disposition: 'new_records_only',
+  noticeVersion: COMPLETE_RECORD_NOTICE_VERSION,
+});

@@ -59,6 +59,8 @@ export const CONFIG_ENV_VARS = {
   adapterRotationOverlapMs: 'SOUL_ADAPTER_ROTATION_OVERLAP_MS',
   adapterStimulusRatePerSecond: 'SOUL_ADAPTER_STIMULUS_RATE_PER_SECOND',
   adapterStimulusRateBurst: 'SOUL_ADAPTER_STIMULUS_RATE_BURST',
+  factualGateRatePerSecond: 'SOUL_FACTUAL_GATE_RATE_PER_SECOND',
+  factualGateRateBurst: 'SOUL_FACTUAL_GATE_RATE_BURST',
 } as const;
 
 export const CONFIG_LIMITS = {
@@ -99,6 +101,8 @@ export const CONFIG_LIMITS = {
   adapterRotationOverlapMs: { min: 0, max: 86_400_000, fallback: 0 },
   adapterStimulusRatePerSecond: { min: 1, max: 1_000, fallback: 10 },
   adapterStimulusRateBurst: { min: 1, max: 1_000, fallback: 20 },
+  factualGateRatePerSecond: { min: 1, max: 1_000, fallback: 5 },
+  factualGateRateBurst: { min: 1, max: 1_000, fallback: 10 },
 } as const;
 
 /**
@@ -159,6 +163,13 @@ export interface AdapterConfig {
   readonly stimulusRateBurst: number;
 }
 
+export interface FactualGateConfig {
+  /** Per-capability factual gate refill rate (independent of stimulus buckets). */
+  readonly ratePerSecond: number;
+  /** Per-capability factual gate burst capacity. */
+  readonly rateBurst: number;
+}
+
 export interface NotificationV2Config {
   readonly terminalMaxAgeMs: number;
   readonly terminalMaxItemsPerPersona: number;
@@ -197,6 +208,7 @@ export interface DaemonConfig {
   readonly ingress: IngressConfig;
   readonly notifications: NotificationConfig;
   readonly adapters: AdapterConfig;
+  readonly factualGate: FactualGateConfig;
 }
 
 interface IntBound {
@@ -371,6 +383,19 @@ export function loadConfig(
       env,
       CONFIG_ENV_VARS.adapterStimulusRateBurst,
       CONFIG_LIMITS.adapterStimulusRateBurst,
+    ),
+  });
+
+  const factualGate: FactualGateConfig = Object.freeze({
+    ratePerSecond: readOptionalInt(
+      env,
+      CONFIG_ENV_VARS.factualGateRatePerSecond,
+      CONFIG_LIMITS.factualGateRatePerSecond,
+    ),
+    rateBurst: readOptionalInt(
+      env,
+      CONFIG_ENV_VARS.factualGateRateBurst,
+      CONFIG_LIMITS.factualGateRateBurst,
     ),
   });
 
@@ -556,5 +581,6 @@ export function loadConfig(
     ingress,
     notifications,
     adapters,
+    factualGate,
   });
 }

@@ -595,7 +595,7 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14）**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
 | SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决）；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | **已验收（2026-12-18，PASS；保留项见验收记录）**：[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md) |
-| SH-013 | P3 记忆网络实施（E0 设计已冻结；E1 契约已合并；E2–E8 逐批授权） | **E0 已完成（FROZEN 2026-12-20）；E1 已合并；E2–E8 进行中/未开始** |
+| SH-013 | P3 记忆网络实施（E0 设计已冻结；E1–E4 已合并） | **E0 已完成（FROZEN 2026-12-20）；E1–E3 已合并并验收；E4 已合并（PR #32：`factual-record` / 0010–0011 / Daemon 闸门与切换路由；P0 安全复核签署与 Owner 授权确认见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 未开始** |
 | SH-014 | P3 记忆网络集成验收 | **预留，未开始** |
 
 ### SH-008 代码、审查与验收

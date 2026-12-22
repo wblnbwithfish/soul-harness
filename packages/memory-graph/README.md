@@ -1,15 +1,15 @@
 # `@soul-harness/memory-graph` — 记忆图加解密能力（SH-013 E3）
 
 - **地位**：记忆域能力包（[MODULES](../../docs/architecture/MODULES.md) §3：`memory-graph`＝contracts＋persistence 之上的领域能力）。
-- **当前状态**：**记忆图加解密能力已落地（E3）**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话，以及片段级遗忘结构原语。
-- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换（E4）、提交器/幂等/编码管线（E5）、activation 引擎/只读 API 路由（E6）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
+- **当前状态**：**记忆图加解密能力已落地（E3）；E4 增补 factual_record AAD 实体与域级密钥失效/注入原语**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话，以及片段级遗忘结构原语。
+- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换实现（E4 归 `factual-record`）、提交器/幂等/编码管线（E5）、activation 引擎/只读 API 路由（E6）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
 
 ## 1. 负责什么 / 不负责什么
 
 负责：
 
-- **D2 AEAD 原语**：AES-256-GCM（`node:crypto`），32 字节内容密钥，12 字节随机 nonce，16 字节 tag；blob 布局 `0x01 || nonce || ciphertext || tag`。AAD 强制绑定规范化上下文 `soul.memory.aead.v1\n<domain>\n<personaId>\n<entity>\n<entityId>\n<field>`，防止跨 persona/跨行/跨字段密文替换。
-- **D3 KeyProvider**：接口 `resolveKey` / `invalidate`（均按 `(personaId, domain, keyPointer)` 三元组作用域）＋内存注入实现 `createMemoryKeyProvider(seeds)`。只支持 `subjective` / `factual` 两个域，**无 Archive 域（R1）**。密钥只来自调用方注入，**不读文件、不读环境变量、不写盘、不进日志**。
+- **D2 AEAD 原语**：AES-256-GCM（`node:crypto`），32 字节内容密钥，12 字节随机 nonce，16 字节 tag；blob 布局 `0x01 || nonce || ciphertext || tag`。AAD 强制绑定规范化上下文 `soul.memory.aead.v1\n<domain>\n<personaId>\n<entity>\n<entityId>\n<field>`（`entity='factual_record'` 时使用固定 E4 前缀 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc`），防止跨 persona/跨行/跨字段/跨域/跨实体密文替换。
+- **D3 KeyProvider**：接口 `resolveKey` / `invalidate` / `invalidateDomain` / `injectKey`（按 `(personaId, domain, keyPointer)` 作用域）＋内存注入实现 `createMemoryKeyProvider(seeds)`。`invalidateDomain` 零化删除该 persona 该域全部既有密钥，并为每个被销毁指针写精确复合键墓碑（旧指针不可复用）；`injectKey` 走同构校验，墓碑命中抛 `memory_key_invalidated`，重复指针拒绝，新指针可用。只支持 `subjective` / `factual` 两个域，**无 Archive 域（R1）**。密钥只来自调用方注入，**不读文件、不读环境变量、不写盘、不进日志**。
 - **D4 加解密服务**：`createMemoryGraphService({ store, keyProvider, now?, randomBytes? })`。节点/片段写入前加密并落 E2 仓储（密文＋指针）；读取时按 persona 作用域取行、解析指针、解密并返回 `EphemeralText`；每次读取重新解密，**无明文缓存层**。边无密文列，只做结构读写。
 - **D5 索引抽象（方案 A）**：`openLexicalIndexSession` 从解密片段在进程内存构建倒排词表，会话关闭即清空；不建表、不写 WAL、不落盘。向量索引仅导出接口类型占位，E3 不实现。
 - **D6 来源分组一致性**：`sourceGroup` / `originGroup` 为 `null` 或匹配 `MEMORY_GROUP_ID_PATTERN` 的不透明 token；`causalRootId` 必须为 `mem_` 且同 persona 存在；边端点必须同 persona 存在。分组赋值策略归 E5。
@@ -21,7 +21,7 @@
 ## 2. 依赖与被依赖
 
 - 依赖：`@soul-harness/contracts`（ID/枚举/分组模式校验）、`@soul-harness/persistence`（E2 仓储、`Store`、密钥指针原语、`withWrite`/`withRead` 间接消费）。**零第三方运行时依赖**；AEAD 只用 `node:crypto`；不直接持有 `DatabaseSync`。
-- 被依赖：后续 `runtime` 记忆提交/闸门/遗忘模块将复用本包的 `KeyProvider` 与 AEAD 原语（E4 衔接）。
+- 被依赖：`@soul-harness/factual-record`（E4）与本包共享 `KeyProvider`/AEAD/`EphemeralText`；Daemon 通过注入 `KeyProvider` 提供密钥供给（DP2 A）。后续 runtime 记忆提交/遗忘模块将复用同一原语。
 - ID 由调用方传入（E3 不依赖 runtime；D8 已在 runtime 提供 `allocateMemoryNodeId` / `allocateMemoryEdgeId` / `allocateMemoryFragmentId`，供上层使用）。
 - **零新 migration**：不新增 `migrations/*.sql`，`sqlite_master` 中没有任何 `memory_fts*` 或虚拟表。
 
@@ -37,6 +37,8 @@ buildAad(aeadContext): Uint8Array
 createMemoryKeyProvider(seeds): MemoryKeyProvider
 //   resolveKey({ personaId, domain, keyPointer }): Uint8Array（独立副本，调用方用后清零）
 //   invalidate({ personaId, domain, keyPointer }): boolean
+//   invalidateDomain({ personaId, domain }): number  // 零化删除该域密钥＋精确复合键墓碑，返回数量
+//   injectKey({ personaId, domain, keyPointer, key }): void // 同构校验；墓碑命中拒绝
 //   destroyAll(): void
 
 // 服务
@@ -60,6 +62,7 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 - nonce 默认来自 `crypto.randomBytes(12)`；`randomBytes` 注入**仅用于测试确定性**，生产路径不得注入。
 - 篡改版本/nonce/密文/tag、截断、错钥、AAD 不匹配统一 `memory_decrypt_failed`；失败路径零化临时明文 Buffer。
 - 服务层写/读都强制重建 AAD：`domain='subjective'`、`personaId`、`entity='node'|'fragment'`、`entityId`、`field='payload_enc'|'content_enc'`。跨 persona/跨行搬运密文会因认证失败被拒。
+- `entity='factual_record'`（E4 增补）要求 `domain='factual'`、`entityId` 为合法 `isFactualRecordId`、`field='content_enc'`，前缀切换到 `soul.factual.aead.v1`；其余组合在构造上下文时即拒绝（`memory_invalid_argument`）。
 
 ### 4.2 一次性明文纪律（Owner R1 修正）
 
@@ -73,6 +76,7 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 
 - E3 仅内存密钥库：构造时校验指针域匹配、密钥 32 字节、重复项拒绝，并复制注入字节（不保留调用方引用）。
 - `resolveKey` 返回独立副本，服务在 `finally` 中零化；`invalidate` 零化内部 Buffer、删除条目并写墓碑，之后同作用域解析抛 `memory_key_invalidated`。
+- `invalidateDomain`（E4）按 persona+domain 批量零化删除，并为每个被销毁指针写精确复合键墓碑 `personaId\ndomain\nkeyPointer`；不影响其它 persona/域。`injectKey` 执行与构造相同的校验：墓碑命中抛 `memory_key_invalidated`（旧指针禁复用），重复指针抛 `memory_invalid_argument('keyPointer')`，新指针可用；不读文件/env/磁盘。E3 的 `resolveKey`/`invalidate`/`destroyAll` 语义不变。
 - 跨 persona/跨域解析拒绝：指针属于其他 persona 时抛 `memory_key_scope_mismatch`（不泄露归属）；格式/域不符抛 `memory_key_pointer_invalid`；不存在抛 `memory_key_not_found`。跨 persona `invalidate` 返回 `false`，不影响他人。
 - 文件主密钥（0600/ACL）、包裹、轮换、备份隔离、销毁状态机归 E7/Daemon；E3 不读取任何真实密钥文件，测试密钥全部由夹具用 `crypto.randomBytes(32)` 注入。
 
@@ -92,6 +96,8 @@ openLexicalIndexSession(service, { personaId, budget? }): LexicalIndexSession
 
 - `test/aead.test.ts`：往返、随机 nonce（同明文密文不同）、布局/版本、篡改/截断/错钥/错 AAD 失败语义、错误无内容。
 - `test/key-provider.test.ts`：注入校验、副本隔离、跨 persona/跨域拒绝、invalidate 墓碑、destroyAll。
+- `test/factual-aead.test.ts`：E4 固定 AAD 规范串、round-trip、跨 persona/跨行/跨域/跨实体负例、密钥配对错误。
+- `test/key-provider-domain.test.ts`：`invalidateDomain` 计数/作用域/精确复合键墓碑、旧指针禁用与新指针注入、重复注入、跨 persona 同 token 隔离、`destroyAll` 语义。
 - `test/memory-graph-service.test.ts`：节点/片段/边 CRUD、CAS、**R1 序列化金丝雀（JSON.stringify / util.inspect / 模板字符串）**、`updateNode` 替换正文不提升 epoch、分组/causalRoot 校验、AAD 跨 persona/跨行替换拒绝。
 - `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针去重。
 - `test/index-session.test.ts`：检索命中/AND/大小写/计数评分、关闭后拒绝与清空、预算、无 FTS/虚拟表、迁移仍为 0001–0009。

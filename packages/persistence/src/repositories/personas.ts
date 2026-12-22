@@ -6,7 +6,7 @@
  * the caller, so it cannot be spoofed.
  */
 
-import { isBootId, isPersonaId } from '@soul-harness/contracts';
+import { isBootId, isPersonaId, isSecurityMode } from '@soul-harness/contracts';
 import type { BootId, PersonaId, SecurityMode } from '@soul-harness/contracts';
 
 import { allRows, oneRow, type StatementSource } from '../db/rows.js';
@@ -55,6 +55,20 @@ export interface CompareAndSetPersonaStateInput {
   readonly expectedState: PersonaState;
   readonly expectedVersion: number;
   readonly nextState: PersonaState;
+  readonly updatedAt: number;
+}
+
+/**
+ * E4 conditional security_mode write. Shares `personas.version` with the
+ * lifecycle CAS: every committed change increments `version` by exactly one.
+ * Storage only — mode transition policy, key destruction and switch audit
+ * orchestration live in factual-record.
+ */
+export interface CompareAndSetSecurityModeInput {
+  readonly id: PersonaId;
+  readonly expectedMode: SecurityMode;
+  readonly expectedVersion: number;
+  readonly nextMode: SecurityMode;
   readonly updatedAt: number;
 }
 
@@ -181,6 +195,14 @@ function assertPersonaId(id: PersonaId): void {
 function assertPersonaState(value: string, field: string): void {
   if (!(PERSONA_STATES as readonly string[]).includes(value)) {
     throw new PersistenceError('invalid_argument', `${field} must be a persona state`, {
+      details: { field },
+    });
+  }
+}
+
+function assertSecurityMode(value: unknown, field: string): void {
+  if (!isSecurityMode(value)) {
+    throw new PersistenceError('invalid_argument', `${field} must be a security mode`, {
       details: { field },
     });
   }
@@ -317,6 +339,45 @@ export function createPersonaRepository(store: Store) {
             input.updatedAt,
             input.id,
             input.expectedState,
+            input.expectedVersion,
+          ).changes;
+
+        return Number(changes) === 0 ? null : selectById(tx, input.id);
+      });
+    },
+
+    /**
+     * Writes the next security_mode only if both the current mode and the
+     * shared row version still match. Returns the updated row, or null when
+     * either expectation fails (nothing is written). Runtime state machine
+     * columns (`state`, `boot_id`, `epoch`) and `runtime_state` are untouched.
+     */
+    compareAndSetSecurityMode(input: CompareAndSetSecurityModeInput): PersonaRow | null {
+      assertPersonaId(input.id);
+      assertSecurityMode(input.expectedMode, 'expectedMode');
+      assertSecurityMode(input.nextMode, 'nextMode');
+      assertSafeInteger(input.expectedVersion, 'expectedVersion');
+      if (input.expectedVersion < 0) {
+        throw new PersistenceError(
+          'invalid_argument',
+          'expectedVersion must be a non-negative safe integer',
+          { details: { field: 'expectedVersion' } },
+        );
+      }
+      assertSafeInteger(input.updatedAt, 'updatedAt');
+
+      return withWrite(store, (tx) => {
+        const changes = tx
+          .prepare(
+            `UPDATE personas
+                SET security_mode = ?, version = version + 1, updated_at = ?
+              WHERE id = ? AND security_mode = ? AND version = ?`,
+          )
+          .run(
+            input.nextMode,
+            input.updatedAt,
+            input.id,
+            input.expectedMode,
             input.expectedVersion,
           ).changes;
 

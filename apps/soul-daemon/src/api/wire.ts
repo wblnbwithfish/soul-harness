@@ -7,6 +7,7 @@
  * this boundary; the Runtime validates branded IDs before use.
  */
 
+import type { SecurityMode } from '@soul-harness/contracts';
 import type {
   EventRow,
   PersonaState,
@@ -57,6 +58,7 @@ export interface PersonaView {
   readonly id: PersonaId;
   readonly displayName: string;
   readonly state: PersonaState;
+  readonly securityMode: SecurityMode;
   readonly version: number;
   readonly createdAt: number;
   readonly updatedAt: number;

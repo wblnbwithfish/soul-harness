@@ -65,7 +65,13 @@ export function removeTempDir(dir: string): void {
 export function buildDaemonApp(): void {
   const tsc = join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
-  const projects = ['contracts', 'persistence', 'runtime'] as const;
+  const projects = [
+    'contracts',
+    'persistence',
+    'memory-graph',
+    'factual-record',
+    'runtime',
+  ] as const;
   for (const name of projects) {
     const dist = join(REPO_ROOT, 'packages', name, 'dist', 'index.js');
     if (!existsSync(dist)) {

@@ -39,6 +39,7 @@ export type { AeadContext, AeadDomain, AeadEntity, AeadField, AeadOptions } from
 
 export { MEMORY_KEY_DOMAINS, createMemoryKeyProvider } from './crypto/key-provider.js';
 export type {
+  InvalidateDomainInput,
   InvalidateKeyInput,
   KeyProvider,
   KeySeed,

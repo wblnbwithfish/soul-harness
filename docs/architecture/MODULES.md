@@ -73,8 +73,8 @@
 | `personality` | contracts, persistence | 情绪/关系/自叙事的读写接口 |
 | `attention` | contracts | 信封评估 → 注意判定 |
 | `perception` | contracts | 规范化、编码判定、TTL 缓冲 |
-| `memory-graph` | contracts, persistence | 节点/边 CRUD、查询、索引维护 |
-| `factual-record` | contracts, persistence | 模式②完整事实写入/读取闸门（模式①拒绝） |
+| `memory-graph` | contracts, persistence | 节点/边 CRUD、查询、索引维护；主观记忆 AEAD、KeyProvider（含按 persona 域失效与内存注入）、一次性明文（EphemeralText） |
+| `factual-record` | contracts, persistence, memory-graph | 模式②完整事实写入/读取闸门（模式①拒绝）；复用 memory-graph 的 AEAD/KeyProvider/EphemeralText，采用独立 factual AAD 规范串 |
 | `activation` | contracts, memory-graph | `step(dt)` → 活跃集 |
 | `cognition` | contracts；activation / memory-graph / models / factual-record（均经 HTTP/WS 契约，不直接 import） | 外部认知适配器接口；模式②经 `factual-record` 闸门读取完整事实 |
 | `memory-dynamics` | contracts, persistence, memory-graph | 巩固/重构/遗忘事务 |
@@ -85,6 +85,8 @@
 | `adapter-sdk` | contracts | 适配器接口定义与校验工具 |
 
 **注**：`runtime` 允许依赖很多模块，但**它不被任何模块依赖**（除 apps）。这保证编排逻辑只有一处。
+
+**E4 核准的同层显式依赖**：`factual-record` → `memory-graph` 仅用于复用 AEAD/KeyProvider/一次性明文实现；两域仍严格隔离：主观域使用 `soul.memory.aead.v1` AAD，完整事实域使用 `soul.factual.aead.v1\nfactual\n<personaId>\nfactual_record\n<recordId>\ncontent_enc`；不得跨域取用密钥指针（`subjective:` / `factual:`）。
 
 > **外部认知适配器/能力 scope（P3 文档设计，代码留 E1）**：`cognition`/`models` 不是 Daemon 内核；适配器仅经 HTTP/WS＋contracts/adapter-sdk，不 import 公开 L2 包、不共享 SQLite。新 scope `memory:read` / `memory:propose` / `factual:gate` 由 contracts 定义、由 `adapter_registry.scopes_json` 承载，签发绑定 `personaId`；闸门二次校验 `security_mode`。`activation` 数值引擎保留内核（A2a/A2c）。
 

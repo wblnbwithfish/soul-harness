@@ -6,7 +6,7 @@
  * mutation into an error or rolls it back.
  */
 
-import type { AdapterId, PersonaId, SourceId } from '@soul-harness/contracts';
+import type { AdapterId, CapabilityScope, PersonaId, SourceId } from '@soul-harness/contracts';
 import type {
   AdapterAuditAction,
   AdapterAuditRepository,
@@ -27,6 +27,7 @@ export interface AdapterView {
   readonly status: 'active' | 'revoked';
   readonly sources: readonly SourceId[];
   readonly personaIds: readonly PersonaId[];
+  readonly scopes: readonly CapabilityScope[];
   readonly capabilityId: string;
   readonly createdAt: number;
   readonly expiresAt: number;
@@ -63,6 +64,7 @@ function toView(entry: AdapterRegistryRecord): AdapterView {
     status: entry.status,
     sources: Object.freeze([...entry.sources]),
     personaIds: Object.freeze([...entry.personaIds]),
+    scopes: Object.freeze([...entry.scopes]),
     capabilityId: entry.capabilityId,
     createdAt: entry.createdAt,
     expiresAt: entry.expiresAt,

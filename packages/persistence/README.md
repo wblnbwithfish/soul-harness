@@ -36,9 +36,13 @@ https://gitee.com/wblnn/soul_-harness_2.0
 - **状态**：**批次 A（数据库基础与 Migration）+ 批次 B（事务、字段映射、六表 Repository）+
   批次 C（检查点读写与恢复读取）+ 批次 D（集成验收）已完成**；
   **SH-013 E2（P3 存储底座）已落地**：0007–0009 schema、密钥指针接口、memory/factual/activation/gate-audit
-  仓储与 `walCheckpointTruncate` 原语。
-  **这不是"记忆功能/遗忘/闸门/加密已实现"**：AEAD 加密与密钥管理归 E3/E4，遗忘事务编排归 E7；
-  恢复 Runtime 对象、认知状态重建与生命周期编排属后续阶段。
+  仓储与 `walCheckpointTruncate` 原语；
+  **SH-013 E4 存储增补已合并（P0 复核签署见 E4 方案稿 §16）**：0010 `persona_security_mode_audits`、0011
+  `adapter_registry.scopes_json`、`personas.compareAndSetSecurityMode` 共享 `version` CAS、
+  切换审计仓储与 adapter scopes（单 persona 绑定）。
+  **这不是"记忆功能/遗忘/闸门/加密已实现"**：AEAD 加密与内存密钥管理已由 E3 落地；E4 复用
+  `KeyProvider` 实现模式切换/闸门服务编排；生产文件主密钥/包裹/轮换归 E7/Daemon（DP2 A 注入式，
+  E4 不交付生产密钥文件）；遗忘事务编排归 E7。恢复 Runtime 对象、认知状态重建与生命周期编排属后续阶段。
 - **集成验收**：`test/integration.test.ts` 覆盖真实文件的完整链路（open → migrate → 六表读写 →
   检查点 → close → 重新 open → 再 migrate → 读回），并在 `tools/consumer-check` 中以包名导入、
   真实建库跑通一次消费流程。
@@ -52,12 +56,13 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | 连接与生命周期 | `openStore()` / `Store.close()`；自动创建父目录；不自动执行迁移 |
 | 连接不变量 | `journal_mode=WAL`、`foreign_keys=ON`、`secure_delete=ON`、`busy_timeout`；打开后**读回断言** |
 | Migration | 目录或数组来源统一校验、版本唯一、升序、checksum、逐文件事务 |
-| 结构校验 | `verifySchema()` 对照 0001–0009 全部表/索引/列顺序与 schema 指纹 |
+| 结构校验 | `verifySchema()` 对照 0001–0011 全部表/索引/列顺序与 schema 指纹 |
 | 事务 | `withWrite` / `withRead`；单写者、同步回调、嵌套拒绝、句柄失效保护 |
 | 字段映射 | snake↔camel 纯机械转换；JSON 列带 schema 标识；布尔 0/1 |
 | Repository | 六张 P1 表的基础 CRUD；错误分类；分页上限 |
 | P3 存储底座（SH-013 E2） | 0007–0009、`personas.security_mode`、`memory_nodes`/`memory_fragments`/`memory_edges`/`activation_states`/`factual_records`/`factual_gate_audits` 仓储、行内密钥指针（只存指针）、`state_version`/`content_epoch` CAS、`emotion-codec` |
 | WAL 截断原语（SH-013 E2） | `walCheckpointTruncate(store)`：事务外执行 `PRAGMA wal_checkpoint(TRUNCATE)`；遗忘事务编排仍属 E7 |
+| E4 存储增补（SH-013 E4） | 0010 `persona_security_mode_audits`（切换审计，不自动裁剪）、0011 `adapter_registry.scopes_json`、`personas.compareAndSetSecurityMode`（模式+version CAS）、adapter scopes 校验与单 persona 绑定（业务编排在 `factual-record`） |
 | 检查点 | 版本化 envelope 的保存/读取；epoch 校验；损坏与不支持版本的明确判定 |
 
 ## 2. 不负责什么
@@ -69,7 +74,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 5. **不保存 P1 正文**：P1 六表无任何正文字段。
 6. **不实现检查点语义**：只按 envelope 存取 `runtime_state.checkpoint_json`；不决定何时保存、不根据它重建 Runtime。
 7. **不实现 P3 业务语义（E2 边界）**：不做 AEAD 加/解密、密钥生成/包裹/销毁/轮换（E3/E4）、ID 生成（runtime E3/E5）、
-   闸门执行/`security_mode` 切换（E4）、提交器/幂等执行（E5）、activation 引擎与读 API（E6）、遗忘事务/墓碑（E7）。
+   闸门执行/`security_mode` 切换编排（E4 编排归 `factual-record`，本包只提供 CAS 与审计/仓储原语）、提交器/幂等执行（E5）、activation 引擎与读 API（E6）、遗忘事务/墓碑（E7）。
    密钥材料**不入库**：行内只有 `key_id`/`enc_key_id` 指针；Archive 密钥 Daemon 永不持有，本包无 Archive 密钥域。
 
 ## 3. 目录
@@ -81,6 +86,8 @@ packages/persistence/
 ├─ migrations/0007_personas_security_mode.sql
 ├─ migrations/0008_memory_graph.sql       # plan A：无常驻 memory_fts；含 ux_fragments_node_ordinal
 ├─ migrations/0009_factual_records.sql    # factual_records + factual_gate_audits
+├─ migrations/0010_security_mode_audits.sql # persona_security_mode_audits（E4）
+├─ migrations/0011_adapter_registry_scopes.sql # adapter_registry.scopes_json（E4）
 ├─ src/
 │  ├─ index.ts                     # 唯一公共入口
 │  ├─ errors.ts                    # PersistenceError + 受控错误码
@@ -176,7 +183,10 @@ withRead(store, (tx) => T): T
 | `memoryEdges` | `insert` / `getById` / `listPageByPersona` / `updateCas`（`state_version`）/ `deleteById` |
 | `activationStates` | `listPageByPersona` / `replaceForPersona`（原子全量替换）/ `clear` |
 | `factualRecords` | `insert` / `getById` / `listPageByPersona` / `deleteById` |
-| `factualGateAudits` | `append`（仅元数据）/ `listPageByPersona`（**不自动裁剪**，保留策略归 E4） |
+| `factualGateAudits` | `append`（仅元数据）/ `listPageByPersona`（**不自动裁剪**，DEFAULT 保留、自动裁剪仍不做） |
+| `securityModeAudits` | `append`（迁移 + 处置组合/actor/时间/ID 校验）/ `listPageByPersona`（键集分页，默认不裁剪） |
+| `adapterRegistry` | `insert`（`scopes` 词表校验/去重；非空 scopes 要求 `personaIds` 恰为 1 个）/ `rotate`（保留 scopes）/ 查询；视图暴露 `scopes` |
+| `personas`（E4） | `compareAndSetSecurityMode({ personaId, expectedMode, expectedVersion, ... })`：一条 `UPDATE … WHERE security_mode=? AND version=?` 原子 CAS，成功 `version+1`，失败返回 `null` |
 
 - 所有写入都经过 `withWrite`；Repository 不持有连接、不暴露 `DatabaseSync`。
 - 列表查询默认 50、上限 500，越界 → `invalid_argument`，不存在"全表读取"入口。
@@ -369,10 +379,29 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
   `wal_checkpoint_in_transaction`；被其他连接阻塞导致截断失败 → `wal_checkpoint_busy`；
   成功返回 `{ logFrames, checkpointedFrames }`（无 WAL 时可为 -1）。`secure_delete` 仍在 `openStore` 读回断言。
 
+### 7.7 E4 存储增补（SH-013 E4，DP4/DP6）
+
+- **0010 `persona_security_mode_audits`**：`id` / `persona_id` / `from_mode` / `to_mode` / `at` /
+  `actor` / `disposition`，CHECK 限定合法迁移组合（①→② 仅 `new_records_only`；②→① 仅
+  `delete_factual_records` / `retain_ciphertext_without_key`），含 persona+时间索引与键集分页查询；
+  **默认不自动裁剪**（保留策略暂未启用）。仓储 `securityModeAudits.append` 在开事务前校验
+  actor（去空白后 1..128、无控制字符）、迁移/处置组合、时间与 ID，`listPageByPersona` 按
+  `id ASC` 键集分页。0010 不修改 0001–0009。
+- **0011 `adapter_registry.scopes_json`**：`TEXT NOT NULL DEFAULT '[]'`，CHECK `json_valid` 且
+  `json_type='array'`；`adapterRegistry.insert` 校验 scopes 属于 contracts capability scope 词表、
+  去重，且**非空 scopes 要求 `personaIds` 恰为 1 个**（P3 单 persona 绑定）；`rotate` 保留原 scopes；
+  视图返回 `scopes`。未知 scope 或组合非法 → `invalid_argument`（事务前拒绝）。0011 不修改 0001–0009。
+- **`personas.compareAndSetSecurityMode`**：`UPDATE personas SET security_mode=?, version=version+1,
+  updated_at=? WHERE id=? AND security_mode=? AND version=?`；命中返回新行，未命中返回 `null`（共享
+  `version` OCC：与生命周期写入并发时由调用方映射 `factual_mode_conflict`）；不触碰 `runtime_state`/
+  `checkpoint_json`，不改 runtime 代码。
+- Daemon 重启迁移自动应用到 0011；上述新增对既有 0001–0010 数据非破坏。已升级库 revert 旧代码时，
+  `verifySchema` 会因缺少 0010/0011 结构与 `scopes_json` 列报 `schema_mismatch`，恢复仍只能备份或前向补偿。
+
 ## 9. 已知限制
 
 1. **事务回调必须同步**（见 §5）；异步调用方需要在事务外完成 IO。
-2. `verifySchema()` 覆盖 0001–0009 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
+2. `verifySchema()` 覆盖 0001–0011 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
 3. 行类型里的 ID 使用 contracts 品牌类型，但**读取不再校验格式**：数据库是存储，不是鉴权边界。
 4. `PersonaState` / `TaskState` 目前定义在本包（contracts 未提供）；迁入 contracts 属后续契约变更。
 5. **WAL checkpoint**：E2 已提供 `walCheckpointTruncate(store)` 显式原语（事务外），但**遗忘事务编排不在 E2**
@@ -380,6 +409,6 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
    单实例锁已在 `apps/soul-daemon`（SH-007A）实现，不属于本包。
 6. 检查点只提供 envelope 存取：**业务载荷（调度器的具体游标语义、活跃思维集合的判定）由后续 Runtime 批次定义**；本包不解释 `refs` 的含义，只校验形状。
 7. 检查点保存是**独立事务**：SH-006B 规定事务回调必须同步且禁止嵌套写，因此运行期无法把 checkpoint 保存并入更大的事务；若未来需要，属于事务契约变更。
-8. `factual_gate_audits` 在 E2 只追加、不裁剪；保留窗口与裁剪策略归 E4。
+8. `factual_gate_audits` 与 `persona_security_mode_audits` 都只追加、**默认不自动裁剪**；E4 未启用自动裁剪，保留窗口与裁剪仍待后续策略决定。
 9. P3 部分只有**存储底座**：没有加解密/密钥管理/闸门/模式切换/提交器/activation 引擎/遗忘/隐私过滤/常驻 FTS；
    这些分别属于 E3–E8。`PersonaRow.securityMode` 目前只读。

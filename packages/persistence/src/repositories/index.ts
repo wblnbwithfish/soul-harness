@@ -29,6 +29,7 @@ import { createFactualRecordRepository } from './factual-records.js';
 import { createMemoryEdgeRepository } from './memory-edges.js';
 import { createMemoryFragmentRepository } from './memory-fragments.js';
 import { createMemoryNodeRepository } from './memory-nodes.js';
+import { createPersonaSecurityModeAuditRepository } from './security-mode-audits.js';
 
 export { createCheckpointRepository } from './checkpoint.js';
 export { createAdapterRegistryRepository } from './adapter-registry.js';
@@ -113,10 +114,21 @@ export { createPersonaRepository } from './personas.js';
 export type {
   CommitPersonaLifecycleInput,
   CommittedPersonaLifecycle,
+  CompareAndSetSecurityModeInput,
   InsertPersonaInput,
   PersonaRepository,
   UpdatePersonaStateInput,
 } from './personas.js';
+
+export { createPersonaSecurityModeAuditRepository } from './security-mode-audits.js';
+export type {
+  AppendSecurityModeAuditInput,
+  ListPersonaSecurityModeAuditPageInput,
+  PersonaSecurityModeAuditRepository,
+  PersonaSecurityModeAuditRow,
+  SecurityModeSwitchDisposition,
+} from './security-mode-audits.js';
+export { SECURITY_MODE_SWITCH_DISPOSITIONS } from './security-mode-audits.js';
 
 export { createMemoryNodeRepository } from './memory-nodes.js';
 export type {
@@ -244,6 +256,7 @@ export function createRepositories(
     activationStates: createActivationStateRepository(store),
     factualRecords: createFactualRecordRepository(store),
     factualGateAudits: createFactualGateAuditRepository(store),
+    securityModeAudits: createPersonaSecurityModeAuditRepository(store),
   };
 }
 

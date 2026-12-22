@@ -92,6 +92,7 @@ export function registerAdapterManagementRoutes(
           adapterId: requiredText(body['adapterId'], 64) as AdapterId,
           sources: body['sources'] as never,
           personaIds: body['personaIds'] as never,
+          ...(body['scopes'] === undefined ? {} : { scopes: body['scopes'] as never }),
           ...(body['expiresAt'] === undefined
             ? {}
             : { expiresAt: optionalExpiresAt(body['expiresAt']) as number }),
