@@ -87,9 +87,9 @@ describe('runtime surface', () => {
     expect(ready.capabilities.eventBus).toBe('assembled_no_transport');
     expect(ready.capabilities.eventIngress).toBe('unavailable_no_transport');
     expect(ready.capabilities.scheduler).toBe('running');
-    expect(ready.components.scheduler.handlerKinds).toBe(0);
-    expect(ready.components.scheduler.dispatchesTasks).toBe(false);
-    expect(ready.capabilities.taskDispatch).toBe('unavailable_no_handlers');
+    expect(ready.components.scheduler.handlerKinds).toBe(1);
+    expect(ready.components.scheduler.dispatchesTasks).toBe(true);
+    expect(ready.capabilities.taskDispatch).toBe('available_stimulus_encode');
     expect(ready.capabilities.httpApi).toBe('not_implemented');
     expect(ready.capabilities.healthEndpoint).toBe('not_implemented');
     expect(ready).not.toBe(CURRENT_RUNTIME_SURFACE);
@@ -131,7 +131,7 @@ describe('runtime surface', () => {
       expect(surface.components.healthEndpoint).toBe(component);
       expect(surface.capabilities.httpApi).toBe(capability);
       expect(surface.capabilities.healthEndpoint).toBe(capability);
-      expect(surface.components.scheduler.dispatchesTasks).toBe(false);
+      expect(surface.components.scheduler.dispatchesTasks).toBe(true);
     }
 
     // Only the live API surface has the capability-gated adapter route.

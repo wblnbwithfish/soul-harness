@@ -1,0 +1,35 @@
+{
+  "name": "@soul-harness/perception",
+  "version": "0.0.0",
+  "private": true,
+  "license": "LGPL-3.0-only",
+  "description": "Soul Harness minimal perception gate (SH-013 E5 DP2=A): selective encoding decision, micro-batch window calculation, attention outcome write port, encode task enqueue port and session clear entry. No content storage, no persistence imports.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@soul-harness/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

@@ -61,6 +61,8 @@ export const CONFIG_ENV_VARS = {
   adapterStimulusRateBurst: 'SOUL_ADAPTER_STIMULUS_RATE_BURST',
   factualGateRatePerSecond: 'SOUL_FACTUAL_GATE_RATE_PER_SECOND',
   factualGateRateBurst: 'SOUL_FACTUAL_GATE_RATE_BURST',
+  memoryProposeRatePerSecond: 'SOUL_MEMORY_PROPOSE_RATE_PER_SECOND',
+  memoryProposeRateBurst: 'SOUL_MEMORY_PROPOSE_RATE_BURST',
 } as const;
 
 export const CONFIG_LIMITS = {
@@ -73,7 +75,8 @@ export const CONFIG_LIMITS = {
   schedulerMaxTotal: { min: 1, max: 1_024, fallback: 8 },
   schedulerPerUnit: { min: 1, max: 64, fallback: 1 },
   ingressQueueCapacity: { min: 1, max: 1_000_000, fallback: 256 },
-  ingressBufferTtlMs: { min: 1, max: 86_400_000, fallback: 300_000 },
+  // SH-013 E5 S7: align the ingress TTL fallback with P3 §7.2 (60s).
+  ingressBufferTtlMs: { min: 1, max: 86_400_000, fallback: 60_000 },
   ingressPersonaCapacity: { min: 1, max: 1_024, fallback: 8 },
   notificationLeaseMs: { min: 100, max: 600_000, fallback: 30_000 },
   notificationMaxAttempts: { min: 1, max: 100, fallback: 5 },
@@ -103,6 +106,8 @@ export const CONFIG_LIMITS = {
   adapterStimulusRateBurst: { min: 1, max: 1_000, fallback: 20 },
   factualGateRatePerSecond: { min: 1, max: 1_000, fallback: 5 },
   factualGateRateBurst: { min: 1, max: 1_000, fallback: 10 },
+  memoryProposeRatePerSecond: { min: 1, max: 1_000, fallback: 5 },
+  memoryProposeRateBurst: { min: 1, max: 1_000, fallback: 10 },
 } as const;
 
 /**
@@ -170,6 +175,12 @@ export interface FactualGateConfig {
   readonly rateBurst: number;
 }
 
+/** SH-013 E5 DP5: independent per-capability bucket for POST /v1/memory/propose. */
+export interface MemoryProposeConfig {
+  readonly ratePerSecond: number;
+  readonly rateBurst: number;
+}
+
 export interface NotificationV2Config {
   readonly terminalMaxAgeMs: number;
   readonly terminalMaxItemsPerPersona: number;
@@ -209,6 +220,7 @@ export interface DaemonConfig {
   readonly notifications: NotificationConfig;
   readonly adapters: AdapterConfig;
   readonly factualGate: FactualGateConfig;
+  readonly memoryPropose: MemoryProposeConfig;
 }
 
 interface IntBound {
@@ -399,6 +411,19 @@ export function loadConfig(
     ),
   });
 
+  const memoryPropose: MemoryProposeConfig = Object.freeze({
+    ratePerSecond: readOptionalInt(
+      env,
+      CONFIG_ENV_VARS.memoryProposeRatePerSecond,
+      CONFIG_LIMITS.memoryProposeRatePerSecond,
+    ),
+    rateBurst: readOptionalInt(
+      env,
+      CONFIG_ENV_VARS.memoryProposeRateBurst,
+      CONFIG_LIMITS.memoryProposeRateBurst,
+    ),
+  });
+
   const ingress: IngressConfig = Object.freeze({
     queueCapacity: readOptionalInt(
       env,
@@ -582,5 +607,6 @@ export function loadConfig(
     notifications,
     adapters,
     factualGate,
+    memoryPropose,
   });
 }

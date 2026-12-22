@@ -34,8 +34,10 @@ import {
   isRetryableErrorCode,
   stimulusInputV1Schema,
 } from '@soul-harness/contracts';
+import * as attention from '@soul-harness/attention';
 import * as factualRecord from '@soul-harness/factual-record';
 import * as memoryGraph from '@soul-harness/memory-graph';
+import * as perception from '@soul-harness/perception';
 import * as persistence from '@soul-harness/persistence';
 import * as runtime from '@soul-harness/runtime';
 
@@ -113,6 +115,8 @@ try {
   assert.equal(result.currentVersion, 11, 'SH-013 E4 must migrate through 0011');
 
   const repos = createRepositories(store);
+  assert.equal(typeof repos.events.setAttentionOutcome, 'function');
+  assert.equal(typeof repos.memoryEncodes.write, 'function');
   repos.personas.insert({
     id: PERSONA,
     displayName: 'Consumer',
@@ -1129,6 +1133,147 @@ try {
   rmSync(frDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
+// --- SH-013 E5 attention/perception gates + encoder submitter consumer smoke --
+
+assert.equal(attention.DEFAULT_ATTENTION_OUTCOME, 'partially_aware');
+assert.equal(typeof attention.createAttentionGate, 'function');
+assert.equal(attention.ENCODE_ATTENTION_OUTCOMES.includes('forced_control'), true);
+assert.equal(attention.isEncodingAttentionOutcome('ignored'), false);
+const consumerGate = attention.createAttentionGate();
+assert.equal(
+  consumerGate.evaluate({
+    adapterId: 'minecraft',
+    source: 'minecraft.chat',
+    salience: 0,
+    receivedAt: NOW,
+    occurredAt: null,
+    hasSession: false,
+  }),
+  'partially_aware',
+);
+assert.equal(perception.ENCODE_TASK_KIND, 'stimulus.encode');
+assert.equal(perception.isEncodeEligibleOutcome('fully_aware'), true);
+assert.equal(perception.isEncodeEligibleOutcome('queued'), false);
+const schedule = perception.computeEncodeSchedule({
+  receivedAt: NOW,
+  expiresAt: NOW + 60_000,
+  now: NOW,
+});
+assert.equal(schedule.windowMs, 30_000);
+assert.equal(schedule.scheduledAt, NOW + 30_000);
+assert.equal(schedule.scheduledAt < schedule.expiresAt, true);
+const tight = perception.computeEncodeSchedule({
+  receivedAt: NOW,
+  expiresAt: NOW + 200,
+  now: NOW + 190,
+});
+assert.equal(tight.windowMs, 100);
+assert.equal(tight.scheduledAt, NOW + 199);
+assert.equal(typeof perception.createPerceptionService, 'function');
+
+assert.equal(typeof runtime.createMemorySubmitter, 'function');
+assert.equal(typeof runtime.createEncodeTaskHandler, 'function');
+assert.equal(typeof runtime.createMemoryEncodeSessionCleanup, 'function');
+assert.equal(typeof runtime.isMemorySubmitError, 'function');
+assert.equal(runtime.MEMORY_FRAGMENT_MAX_BYTES, 8192);
+assert.equal(runtime.MEMORY_BATCH_MAX_BYTES, 32768);
+assert.equal(runtime.MEMORY_ENCODE_TASK_KIND, 'stimulus.encode');
+
+const e5Dir = mkdtempSync(join(tmpdir(), 'sh-consumer-e5-'));
+try {
+  const store = persistence.openStore({ file: join(e5Dir, 'soul.db') });
+  try {
+    persistence.migrate(store);
+    const repos = persistence.createRepositories(store);
+    const E5_PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+    const E5_EVENT = 'evt_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
+    repos.personas.insert({
+      id: E5_PERSONA,
+      displayName: 'E5 consumer',
+      state: 'RUNNING',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    repos.events.commitP1Envelope({
+      id: E5_EVENT,
+      personaId: E5_PERSONA,
+      source: 'minecraft.chat',
+      adapterId: 'minecraft',
+      adapterEventRef: 'e5-consumer-1',
+      receivedAt: NOW - 1_000,
+      updatedAt: NOW - 1_000,
+      outcome: { status: 'accepted' },
+    });
+    assert.equal(
+      repos.events.setAttentionOutcome({
+        id: E5_EVENT,
+        personaId: E5_PERSONA,
+        outcome: 'partially_aware',
+        updatedAt: NOW - 999,
+      })?.attentionOutcome,
+      'partially_aware',
+    );
+    const provider = memoryGraph.createMemoryKeyProvider([]);
+    const submitter = runtime.createMemorySubmitter({
+      store,
+      logger: noop,
+      keyProvider: provider,
+      bufferTtlMs: 60_000,
+      now: () => NOW,
+    });
+    const canary = 'CONSUMER_E5_CANARY_5c1e9d7f';
+    const submitted = submitter.submitProposal({
+      boundPersonaId: E5_PERSONA,
+      proposal: {
+        personaId: E5_PERSONA,
+        sourceEventId: E5_EVENT,
+        baseVersion: 0,
+        baseEpoch: 1,
+        nodes: [{ tempId: 'n1', kind: 'Experience', text: canary }],
+        edges: [],
+      },
+    });
+    assert.equal(submitted.status, 'committed');
+    assert.equal(submitted.nodeIds.length, 1);
+    assert.equal(submitted.fragmentIds.length, 1);
+    const duplicate = submitter.submitProposal({
+      boundPersonaId: E5_PERSONA,
+      proposal: {
+        personaId: E5_PERSONA,
+        sourceEventId: E5_EVENT,
+        baseVersion: 0,
+        baseEpoch: 1,
+        nodes: [{ tempId: 'n2', kind: 'Event' }],
+        edges: [],
+      },
+    });
+    assert.equal(duplicate.status, 'duplicate');
+    assert.equal(duplicate.nodeIds.length, 1);
+    assert.equal(
+      persistence.withRead(
+        store,
+        (tx) => tx.prepare('SELECT COUNT(*) AS n FROM memory_nodes').get().n,
+      ),
+      1,
+    );
+    const canaryBytes = Buffer.from(canary, 'utf8');
+    for (const name of readdirSync(e5Dir)) {
+      assert.equal(
+        readFileSync(join(e5Dir, name)).includes(canaryBytes),
+        false,
+        `E5 canary leaked into ${name}`,
+      );
+    }
+    provider.destroyAll();
+  } finally {
+    store.close();
+  }
+  await assert.rejects(import('@soul-harness/attention/src/index.ts'));
+  await assert.rejects(import('@soul-harness/perception/src/index.ts'));
+} finally {
+  rmSync(e5Dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 // D8 allocator smoke through the built runtime entry.
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('mem'), true);
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('edg'), true);
@@ -1138,5 +1283,5 @@ assert.equal(runtime.allocateMemoryEdgeId().length, 30);
 assert.equal(runtime.allocateMemoryFragmentId().length, 30);
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates and E5 encoder submitter batch/canary E2E ok`,
 );

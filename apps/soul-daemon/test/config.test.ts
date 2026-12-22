@@ -264,7 +264,24 @@ describe('optional recovery, scheduler and ingress budgets', () => {
       read: (config: ReturnType<typeof loadConfig>): number =>
         config.ingress.personaAdmissionCapacity,
     },
+    {
+      name: CONFIG_ENV_VARS.memoryProposeRatePerSecond,
+      limit: CONFIG_LIMITS.memoryProposeRatePerSecond,
+      read: (config: ReturnType<typeof loadConfig>): number => config.memoryPropose.ratePerSecond,
+    },
+    {
+      name: CONFIG_ENV_VARS.memoryProposeRateBurst,
+      limit: CONFIG_LIMITS.memoryProposeRateBurst,
+      read: (config: ReturnType<typeof loadConfig>): number => config.memoryPropose.rateBurst,
+    },
   ] as const;
+
+  it('SH-013 E5 S7: ingress TTL fallback is 60s and memory:propose defaults to 5/s burst 10', () => {
+    const config = loadConfig(policyEnv({ [CONFIG_ENV_VARS.dataDir]: 'x' }));
+    expect(CONFIG_LIMITS.ingressBufferTtlMs.fallback).toBe(60_000);
+    expect(config.ingress.bufferTtlMs).toBe(60_000);
+    expect(config.memoryPropose).toEqual({ ratePerSecond: 5, rateBurst: 10 });
+  });
 
   it('uses the documented default when the variable is absent or blank', () => {
     const config = loadConfig(policyEnv({ [CONFIG_ENV_VARS.dataDir]: 'x' }));

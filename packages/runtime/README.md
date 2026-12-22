@@ -365,3 +365,28 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 13. 正文过期或缓冲登记失败都不依赖「先把库写成功」。元数据写失败时，正文已经不可读；只把 `eventId` 和原因码留在重试名单里，自动定时重试最多 3 次，之后靠 `evictExpired` 或同人格的下一次受理补写。重试回调里的异常会被接住，不会变成未处理的 rejection。提交已经成功之后，时钟再抛错也不会把这次调用变成失败。`close()` 会再试一次然后丢掉这份名单。进程退出后仍是 `accepted` 的行，要等 SH-008E 按 `buffer_lost` 收口。本批运行期不用 `buffer_lost`；缓冲没能留下时用 `rejected` + `processing_failed`。
 14. `externalSessionRef` 会进 `sessions.external_id`。金丝雀测试覆盖的是刺激正文，不是这个适配器会话键。
 15. 跨多个 source 的已受理缓冲总条数、总字节数和单条载荷上限留到 SH-010 做插件接入安全验收。本批不引入插件注册表。
+
+## 9. SH-013 E5 编码提交器（提交器侧）
+
+**状态口径：编码提交器（提交器侧）已落地；不表示"记忆功能/认知循环/遗忘已完成"。**
+
+新增（`src/memory/**`，全部为 E5 additive；原有 E1–E4 行为保持不变）：
+
+- `createMemorySubmitter`：严格 ajv 校验 `soul.memory.encode.proposal.v1` → 单 persona 绑定 → 注册 kind/relation → 结构（tempId 唯一、边引用、拒绝自环）→ UTF-8 字节预算（片段 8 KiB / 整批 32 KiB，加密前校验）→ 事务外 persona RUNNING/version/epoch、event accepted/archive/attention 门禁/TTL/缓冲存活校验 → 逻辑幂等预查 `(persona_id, source_event_id)` → 分配 `mem_/edg_/frg_` → 每片段随机 32B 密钥注入 `KeyProvider` 并 AEAD 加密（事务外）→ 调用 persistence 单短事务 `memoryEncodes.write` 复核并原子写入 → 进程内 post-commit 回调/元数据日志 → 通知等待器。空批（0 节点 0 边）返回 `noop_empty` 无写入；重复事件返回 `duplicate` 无写入；stale（版本/epoch/事件/TTL/attention/缓冲）返回 `memory_proposal_stale` 无写入。
+- `createEncodeTaskHandler`：`stimulus.encode` 处理器；先查事件行与剩余 TTL（过期/不可编码直接完成，不调用适配器等待），在 `min(剩余TTL, 30s)` 内等待提案结算；成功/重复/stale/取消均完成任务，超时或提案被拒抛出交由既有 Scheduler 有界重试（重试受 TTL 约束）。编码失败不回滚事件。
+- `createMemoryEncodeSessionCleanup`：会话关闭时取消该会话事件对应的 queued/paused `stimulus.encode` 任务并解除等待器。
+- `createStimulusIngress` 新增可选 `onAccepted`（仅信封元数据，无 payload）与 `onSessionClosed` 钩子、`hasBuffered` 与 `closeSession` 方法（`closeSession` 丢弃该会话缓冲正文、按 `expired(ttl_expired)` 收口事件并触发钩子）。钩子失败只记日志，不影响已提交刺激。
+- 提交器依赖新增 `@soul-harness/memory-graph`（仅复用 AEAD 加密原语与 `KeyProvider` 类型）；公开入口不导出任何测试 seam 或内部实现。
+
+### E5 诚实限制
+
+1. **E5 记忆重启不可解（S4 = K-A）**：每个片段使用提交时生成的随机 32B 密钥并注入进程内 `KeyProvider`；密钥不持久化，Daemon 重启后已写密文不可解。持久密钥托管/包裹/轮换归 E7。
+2. **无持久 memory Outbox（S3 = O-A）**：提交后仅进程内 post-commit 回调与元数据日志；不写持久通知表，偏离冻结 §7.1 Outbox 措辞（Owner 已知悉接受）。
+3. **派生索引刷新为显式 no-op（S5）**：不写常驻明文 FTS/向量/索引；检索归 E6。节点 `contentEpoch = persona.epoch`。
+4. **无生产会话关闭入口（S6 = C-A）**：`perception.clearSession` 与 Ingress 可选钩子已落地，但当前无生产路径自动调用。
+5. **幂等无索引 O(N)（DP3 = A）**：`(persona_id, source_event_id)` 通过既有分页扫描查找；未新增 migration/index；禁止内容哈希/指纹。
+6. **适配器版本来源待 E6（DP7）**：E5 仅以提案构造的 `baseVersion/baseEpoch` 与 persona 行版本/epoch 做事务外＋事务内双校验。
+7. **事务内禁 IO/模型/网络**：加密、ID 分配、校验全部在事务外；事务只做守卫复核＋ INSERT。
+8. **正文不旁路留存**：正文只在请求内存、加密前短暂缓冲与密文中；不进日志、错误体、`tasks.payload_json`、`events.summary`、checkpoint；错误消息固定。
+9. **单写入者／SQLite 同步**：短事务以 `withWrite` 单写者保证；无跨进程分布式锁语义。
+10. **降级边界**：等待器超时抛出由 Scheduler 重试；外部适配器模型失败/超时不会阻塞 `/v1/stimuli`，事件保持 `accepted`；TTL 到期后重试自动停止。

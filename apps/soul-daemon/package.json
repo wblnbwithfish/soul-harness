@@ -43,8 +43,10 @@
   },
   "dependencies": {
     "@fastify/websocket": "11.3.7",
+    "@soul-harness/attention": "workspace:*",
     "@soul-harness/contracts": "workspace:*",
     "@soul-harness/factual-record": "workspace:*",
+    "@soul-harness/perception": "workspace:*",
     "@soul-harness/persistence": "workspace:*",
     "@soul-harness/runtime": "workspace:*",
     "fastify": "5.12.8"

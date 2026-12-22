@@ -70,6 +70,8 @@ export function buildDaemonApp(): void {
     'persistence',
     'memory-graph',
     'factual-record',
+    'attention',
+    'perception',
     'runtime',
   ] as const;
   for (const name of projects) {

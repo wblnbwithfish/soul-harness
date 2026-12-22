@@ -128,8 +128,8 @@ describe('RECOVERING assembly', () => {
       assembled: true,
       started: true,
       state: 'running',
-      handlerKinds: 0,
-      dispatchesTasks: false,
+      handlerKinds: 1,
+      dispatchesTasks: true,
     });
     expect(report.components.eventBus.acceptsInput).toBe(true);
     expect(report.components.eventBus.transport).toBe('adapter_http');
@@ -180,7 +180,7 @@ describe('RECOVERING assembly', () => {
     expect(readEvent(dir, 1, 3)).toMatchObject({ status: 'expired', statusReason: 'buffer_lost' });
     expect(readEvent(dir, 2, 3)).toMatchObject({ status: 'expired', statusReason: 'buffer_lost' });
     expect(report.components.scheduler.assembled).toBe(true);
-    expect(report.components.scheduler.dispatchesTasks).toBe(false);
+    expect(report.components.scheduler.dispatchesTasks).toBe(true);
     expect(JSON.stringify(records)).not.toContain('SECRET-NAME');
 
     await daemon.stop('done');
@@ -389,7 +389,7 @@ describe('daemon-reproducible incomplete reasons', () => {
     expect(daemon.status.components.scheduler).toMatchObject({
       assembled: true,
       state: 'running',
-      dispatchesTasks: false,
+      dispatchesTasks: true,
     });
     await daemon.stop('done');
   });

@@ -770,7 +770,7 @@ describe('real process lifecycle', { timeout: TEST_TIMEOUT }, () => {
       ).toBe(true);
       expect(
         spawned.records.some(
-          (record) => record['event'] === 'scheduler_started' && record['handlers'] === 0,
+          (record) => record['event'] === 'scheduler_started' && record['handlers'] === 1,
         ),
       ).toBe(true);
       expect(spawned.records.some((record) => record['event'] === 'scheduler_created')).toBe(true);
@@ -778,7 +778,7 @@ describe('real process lifecycle', { timeout: TEST_TIMEOUT }, () => {
         spawned.records.some(
           (record) =>
             record['event'] === 'daemon_running' &&
-            record['taskDispatch'] === 'unavailable_no_handlers' &&
+            record['taskDispatch'] === 'available_stimulus_encode' &&
             record['eventBus'] === 'assembled_no_transport' &&
             record['eventIngress'] === 'available_adapter_http',
         ),

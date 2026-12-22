@@ -39,6 +39,7 @@
   },
   "dependencies": {
     "@soul-harness/contracts": "workspace:*",
+    "@soul-harness/memory-graph": "workspace:*",
     "@soul-harness/persistence": "workspace:*",
     "ajv": "^8.20.0"
   },

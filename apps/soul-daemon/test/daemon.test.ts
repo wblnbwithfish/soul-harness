@@ -102,11 +102,11 @@ describe('startup', () => {
       assembled: true,
       started: true,
       state: 'running',
-      handlerKinds: 0,
-      dispatchesTasks: false,
+      handlerKinds: 1,
+      dispatchesTasks: true,
     });
     expect(report.capabilities.scheduler).toBe('running');
-    expect(report.capabilities.taskDispatch).toBe('unavailable_no_handlers');
+    expect(report.capabilities.taskDispatch).toBe('available_stimulus_encode');
     expect(report.capabilities.eventBus).toBe('assembled_no_transport');
     expect(report.capabilities.eventIngress).toBe('available_adapter_http');
     expect(report.capabilities.runtimeRecovery).toBe('assembled');
@@ -143,12 +143,12 @@ describe('startup', () => {
 
     const running = events(records, 'daemon_running')[0];
     expect(running?.['scheduler']).toBe('running');
-    expect(running?.['taskDispatch']).toBe('unavailable_no_handlers');
+    expect(running?.['taskDispatch']).toBe('available_stimulus_encode');
     expect(running?.['eventIngress']).toBe(report.capabilities.eventIngress);
     expect(running?.['httpApi']).toBe('available');
     expect(records.some((record) => record['event'] === 'scheduler_started')).toBe(true);
     expect(
-      records.some((record) => record['event'] === 'scheduler_started' && record['handlers'] === 0),
+      records.some((record) => record['event'] === 'scheduler_started' && record['handlers'] === 1),
     ).toBe(true);
 
     await daemon.stop('test-finished');

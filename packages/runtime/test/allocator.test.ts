@@ -645,6 +645,7 @@ describe('allocator — surface and purity', () => {
           specifier.startsWith('.') ||
           specifier === 'node:crypto' ||
           specifier === '@soul-harness/contracts' ||
+          specifier === '@soul-harness/memory-graph' ||
           specifier === '@soul-harness/persistence' ||
           specifier === 'ajv';
         expect(allowed, `${file} imports ${specifier}`).toBe(true);

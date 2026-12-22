@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -54,9 +54,9 @@ https://gitee.com/wblnn/soul_-harness_2.0
 - Persona 生命周期：`assembled`，不自动启动；
 - Runtime Recovery：`assembled`；
 - Event Bus：`assembled_no_transport`；
-- Ingress：`unavailable_no_transport`，`acceptsInput=false`；
-- Scheduler：`running`，Handler Map 为空；
-- `taskDispatch=unavailable_no_handlers`；
+- Ingress：`available_adapter_http`（`POST /v1/stimuli` 经适配器能力鉴权）；
+- Scheduler：`running`，Handler Map 含 1 个 `stimulus.encode`；
+- `taskDispatch=available_stimulus_encode`；
 - HTTP / WebSocket / Health：running；
 - 认知循环：未实现。
 
@@ -79,8 +79,8 @@ BOOTING → MIGRATING → RECOVERING → READY → RUNNING
 5. Migration + Schema 校验；
 6. Persona 归一（`runPersonaRecovery`）；
 7. `recoverRuntime`；
-8. 创建进程内 Ingress（`transport: none`）；
-9. 创建并启动空 Handler Map Scheduler；
+8. 创建进程内 Ingress（`onAccepted` 接 `perception`，`onSessionClosed` 接会话清理）；
+9. 创建并启动注册了 `stimulus.encode` Handler 的 Scheduler；
 10. 创建 API facade、组装 HTTP/WebSocket 服务器并 `listen`；
 11. Health 随同一 API 服务器可用；
 12. 进入 `RUNNING`。
@@ -130,10 +130,12 @@ RUNNING/READY → DRAINING → CLOSING → STOPPED
 | `SOUL_SCHEDULER_MAX_TOTAL` | ❌ | `8` | 1–1024 |
 | `SOUL_SCHEDULER_PER_UNIT` | ❌ | `1` | 1–64 |
 | `SOUL_INGRESS_QUEUE_CAPACITY` | ❌ | `256` | 1–1000000 |
-| `SOUL_INGRESS_BUFFER_TTL_MS` | ❌ | `300000` | 1–86400000 |
+| `SOUL_INGRESS_BUFFER_TTL_MS` | ❌ | `60000` | 1–86400000；SH-013 E5 S7 对齐 P3 §7.2 60s 默认；微批次窗口按实际 TTL 动态算 |
 | `SOUL_INGRESS_PERSONA_CAPACITY` | ❌ | `8` | 1–1024 |
 | `SOUL_FACTUAL_GATE_RATE_PER_SECOND` | ❌ | `5` | 1–1000；闸门独立 per-capability 桶补充速率 |
 | `SOUL_FACTUAL_GATE_RATE_BURST` | ❌ | `10` | 1–1000；闸门独立 per-capability 桶容量 |
+| `SOUL_MEMORY_PROPOSE_RATE_PER_SECOND` | ❌ | `5` | 1–1000；SH-013 E5 `POST /v1/memory/propose` 独立 per-capability 桶补充速率 |
+| `SOUL_MEMORY_PROPOSE_RATE_BURST` | ❌ | `10` | 1–1000；`POST /v1/memory/propose` 独立 per-capability 桶容量 |
 
 Ingress 配置存在不代表外部输入已接入；Scheduler 并发参数存在不代表有 Handler。
 
@@ -279,6 +281,7 @@ API Token 语义：
 | `test/logger.test.ts` | 结构化日志、敏感字段打码、API Token 错误码 |
 | `test/factual-e4.test.ts` | 闸门成功/错误契约 schema（ajv）、capability/scope/模式①拒绝、Host/Origin/精确豁免/管理隔离、全局与独立 per-capability 限流、切换路由与审计、adapter scopes 签发 |
 | `test/factual-e4-daemon.test.ts` | 真实 SoulDaemon E2E：模式切换、PersonaView.securityMode、管理签发 scope、闸门读取、②→①后拒绝、/stimuli 回归、数据目录/日志金丝雀=0 |
+| `test/e5-memory-encode.test.ts` | SH-013 E5 真实 SoulDaemon E2E：stimulus→perception→attention→`stimulus.encode`→`POST /v1/memory/propose`→加密落库→Scheduler done、路由 401/403/429 固定错误面、独立 per-capability 限流、TTL 窗口<TTL、幂等 duplicate、迟到的 stale 409、盘/日志金丝雀=0；以及真实 SQLite 的 perception.clearSession 会话清理（缓冲清除、事件 expired(ttl_expired)、queued/paused 任务 cancelled、等待器解除、迟到提案 stale、0 记忆行） |
 
 进程测试在 `beforeAll` 构建 `dist/` 后运行 `apps/soul-daemon/dist/main.js`，不是 Fastify `inject`。Windows 不能向子进程投递 POSIX SIGTERM，测试使用同进程 `process.emit('SIGTERM')` 路径；这不声称验证了 Windows OS 信号投递。Linux CI 执行同一路径及 POSIX 权限测试。
 
@@ -304,8 +307,8 @@ node apps/soul-daemon/dist/main.js
 
 | 能力 | 事实 |
 |---|---|
-| 真实任务派发 | Handler Map 固定为空；Scheduler 在跑但不执行任务 |
-| 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；仍无 Adapter 写入 API |
+| 真实任务派发 | SH-013 E5 起 Handler Map 仅含 1 个 `stimulus.encode` 处理器；其它任务 kind 不派发；这不是认知循环 |
+| 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；E5 新增 `POST /v1/memory/propose`（`memory:propose` scope+单 persona 绑定+独立限流）；不新增 Daemon 正文读取契约 |
 | 生产密钥文件 | E4 只接受注入式 `KeyProvider`；生产默认空 provider（失败关闭），文件主密钥/包裹/轮换/备份隔离归 E7/Daemon |
 | 认知循环 | 无主观记忆生成、思维循环、扫描 A/B、检查点编排 |
 | 完整健康指标 | 只有最小 live/ready |
@@ -315,3 +318,14 @@ node apps/soul-daemon/dist/main.js
 | Runtime checkpoint | 不写；只记录跳过 |
 | 显式 WAL checkpoint | 应用层未实现 |
 | 物理隔离 | P1 单 SQLite、同进程；不具备物理隔离 |
+
+### SH-013 E5 编码提交器（提交器侧）诚实限制
+
+- **E5 记忆重启不可解（S4）**：Daemon 提交时每片段生成随机 32B 密钥注入进程内 `KeyProvider`，不持久化；重启后已写密文不可解，持久密钥托管归 E7。
+- **无持久 memory Outbox（S3 = O-A）**：提交后仅 `memory_encode_committed` 元数据日志/进程内回调；不写持久通知表。
+- **派生索引刷新显式 no-op（S5）**：不建常驻明文索引。
+- **无生产会话关闭入口（S6）**：`perception.clearSession` + Ingress `closeSession`/`onSessionClosed` 钩子已落地，但当前没有生产 HTTP/生命周期路径自动调用。
+- **幂等无索引 O(N)（DP3 = A）**：逻辑键 `(persona_id, source_event_id)` 预查+事务内复核扫描；无 migration/index；无内容哈希/指纹。
+- **适配器版本来源待 E6（DP7）**：使用提案构造的 `baseVersion/baseEpoch` 与 persona 行双校验；版本来源契约归 E6。
+- **响应为 daemon-local interim（S8）**：`POST /v1/memory/propose` 返回 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}`（不回正文、不回密钥/密文）；未改 contracts，偏离 contracts 唯一权威，后续可另立契约批。
+- 只写"编码提交器（提交器侧）已落地"，不写"记忆功能/认知循环/遗忘已完成"。

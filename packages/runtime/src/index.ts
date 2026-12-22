@@ -64,7 +64,9 @@ export type { AllocateOptions, AllocatablePrefix } from './ids/allocate.js';
 export { DEDUPE_BODY_UNVERIFIABLE_METRIC, createStimulusIngress } from './events/bus.js';
 export type {
   AcceptStimulusInput,
+  AcceptedStimulusHookInfo,
   BufferedStimulus,
+  CloseSessionResult,
   IngressAccepted,
   IngressBackpressure,
   IngressChannelLimits,
@@ -76,6 +78,7 @@ export type {
   IngressRejected,
   IngressResult,
   QueuedStimulus,
+  SessionClosedHookInfo,
   StimulusIngress,
   StimulusIngressConfig,
   StimulusIngressOptions,
@@ -204,3 +207,44 @@ export type {
   TaskScheduler,
   TickReport,
 } from './scheduler/scheduler.js';
+
+// SH-013 E5 memory encode submitter (submitter side only).
+export {
+  MEMORY_BATCH_MAX_BYTES,
+  MEMORY_EDGE_DEFAULT_CONFIDENCE,
+  MEMORY_EDGE_DEFAULT_DECAY,
+  MEMORY_EDGE_DEFAULT_GAIN,
+  MEMORY_EDGE_DEFAULT_WEIGHT,
+  MEMORY_ENCODE_ATTEMPT_WAIT_MS,
+  MEMORY_ENCODE_ATTENTION_OUTCOMES,
+  MEMORY_ENCODE_TASK_KIND,
+  MEMORY_FRAGMENT_MAX_BYTES,
+  MEMORY_NODE_DEFAULT_METRIC,
+} from './memory/constants.js';
+export {
+  MEMORY_SUBMIT_ERROR_CODES,
+  MemorySubmitError,
+  isMemorySubmitError,
+} from './memory/errors.js';
+export type { MemorySubmitErrorCode } from './memory/errors.js';
+export { createMemorySubmitter } from './memory/submitter.js';
+export type {
+  MemoryEncodeCommittedMetadata,
+  MemoryEncodeSubmitResult,
+  MemoryEncodeSubmitter,
+  MemorySubmitterOptions,
+  MemoryWaiterTimers,
+  MemoryWaitOutcome,
+  SubmitProposalInput,
+  WaitForProposalInput,
+} from './memory/submitter.js';
+export { createEncodeTaskHandler } from './memory/encode-task.js';
+export type { EncodeTaskHandlerOptions } from './memory/encode-task.js';
+export { createMemoryEncodeSessionCleanup } from './memory/session-cleanup.js';
+export type {
+  CancelSessionInput,
+  CancelSessionResult,
+  MemoryEncodeSessionCleanup,
+  SessionCleanupOptions,
+} from './memory/session-cleanup.js';
+export { findEncodedNodesForEvent } from './memory/idempotency.js';

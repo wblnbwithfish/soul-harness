@@ -48,6 +48,10 @@ import {
 } from './routes/adapter-management.js';
 import { registerStimulusRoutes, type StimulusServices } from './routes/stimuli.js';
 import { registerFactualGateRoutes, type FactualGateRouteServices } from './routes/factual-gate.js';
+import {
+  registerMemoryProposeRoutes,
+  type MemoryProposeRouteServices,
+} from './routes/memory-propose.js';
 import { registerSecurityModeRoutes, type SecurityModeServices } from './routes/security-mode.js';
 
 export type LocalApiState = 'assembled' | 'running' | 'draining' | 'stopped' | 'failed';
@@ -80,12 +84,17 @@ export interface LocalApiServerOptions {
   readonly stimuli?: StimulusServices;
   /** E4 factual reading gate (per-adapter capability, not management Bearer). */
   readonly factualGate?: FactualGateRouteServices;
+  /** E5 external memory proposal submission (per-adapter capability). */
+  readonly memoryPropose?: MemoryProposeRouteServices;
   /** E4 security_mode management routes (management Bearer). */
   readonly securityModes?: SecurityModeServices;
 }
 
 /** Exact POST paths exempt from management Bearer (capability-authenticated). */
-const CAPABILITY_POST_ROUTES: ReadonlySet<string> = new Set(['/v1/factual/gate']);
+const CAPABILITY_POST_ROUTES: ReadonlySet<string> = new Set([
+  '/v1/factual/gate',
+  '/v1/memory/propose',
+]);
 
 interface ServerRuntime {
   readonly app: FastifyInstance;
@@ -180,6 +189,9 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
   if (options.factualGate !== undefined) {
     registerFactualGateRoutes(app, options.factualGate);
   }
+  if (options.memoryPropose !== undefined) {
+    registerMemoryProposeRoutes(app, options.memoryPropose);
+  }
   if (options.securityModes !== undefined) {
     registerSecurityModeRoutes(app, options.securityModes);
   }
@@ -229,7 +241,11 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
     // Parser-level failures (malformed JSON / oversized body) happen before the
     // gate handler runs; keep the contracts fixed ErrorResponse surface there.
     const path = request.url.split('?', 1)[0] ?? '';
-    if (request.method === 'POST' && path === '/v1/factual/gate' && !(error instanceof ApiError)) {
+    if (
+      request.method === 'POST' &&
+      (path === '/v1/factual/gate' || path === '/v1/memory/propose') &&
+      !(error instanceof ApiError)
+    ) {
       const status = (error as { statusCode?: unknown }).statusCode;
       const code: 'schema_invalid' | 'internal_error' =
         status === 400 || status === 413 || status === 415 ? 'schema_invalid' : 'internal_error';
