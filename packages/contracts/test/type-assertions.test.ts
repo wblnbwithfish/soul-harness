@@ -25,7 +25,9 @@ import type {
   ActiveMemorySet,
   ContentEpoch,
   MemoryEncodeProposal,
+  MemoryReadFragmentBudget,
   MemoryReadRequest,
+  MemoryReadResponse,
   PersonaEpoch,
   RenderedMemoryView,
   StateVersion,
@@ -166,3 +168,18 @@ void legalActiveSet;
 // @ts-expect-error PersonaEpoch and ContentEpoch are distinct brands
 const crossEpoch: ContentEpoch = 1 as PersonaEpoch;
 void crossEpoch;
+
+const legalFragmentBudget: MemoryReadFragmentBudget = {
+  maxFragments: 256,
+  maxBytes: 262_144,
+  returnedFragments: 0,
+  returnedBytes: 0,
+  truncated: false,
+};
+const legalReadResponse: MemoryReadResponse = {
+  baseVersion: 0,
+  activeSet: legalActiveSet,
+  truncated: false,
+  fragmentBudget: legalFragmentBudget,
+};
+void legalReadResponse;

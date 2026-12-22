@@ -1310,6 +1310,14 @@ try {
     const readResult = readService.read(readInput);
     assert.equal(readResult.baseVersion, 0);
     assert.equal(readResult.activeSet.baseEpoch, 1);
+    assert.equal(readResult.truncated, false);
+    assert.deepEqual(readResult.fragmentBudget, {
+      maxFragments: 256,
+      maxBytes: 262_144,
+      returnedFragments: 1,
+      returnedBytes: Buffer.byteLength(canary, 'utf8'),
+      truncated: false,
+    });
     assert.deepEqual(
       readResult.activeSet.nodes.map((node) => node.nodeId),
       submitted.nodeIds,
@@ -1318,6 +1326,17 @@ try {
     assert.equal(readResult.activeSet.fragments[0].text, canary);
     const secondRead = readService.read(readInput);
     assert.equal(secondRead.activeSet.fragments[0].text, canary);
+    const baselineRead = readService.read({
+      boundPersonaId: E5_PERSONA,
+      body: { personaId: E5_PERSONA },
+    });
+    assert.equal(baselineRead.truncated, false);
+    assert.deepEqual(
+      baselineRead.activeSet.nodes.map((node) => node.nodeId),
+      submitted.nodeIds,
+    );
+    assert.equal(baselineRead.activeSet.fragments[0].text, canary);
+    assert.equal(baselineRead.fragmentBudget.returnedFragments, 1);
     assert.equal(
       persistence.withRead(
         store,

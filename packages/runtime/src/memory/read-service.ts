@@ -4,10 +4,13 @@
  * - Validates the frozen contracts `soul.memory.read.request.v1` Schema in
  *   strict ajv mode (unknown fields rejected); personal binding is enforced.
  * - Never writes: reads personas / graph views / fragments only; activation is a
- *   single stateless numeric step (DP2-A pure memory, DP4-B explicit seeds).
- * - Explicit adapter-provided `seedNodeIds` only; no kernel seed policy, no
- *   cognition strategy, no vector build on the read path (vector index is a
- *   separate memory-graph capability).
+ *   single stateless numeric step (DP2-A pure memory, DP4 explicit seeds with a
+ *   deterministic kernel baseline fallback only when no explicit seed is valid).
+ * - Valid explicit adapter-provided `seedNodeIds` take precedence; when none are
+ *   valid, a deterministic baseline selects up to `maxSeeds` ACTIVE/FADING nodes
+ *   by `accessibility × salience`, `vividness`, `updatedAt`, `nodeId`. This is a
+ *   non-cognitive fallback, not a policy/strategy; no vector build on the read
+ *   path (vector index is a separate memory-graph capability).
  * - Only decrypted fragments of selected active nodes are opened, consumed once
  *   and disposed; no response/cache/log plaintext retention.
  * - Persona epoch/version are rechecked before returning plaintext; stale epoch
@@ -139,6 +142,11 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
     MEMORY_READ_MAX_RESPONSE_BYTES,
     'maxResponseBytes',
   );
+  const maxSeeds = resolvePositiveOption(
+    options.activationDefaults?.maxSeeds,
+    ACTIVATION_DEFAULTS.maxSeeds,
+    'maxSeeds',
+  );
   let disposed = false;
 
   interface GraphSnapshot {
@@ -151,6 +159,10 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
         readonly emotionJson: ActiveMemoryNode['emotionJson'];
         readonly subjectiveTime: ActiveMemoryNode['subjectiveTime'];
         readonly lifecycle: ActivationGraphNode['lifecycle'];
+        readonly vividness: number;
+        readonly accessibility: number;
+        readonly salience: number;
+        readonly updatedAt: number;
       }
     >;
     readonly edges: readonly ActivationGraphEdge[];
@@ -170,6 +182,10 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
         readonly emotionJson: ActiveMemoryNode['emotionJson'];
         readonly subjectiveTime: ActiveMemoryNode['subjectiveTime'];
         readonly lifecycle: ActivationGraphNode['lifecycle'];
+        readonly vividness: number;
+        readonly accessibility: number;
+        readonly salience: number;
+        readonly updatedAt: number;
       }
     >();
     const nodes: ActivationGraphNode[] = [];
@@ -200,6 +216,10 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
           emotionJson: view.emotionJson,
           subjectiveTime: view.subjectiveTime,
           lifecycle: view.lifecycle,
+          vividness: view.vividness,
+          accessibility: view.accessibility,
+          salience: view.salience,
+          updatedAt: view.updatedAt,
         });
       }
       if (truncatedGraph) break;
@@ -246,6 +266,26 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
     return { nodes, nodeViews, edges, edgeViews, truncatedGraph };
   };
 
+  const buildBaselineSeeds = (
+    snapshot: GraphSnapshot,
+  ): { readonly seeds: ActivationSeed[]; readonly truncated: boolean } => {
+    const eligible = [...snapshot.nodeViews.entries()].filter(
+      ([, view]) => view.lifecycle === 'ACTIVE' || view.lifecycle === 'FADING',
+    );
+    eligible.sort(([nodeIdA, viewA], [nodeIdB, viewB]) => {
+      const scoreA = viewA.accessibility * viewA.salience;
+      const scoreB = viewB.accessibility * viewB.salience;
+      if (scoreA !== scoreB) return scoreB - scoreA;
+      if (viewA.vividness !== viewB.vividness) return viewB.vividness - viewA.vividness;
+      if (viewA.updatedAt !== viewB.updatedAt) return viewB.updatedAt - viewA.updatedAt;
+      return nodeIdA < nodeIdB ? -1 : nodeIdA > nodeIdB ? 1 : 0;
+    });
+    return {
+      seeds: eligible.slice(0, maxSeeds).map(([nodeId]) => ({ nodeId, activation: 1 })),
+      truncated: eligible.length > maxSeeds,
+    };
+  };
+
   interface AttemptResult {
     readonly status: 'stable' | 'empty';
     readonly response: MemoryReadResponse;
@@ -280,6 +320,14 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
         edges: [],
         fragments: [],
       },
+      truncated: truncatedGraph,
+      fragmentBudget: {
+        maxFragments: MEMORY_READ_MAX_FRAGMENTS,
+        maxBytes: maxResponseBytes,
+        returnedFragments: 0,
+        returnedBytes: 0,
+        truncated: false,
+      },
     },
     stats: {
       nodeCount: 0,
@@ -306,20 +354,23 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
     const baseEpoch = persona.epoch as PersonaEpoch;
     const snapshot = readGraphSnapshot(personaId);
 
-    const validSeeds: ActivationSeed[] = [];
+    const explicitSeeds: ActivationSeed[] = [];
     for (const seedNodeId of request.seedNodeIds ?? []) {
       const node = snapshot.nodeViews.get(seedNodeId);
       if (node === undefined) continue;
       if (node.lifecycle !== 'ACTIVE' && node.lifecycle !== 'FADING') continue;
-      validSeeds.push({ nodeId: seedNodeId, activation: 1 });
+      explicitSeeds.push({ nodeId: seedNodeId, activation: 1 });
     }
+    const baseline = explicitSeeds.length === 0 ? buildBaselineSeeds(snapshot) : null;
+    const seeds = baseline === null ? explicitSeeds : baseline.seeds;
+    const baselineTruncated = baseline?.truncated ?? false;
 
     const activation = stepActivation({
       personaId,
       baseEpoch,
       now: clock(),
       dtMs: 0,
-      seeds: validSeeds,
+      seeds,
       graph: { personaId, nodes: snapshot.nodes, edges: snapshot.edges },
       params: { ...options.activationDefaults, maxActiveNodes: limit },
     });
@@ -331,7 +382,7 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
         personaId,
         recheck.version,
         recheck.epoch,
-        validSeeds.length,
+        seeds.length,
         snapshot.truncatedGraph,
       );
     }
@@ -409,6 +460,13 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
       if (fragmentBudgetHit) break;
     }
 
+    const truncated =
+      snapshot.truncatedGraph ||
+      activation.truncatedNodes ||
+      activation.truncatedEdges ||
+      activation.truncatedSeeds ||
+      baselineTruncated ||
+      fragmentBudgetHit;
     return {
       status: 'stable',
       response: {
@@ -420,6 +478,14 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
           edges: activeEdges,
           fragments,
         },
+        truncated,
+        fragmentBudget: {
+          maxFragments: MEMORY_READ_MAX_FRAGMENTS,
+          maxBytes: maxResponseBytes,
+          returnedFragments: fragments.length,
+          returnedBytes: readBytes,
+          truncated: fragmentBudgetHit,
+        },
       },
       stats: {
         nodeCount: activeNodes.length,
@@ -427,11 +493,11 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
         fragmentCount: fragments.length,
         skippedFragmentCount,
         readBytes,
-        seedCount: validSeeds.length,
+        seedCount: seeds.length,
         truncatedGraph: snapshot.truncatedGraph,
         truncatedNodes: activation.truncatedNodes,
         truncatedEdges: activation.truncatedEdges,
-        truncatedSeeds: activation.truncatedSeeds,
+        truncatedSeeds: activation.truncatedSeeds || baselineTruncated,
       },
     };
   };

@@ -183,6 +183,19 @@ export const memoryReadRequestSchema = {
   },
 } as const satisfies JsonSchema;
 
+const memoryReadFragmentBudgetSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['maxFragments', 'maxBytes', 'returnedFragments', 'returnedBytes', 'truncated'],
+  properties: {
+    maxFragments: { type: 'integer', minimum: 0, maximum: 256 },
+    maxBytes: { type: 'integer', minimum: 1 },
+    returnedFragments: { type: 'integer', minimum: 0, maximum: 256 },
+    returnedBytes: { type: 'integer', minimum: 0 },
+    truncated: { type: 'boolean' },
+  },
+} as const;
+
 export const memoryReadResponseSchema = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   $id: 'soul.memory.read.response.v1',
@@ -193,6 +206,8 @@ export const memoryReadResponseSchema = {
   properties: {
     baseVersion: { type: 'integer', minimum: 0 },
     activeSet: activeMemorySetValueSchema,
+    truncated: { type: 'boolean' },
+    fragmentBudget: memoryReadFragmentBudgetSchema,
   },
 } as const satisfies JsonSchema;
 

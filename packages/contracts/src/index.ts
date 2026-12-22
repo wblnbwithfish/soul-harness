@@ -272,6 +272,7 @@ export type {
   MemoryEncodeProposal,
   MemoryFragment,
   MemoryNode,
+  MemoryReadFragmentBudget,
   MemoryReadRequest,
   MemoryReadResponse,
   RenderedMemoryView,

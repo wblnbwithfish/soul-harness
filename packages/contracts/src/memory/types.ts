@@ -115,9 +115,21 @@ export interface MemoryReadRequest {
   readonly seedNodeIds?: readonly MemoryNodeId[];
 }
 
+export interface MemoryReadFragmentBudget {
+  readonly maxFragments: number;
+  readonly maxBytes: number;
+  readonly returnedFragments: number;
+  readonly returnedBytes: number;
+  readonly truncated: boolean;
+}
+
 export interface MemoryReadResponse {
   readonly baseVersion: number;
   readonly activeSet: ActiveMemorySet;
+  /** SH-013 E6 additive: true when any node/edge/seed/fragment/graph output was truncated. */
+  readonly truncated?: boolean;
+  /** SH-013 E6 additive: fragment count/byte budget outcome for this read. */
+  readonly fragmentBudget?: MemoryReadFragmentBudget;
 }
 
 /** One-shot encode proposal. Text is optional (B2); system fields are absent. */

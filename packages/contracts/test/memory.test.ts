@@ -266,6 +266,34 @@ describe('memory wire schemas', () => {
     expect(
       isValid('soul.memory.read.response.v1', { baseVersion: 0, activeSet: activeSetDoc }),
     ).toBe(true);
+    expect(
+      isValid('soul.memory.read.response.v1', {
+        baseVersion: 0,
+        activeSet: activeSetDoc,
+        truncated: false,
+        fragmentBudget: {
+          maxFragments: 256,
+          maxBytes: 262144,
+          returnedFragments: 0,
+          returnedBytes: 0,
+          truncated: false,
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isValid('soul.memory.read.response.v1', {
+        baseVersion: 0,
+        activeSet: activeSetDoc,
+        fragmentBudget: { maxFragments: 256, maxBytes: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      isValid('soul.memory.read.response.v1', {
+        baseVersion: 0,
+        activeSet: activeSetDoc,
+        unknown: true,
+      }),
+    ).toBe(false);
     expect(isValid('soul.memory.encode.proposal.v1', proposalDoc)).toBe(true);
     expect(isValid('soul.memory.rendered_view.v1', renderedDoc)).toBe(true);
     expect(isValid('soul.factual.gate.request.v1', gateRequestDoc)).toBe(true);

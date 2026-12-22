@@ -30,6 +30,7 @@ import {
   type FactualRecordId,
   type MemoryEncodeProposal,
   type MemoryNodeId,
+  type MemoryReadFragmentBudget,
   type MemoryReadRequest,
   type MemoryReadResponse,
   type PersonaEpoch,
@@ -533,9 +534,18 @@ export const consumerBadActiveSetEpoch: ActiveMemorySet = {
   // @ts-expect-error ActiveMemorySet.baseEpoch is PersonaEpoch, not node ContentEpoch
   baseEpoch: 1 as ContentEpoch,
 };
+export const consumerFragmentBudget: MemoryReadFragmentBudget = {
+  maxFragments: 256,
+  maxBytes: 262_144,
+  returnedFragments: 0,
+  returnedBytes: 0,
+  truncated: false,
+};
 export const consumerReadResponse: MemoryReadResponse = {
   baseVersion: 0,
   activeSet: consumerActiveSet,
+  truncated: false,
+  fragmentBudget: consumerFragmentBudget,
 };
 
 export const consumerActivationDefaults: ActivationParams = ACTIVATION_DEFAULTS;

@@ -13,6 +13,8 @@
 |---|---|---|
 | 代码 | **PR `#39` 已合并**：`f3cd24b`（contracts 窄批＋C-Fix＋E6 实现）；合并提交 `6e47770`（2026-12-23T01:27:51+08:00） | Gitee PR `#39`；`6e47770` 父提交含方案稿 PR `#38`（`cec1680`）；`git diff f3cd24b 6e47770` 为空 |
 | 独立审查 | **源码级逐行 PASS（无已证实缺陷）** | 源码逐项复核见 §5；独立审查方未独立复跑（Owner 已裁决豁免，见 §2） |
+
+> **增量修订（2026-12-23，PR #42，任务书 `SH-013-E6-IMPL-TASKBOOK`）**：DP4 改为合法显式种子优先、缺省/空/全无效时 fallback 到内核确定性基线种子；DP5 改为 capability 缺失/过期/撤销/未知/错 scope → 403 `untrusted_source`、管理 Bearer → 401 `auth_failed`；响应 schema 增加 additive `truncated?`/`fragmentBudget?`。§3/§5/§6 中与本修订不一致的旧表述以 §10 为准；本轮增量待审查与 Owner 确认。
 | Owner 签署 | **已签署（PASS，2026-12-23）** | §9 签署表；按 Owner 2026-12-23 书面指示落盘 |
 
 **PR `#38` 状态说明（A3）**：经 Gitee API 核实，PR `#38` 已处于 `merged` 状态（合并 `cec1680`，2026-12-23T01:27:34+08:00），方案稿 `36033c2` 内容已入库；不再存在待关闭的 open PR `#38`，无需也无法再执行关闭操作。方案稿已被 PR `#39` 的实现承接并 superseded。
@@ -104,3 +106,13 @@
 | 验收人 |  |  |  |  |
 
 **本表内容按 Owner 2026-12-23 的书面指示落盘；Owner 签署生效（PASS，2026-12-23）。**
+
+## 10. 任务书增量修订（SH-013-E6-IMPL-TASKBOOK，2026-12-23，PR #42）
+
+依据 Owner 下发的 `SH-013-E6-IMPL-TASKBOOK` 实施授权（增量）；本节记录对 §3/§5/§6 旧口径的修订，不改变原 E6 已合并记录与 Owner 原签署。增量内容待本轮 PR #42 审查及 Owner 确认。
+
+1. **DP4 入口种子**：保持 contracts additive `seedNodeIds?: MemoryNodeId[]`（≤20 唯一、`additionalProperties:false`）；合法显式种子优先；缺省/空/全部无效时 fallback 到**内核确定性基线种子**——仅从绑定 persona 图快照的 `ACTIVE`/`FADING` 节点中按 `accessibility × salience` 降序、`vividness` 降序、`updatedAt` 降序、`nodeId` 字典序升序取前 `maxSeeds`（默认 20，`activation=1`），不是 entry policy/认知策略；不存在/跨 persona/非 ACTIVE/FADING 显式 seed 仍静默不采纳；无候选节点时返回合法空活跃集。已增确定性排序/截断测试及真实 Daemon fallback E2E。
+2. **DP5 固定错误面**：`POST /v1/memory/read` 上 capability 缺失、过期/撤销/未知、错 scope、跨 persona 绑定统一 403 `untrusted_source`（固定防探测文案）；管理 Bearer 打 read 保留 401 `auth_failed`（路由通过管理 token verifier 区分，不复用 capability 授权）；`schema_invalid` 400、独立 per-capability 限流 429 `rate_limited`、`internal_error` 500、`Cache-Control: no-store` 不变。真实 Daemon E2E 覆盖缺失/过期/错 scope/persona 不符 403 与管理 Bearer 401。
+3. **响应 schema additive 字段**：contracts `soul.memory.read.response.v1` 增加可选顶层 `truncated?: boolean` 与 `fragmentBudget?: { maxFragments, maxBytes, returnedFragments, returnedBytes, truncated }`（`additionalProperties:false`，`maxFragments`/`returnedFragments` ≤256）；旧 `{ baseVersion, activeSet }` 响应仍合法；runtime read service 返回预算结果与截断聚合布尔，含 epoch/version 丢弃空集路径；contracts/type-assertions/consumer-check/runtime/Daemon 测试同步。无破坏性线协议变更。
+4. **红线保持**：无新 migration（仍 0001–0011）；不写权威记忆表/`activation_states`；无新第三方依赖；不改 adapter-sdk/stimuli/factual-gate；E4 F4、E5 K-A/O-A/C-A 仅登记；状态口径仍仅为“activation 数值引擎＋只读主观召回 API 已落地”（含上述任务书增量），不声称记忆功能/认知循环/遗忘/P4/P5 完成。
+5. **增量验证**：PR #42 自测含 contracts 240 tests（12 files）、runtime read-service 7 tests、Daemon E6 E2E 3 tests、consumer-check E2E（含 fallback 与 `truncated`/`fragmentBudget`），以及干净 checkout 全链 `pnpm run check`（格式/lint/typecheck/test/build/consumer-check）结果记录于 PR #42；独立审查/独立复跑仍按原证据口径声明（无独立第三方复跑，Owner 已裁决豁免）。

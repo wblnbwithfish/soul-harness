@@ -1226,6 +1226,7 @@ export class SoulDaemon {
           registry: adapterRegistry,
           readService: memoryReadService,
           rateLimiter: memoryReadRateLimiter,
+          isManagementBearer: (candidate) => token.verify(candidate),
         },
         securityModes: { service: factual },
         v2: {

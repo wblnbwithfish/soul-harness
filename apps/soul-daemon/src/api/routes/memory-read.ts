@@ -1,11 +1,14 @@
 /**
- * SH-013 E6 read-only subjective memory API transport (DP4-B/DP5 = A).
+ * SH-013 E6 read-only subjective memory API transport (DP4/DP5 taskbook).
  *
  * Transport/authorization only: per-adapter capability authentication,
  * `memory:read` scope with single-persona binding, independent per-capability
- * rate-limit bucket, then the runtime read service. Request body validation,
- * persona binding cross-check, graph/activation/fragment orchestration and fixed
- * error mapping live in runtime; no memory content is logged or cached here.
+ * rate-limit bucket, then the runtime read service. Per DP5 taskbook fixed
+ * surface: missing/expired/wrong-scope capability -> 403 `untrusted_source`;
+ * a management Bearer token presented to this capability route -> 401
+ * `auth_failed`. Request body validation, persona binding cross-check,
+ * graph/activation/fragment orchestration and fixed internal error mapping live
+ * in runtime; no memory content is logged or cached here.
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -25,6 +28,7 @@ export interface MemoryReadRouteServices {
   readonly registry: AdapterRegistryService;
   readonly readService: MemoryReadService;
   readonly rateLimiter: AdapterRateLimiter;
+  readonly isManagementBearer: (candidate: string) => boolean;
 }
 
 type ReadErrorCode = Extract<
@@ -60,15 +64,20 @@ export function registerMemoryReadRoutes(
     reply.header('cache-control', 'no-store');
     try {
       const capability = bearer(request.headers.authorization);
-      if (capability === undefined) {
+      if (capability !== undefined && services.isManagementBearer(capability)) {
         return sendReadError(reply, 'auth_failed');
+      }
+      if (capability === undefined) {
+        // DP5 taskbook: missing capability is a 403 fixed anti-probing refusal.
+        return sendReadError(reply, 'untrusted_source');
       }
 
       let entry: AdapterAuthentication;
       try {
         entry = services.registry.authenticate(capability);
       } catch {
-        return sendReadError(reply, 'auth_failed');
+        // Expired/revoked/unknown capability is indistinguishable on the fixed surface.
+        return sendReadError(reply, 'untrusted_source');
       }
 
       const boundPersonaId = binderPersona(entry.entry);
