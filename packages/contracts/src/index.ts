@@ -272,8 +272,10 @@ export type {
   MemoryEncodeProposal,
   MemoryFragment,
   MemoryNode,
+  MemoryReadFragmentBudget,
   MemoryReadRequest,
   MemoryReadResponse,
+  MemoryReadSeedMode,
   RenderedMemoryView,
   StateVersion,
 } from './memory/types.js';

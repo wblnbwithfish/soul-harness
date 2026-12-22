@@ -88,6 +88,17 @@ function readAll(
   }
 }
 
+function expireAdapter(databaseFile: string, adapterId: string): void {
+  const db = new DatabaseSync(databaseFile);
+  try {
+    db.prepare(
+      'UPDATE adapter_registry SET created_at = 1, expires_at = 2 WHERE adapter_id = ?',
+    ).run(adapterId);
+  } finally {
+    db.close();
+  }
+}
+
 function scanDirForCanary(dir: string, canary: string): string[] {
   const needle = Buffer.from(canary, 'utf8');
   const hits: string[] = [];
@@ -175,6 +186,7 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     const personaA = await createPersona(token, 'E6 A');
     const proposeCap = await issue(token, 'e6-writer', [personaA], ['memory:propose']);
     const readCap = await issue(token, 'e6-reader', [personaA], ['memory:read']);
+    const baselineCap = await issue(token, 'e6-baseline', [personaA], ['memory:read']);
 
     const personaRow = readAll(
       databaseFile,
@@ -251,6 +263,14 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect(read.headers.get('cache-control')).toBe('no-store');
     const response = read.body as {
       baseVersion: number;
+      truncated?: boolean;
+      fragmentBudget?: {
+        maxFragments: number;
+        maxBytes: number;
+        returnedFragments: number;
+        returnedBytes: number;
+        truncated: boolean;
+      };
       activeSet: {
         personaId: PersonaId;
         baseEpoch: number;
@@ -266,6 +286,11 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
       };
     };
     expect(response.baseVersion).toBe(baseVersion);
+    expect(response.truncated).toBe(false);
+    expect(response.fragmentBudget?.maxFragments).toBe(256);
+    expect(response.fragmentBudget?.maxBytes).toBe(256 * 1024);
+    expect(response.fragmentBudget?.returnedFragments).toBe(2);
+    expect(response.fragmentBudget?.truncated).toBe(false);
     expect(response.activeSet.personaId).toBe(personaA);
     expect(response.activeSet.baseEpoch).toBe(baseEpoch);
     expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual(committed.nodeIds);
@@ -287,6 +312,41 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect(second.status).toBe(200);
     expect((second.body as typeof response).activeSet.nodes).toHaveLength(1);
     expect((second.body as typeof response).activeSet.fragments).toHaveLength(1);
+
+    // DP4 clarification: default explicit mode (old request without seedMode) has no fallback.
+    const legacyDefaultRead = await call('POST', '/v1/memory/read', {
+      capability: readCap,
+      body: { personaId: personaA },
+    });
+    expect(legacyDefaultRead.status).toBe(200);
+    const legacyBody = legacyDefaultRead.body as typeof response;
+    expect(legacyBody.truncated).toBe(false);
+    expect(legacyBody.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 0,
+      returnedBytes: 0,
+      truncated: false,
+    });
+    expect(legacyBody.activeSet.nodes).toEqual([]);
+    expect(legacyBody.activeSet.edges).toEqual([]);
+    expect(legacyBody.activeSet.fragments).toEqual([]);
+
+    // DP4 clarification: baseline is adapter opt-in only via seedMode.
+    const baseline = await call('POST', '/v1/memory/read', {
+      capability: baselineCap,
+      body: { personaId: personaA, seedMode: 'baseline' },
+    });
+    expect(baseline.status).toBe(200);
+    const baselineBody = baseline.body as typeof response;
+    expect(baselineBody.truncated).toBe(false);
+    expect(baselineBody.fragmentBudget?.returnedFragments).toBe(2);
+    expect([...baselineBody.activeSet.nodes.map((node) => node.nodeId)].sort()).toEqual(
+      [...committed.nodeIds].sort(),
+    );
+    expect([...baselineBody.activeSet.fragments.map((fragment) => fragment.text)].sort()).toEqual(
+      [CANARY_1, CANARY_2].sort(),
+    );
 
     expect(readAll(databaseFile, 'SELECT COUNT(*) AS count FROM memory_nodes')[0]?.['count']).toBe(
       rowsBefore.nodes,
@@ -312,16 +372,16 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect(logText).toContain('memory_read_completed');
   }, 20_000);
 
-  it('enforces auth/scope/persona binding/cross-persona isolation/fixed errors and an independent rate bucket', async () => {
+  it('enforces DP5 fixed errors: missing/expired/scope/persona capabilities 403 while management Bearer is 401', async () => {
     const started = await startDaemon('sh-e6-read-guards-');
-    const { token } = started;
+    const { token, databaseFile } = started;
     const personaA = await createPersona(token, 'E6 Guard A', false);
     const personaB = await createPersona(token, 'E6 Guard B', false);
     const readCap = await issue(token, 'e6-reader', [personaA], ['memory:read']);
-    const readCap2 = await issue(token, 'e6-reader-2', [personaA], ['memory:read']);
-    const readRateCap = await issue(token, 'e6-reader-rate', [personaA], ['memory:read']);
     const noScopeCap = await issue(token, 'e6-no-scope', [personaA]);
+    const expiredCap = await issue(token, 'e6-reader-expired', [personaA], ['memory:read']);
     const readerB = await issue(token, 'e6-reader-b', [personaB], ['memory:read']);
+    expireAdapter(databaseFile, 'e6-reader-expired');
 
     const multiPersona = await call('POST', '/v1/adapters', {
       token,
@@ -337,13 +397,14 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect(multiPersona.status).toBe(400);
     expect((multiPersona.body as { error: { code: string } }).error.code).toBe('invalid_request');
 
+    const fixed403 = {
+      error: { code: 'untrusted_source', message: 'source is not trusted for this adapter' },
+    };
     const unauth = await call('POST', '/v1/memory/read', {
       body: { personaId: personaA },
     });
-    expect(unauth.status).toBe(401);
-    expect(unauth.body).toEqual({
-      error: { code: 'auth_failed', message: 'authentication failed' },
-    });
+    expect(unauth.status).toBe(403);
+    expect(unauth.body).toEqual(fixed403);
     const management = await call('POST', '/v1/memory/read', {
       token,
       body: { personaId: personaA },
@@ -357,17 +418,19 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
       body: { personaId: personaA },
     });
     expect(noScope.status).toBe(403);
-    expect(noScope.body).toEqual({
-      error: { code: 'untrusted_source', message: 'source is not trusted for this adapter' },
+    expect(noScope.body).toEqual(fixed403);
+    const expired = await call('POST', '/v1/memory/read', {
+      capability: expiredCap,
+      body: { personaId: personaA },
     });
+    expect(expired.status).toBe(403);
+    expect(expired.body).toEqual(fixed403);
     const personaMismatch = await call('POST', '/v1/memory/read', {
       capability: readCap,
       body: { personaId: personaB },
     });
     expect(personaMismatch.status).toBe(403);
-    expect((personaMismatch.body as { error: { code: string } }).error.code).toBe(
-      'untrusted_source',
-    );
+    expect(personaMismatch.body).toEqual(fixed403);
 
     const crossPersona = await call('POST', '/v1/memory/read', {
       capability: readerB,
@@ -375,6 +438,14 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     });
     expect(crossPersona.status).toBe(200);
     const crossBody = crossPersona.body as {
+      truncated?: boolean;
+      fragmentBudget?: {
+        maxFragments: number;
+        maxBytes: number;
+        returnedFragments: number;
+        returnedBytes: number;
+        truncated: boolean;
+      };
       activeSet: {
         personaId: PersonaId;
         baseEpoch: number;
@@ -387,9 +458,25 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect(crossBody.activeSet.nodes).toEqual([]);
     expect(crossBody.activeSet.edges).toEqual([]);
     expect(crossBody.activeSet.fragments).toEqual([]);
+    expect(crossBody.truncated).toBe(false);
+    expect(crossBody.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 0,
+      returnedBytes: 0,
+      truncated: false,
+    });
+  }, 20_000);
+
+  it('validates request schema negatives and enforces an independent per-capability rate bucket', async () => {
+    const started = await startDaemon('sh-e6-read-schema-rate-');
+    const { token } = started;
+    const personaA = await createPersona(token, 'E6 Rate A', false);
+    const readCap = await issue(token, 'e6-reader-2', [personaA], ['memory:read']);
+    const readRateCap = await issue(token, 'e6-reader-rate', [personaA], ['memory:read']);
 
     const badBody = await call('POST', '/v1/memory/read', {
-      capability: readCap2,
+      capability: readCap,
       body: { personaId: personaA, extra: true },
     });
     expect(badBody.status).toBe(400);
@@ -397,7 +484,7 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
       error: { code: 'schema_invalid', message: 'envelope failed schema validation' },
     });
     const badSeed = await call('POST', '/v1/memory/read', {
-      capability: readCap2,
+      capability: readCap,
       body: {
         personaId: personaA,
         seedNodeIds: ['mem_01JQ8Z3K5M7P9R2T4V6X8ZA001', 'mem_01JQ8Z3K5M7P9R2T4V6X8ZA001'],
@@ -405,11 +492,16 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     });
     expect(badSeed.status).toBe(400);
     const missingSeed = await call('POST', '/v1/memory/read', {
-      capability: readCap2,
+      capability: readCap,
       body: { personaId: personaA, seedNodeIds: ['mem_01JQ8Z3K5M7P9R2T4V6X8ZA999'] },
     });
     expect(missingSeed.status).toBe(200);
-    expect((missingSeed.body as typeof crossBody).activeSet.nodes).toEqual([]);
+    const missingBody = missingSeed.body as {
+      activeSet: { nodes: unknown[] };
+      truncated?: boolean;
+    };
+    expect(missingBody.activeSet.nodes).toEqual([]);
+    expect(missingBody.truncated).toBe(false);
 
     // Independent per-capability bucket: burst 3; a 4th invalid request is 429.
     for (let index = 0; index < 3; index += 1) {

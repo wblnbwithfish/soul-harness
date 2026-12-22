@@ -222,6 +222,17 @@ describe('SH-013 E6 runtime read service', () => {
     });
     expect(validateResponse(response)).toBe(true);
     expect(response.baseVersion).toBe(0);
+    expect(response.truncated).toBe(false);
+    expect(response.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 3,
+      returnedBytes:
+        Buffer.byteLength(`alpha ${CANARY_1}`, 'utf8') +
+        Buffer.byteLength(`beta ${CANARY_2}`, 'utf8') +
+        Buffer.byteLength(`gamma ${CANARY_3}`, 'utf8'),
+      truncated: false,
+    });
     expect(response.activeSet.personaId).toBe(PERSONA);
     expect(response.activeSet.baseEpoch).toBe(1);
     expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
@@ -276,11 +287,19 @@ describe('SH-013 E6 runtime read service', () => {
     expect(fx.logs.some((entry) => entry.event === 'memory_read_completed')).toBe(true);
   });
 
-  it('validates request schema, persona binding and returns empty active set without seeds or valid seeds', () => {
+  it('validates request schema, persona binding and returns empty active set in default explicit mode', () => {
     expect(
       errorCode(() =>
         fx.readService.read({
           body: { personaId: PERSONA, extra: true },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('schema_invalid');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: PERSONA, seedMode: 'auto' },
           boundPersonaId: PERSONA,
         }),
       ),
@@ -332,14 +351,92 @@ describe('SH-013 E6 runtime read service', () => {
     expect(noSeeds.activeSet.edges).toEqual([]);
     expect(noSeeds.activeSet.fragments).toEqual([]);
     expect(noSeeds.activeSet.baseEpoch).toBe(1);
+    expect(noSeeds.truncated).toBe(false);
+    expect(noSeeds.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 0,
+      returnedBytes: 0,
+      truncated: false,
+    });
+    expect(
+      fx.readService.read({
+        body: { personaId: PERSONA, seedMode: 'explicit' },
+        boundPersonaId: PERSONA,
+      }),
+    ).toEqual(noSeeds);
+    expect(fx.readService.read({ body: { personaId: PERSONA }, boundPersonaId: PERSONA })).toEqual(
+      noSeeds,
+    );
 
     const invalidSeedsOnly = fx.readService.read({
       body: { personaId: PERSONA, seedNodeIds: [NODE_B, `mem_${BODY}A999`] },
       boundPersonaId: PERSONA,
     });
-    expect(invalidSeedsOnly.activeSet.nodes).toEqual([]);
-    expect(invalidSeedsOnly.activeSet.fragments).toEqual([]);
-    expect(JSON.stringify(invalidSeedsOnly)).not.toContain('CANARYREADSERVICETHREE');
+    expect(validateResponse(invalidSeedsOnly)).toBe(true);
+    expect(invalidSeedsOnly).toEqual(noSeeds);
+    expect(JSON.stringify(invalidSeedsOnly)).not.toContain(NODE_B);
+  });
+
+  it('uses deterministic baseline seeds only when the adapter opts in with seedMode baseline', () => {
+    const baselineRead = fx.readService.read({
+      body: { personaId: PERSONA, seedMode: 'baseline' },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(baselineRead)).toBe(true);
+    expect([...baselineRead.activeSet.nodes.map((node) => node.nodeId)].sort()).toEqual([
+      NODE_1,
+      NODE_2,
+      NODE_3,
+    ]);
+    expect(baselineRead.activeSet.nodes.every((node) => node.activation >= 1)).toBe(true);
+    expect([...baselineRead.activeSet.edges.map((edge) => edge.edgeId)].sort()).toEqual([
+      EDGE_1,
+      EDGE_2,
+    ]);
+    expect(
+      [...baselineRead.activeSet.fragments.map((fragment) => fragment.fragmentId)].sort(),
+    ).toEqual([FRAG_1, FRAG_2, FRAG_3]);
+    expect(baselineRead.truncated).toBe(false);
+    expect(baselineRead.fragmentBudget?.returnedFragments).toBe(3);
+
+    const baselineIgnoresExplicitSeeds = fx.readService.read({
+      body: { personaId: PERSONA, seedMode: 'baseline', seedNodeIds: [NODE_B] },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(baselineIgnoresExplicitSeeds)).toBe(true);
+    expect(baselineIgnoresExplicitSeeds.activeSet).toEqual(baselineRead.activeSet);
+    expect(JSON.stringify(baselineIgnoresExplicitSeeds)).not.toContain(NODE_B);
+  });
+
+  it('selects baseline seeds deterministically by accessibility*salience then vividness/updatedAt/nodeId', () => {
+    withWrite(fx.store, (tx) => {
+      const update = tx.prepare(
+        'UPDATE memory_nodes SET accessibility = ?, salience = ?, vividness = ?, updated_at = ? WHERE id = ?',
+      );
+      update.run(0.2, 0.2, 0.9, 10, NODE_1);
+      update.run(0.5, 0.5, 0.8, 20, NODE_2);
+      update.run(0.9, 0.9, 0.1, 30, NODE_3);
+    });
+    const service = createMemoryReadService({
+      store: fx.store,
+      memoryGraph: fx.service,
+      activationDefaults: { maxSeeds: 1 },
+    });
+    try {
+      const response = service.read({
+        body: { personaId: PERSONA, seedMode: 'baseline' },
+        boundPersonaId: PERSONA,
+      });
+      expect(validateResponse(response)).toBe(true);
+      expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_3]);
+      expect(response.activeSet.nodes.map((node) => node.activation)).toEqual([1]);
+      expect(response.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([FRAG_3]);
+      expect(response.truncated).toBe(true);
+      expect(response.fragmentBudget?.truncated).toBe(false);
+    } finally {
+      service.dispose();
+    }
   });
 
   it('enforces subgraph limit and response byte budget deterministically', () => {
@@ -363,6 +460,14 @@ describe('SH-013 E6 runtime read service', () => {
       expect(validateResponse(response)).toBe(true);
       expect(response.activeSet.fragments).toEqual([]);
       expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+      expect(response.truncated).toBe(true);
+      expect(response.fragmentBudget).toEqual({
+        maxFragments: 256,
+        maxBytes: 12,
+        returnedFragments: 0,
+        returnedBytes: 0,
+        truncated: true,
+      });
     } finally {
       small.close();
     }

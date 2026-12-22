@@ -25,7 +25,10 @@ import type {
   ActiveMemorySet,
   ContentEpoch,
   MemoryEncodeProposal,
+  MemoryReadFragmentBudget,
   MemoryReadRequest,
+  MemoryReadResponse,
+  MemoryReadSeedMode,
   PersonaEpoch,
   RenderedMemoryView,
   StateVersion,
@@ -147,6 +150,20 @@ const legalReadRequest: MemoryReadRequest = {
 };
 void legalReadRequest;
 
+const readSeedMode: MemoryReadSeedMode = 'baseline';
+const legalBaselineReadRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  seedMode: readSeedMode,
+};
+void legalBaselineReadRequest;
+
+const badSeedModeRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  // @ts-expect-error seedMode is only explicit | baseline
+  seedMode: 'auto',
+};
+void badSeedModeRequest;
+
 const badSeedRequest: MemoryReadRequest = {
   personaId: MEMORY_PERSONA,
   // @ts-expect-error seedNodeIds only accepts MemoryNodeId, not PersonaId
@@ -166,3 +183,18 @@ void legalActiveSet;
 // @ts-expect-error PersonaEpoch and ContentEpoch are distinct brands
 const crossEpoch: ContentEpoch = 1 as PersonaEpoch;
 void crossEpoch;
+
+const legalFragmentBudget: MemoryReadFragmentBudget = {
+  maxFragments: 256,
+  maxBytes: 262_144,
+  returnedFragments: 0,
+  returnedBytes: 0,
+  truncated: false,
+};
+const legalReadResponse: MemoryReadResponse = {
+  baseVersion: 0,
+  activeSet: legalActiveSet,
+  truncated: false,
+  fragmentBudget: legalFragmentBudget,
+};
+void legalReadResponse;
