@@ -11,10 +11,13 @@ import type { EmotionLabel, MemoryLifecycle, SourceImpression, SubjectiveTime } 
 import type { MemoryKind, MemoryRelation } from './registry.js';
 
 declare const contentEpochBrand: unique symbol;
+declare const personaEpochBrand: unique symbol;
 declare const stateVersionBrand: unique symbol;
 
 /** Content epoch; distinct from stateVersion so the two cannot be swapped. */
 export type ContentEpoch = number & { readonly [contentEpochBrand]: 'ContentEpoch' };
+/** Persona forgetting generation; distinct from node contentEpoch. */
+export type PersonaEpoch = number & { readonly [personaEpochBrand]: 'PersonaEpoch' };
 /** Node/edge state version; distinct from contentEpoch. */
 export type StateVersion = number & { readonly [stateVersionBrand]: 'StateVersion' };
 
@@ -100,7 +103,7 @@ export interface ActiveMemoryFragment {
 
 export interface ActiveMemorySet {
   readonly personaId: PersonaId;
-  readonly baseEpoch: ContentEpoch;
+  readonly baseEpoch: PersonaEpoch;
   readonly nodes: readonly ActiveMemoryNode[];
   readonly edges: readonly ActiveMemoryEdge[];
   readonly fragments: readonly ActiveMemoryFragment[];
@@ -109,6 +112,7 @@ export interface ActiveMemorySet {
 export interface MemoryReadRequest {
   readonly personaId: PersonaId;
   readonly limit?: number;
+  readonly seedNodeIds?: readonly MemoryNodeId[];
 }
 
 export interface MemoryReadResponse {

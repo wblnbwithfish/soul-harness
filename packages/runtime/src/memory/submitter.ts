@@ -371,7 +371,9 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
     ) {
       throw new MemorySubmitError('memory_proposal_stale');
     }
-    return { contentEpoch: persona.epoch as ContentEpoch };
+    // SH-013 E6 DP1 C-Fix: a new node starts its own content/index generation at 1;
+    // the persona epoch stays the separate forgetting generation (DATA-MODEL §6).
+    return { contentEpoch: 1 as ContentEpoch };
   }
 
   function buildAndEncrypt(

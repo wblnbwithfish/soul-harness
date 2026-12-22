@@ -382,7 +382,7 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 
 1. **E5 记忆重启不可解（S4 = K-A）**：每个片段使用提交时生成的随机 32B 密钥并注入进程内 `KeyProvider`；密钥不持久化，Daemon 重启后已写密文不可解。持久密钥托管/包裹/轮换归 E7。
 2. **无持久 memory Outbox（S3 = O-A）**：提交后仅进程内 post-commit 回调与元数据日志；不写持久通知表，偏离冻结 §7.1 Outbox 措辞（Owner 已知悉接受）。
-3. **派生索引刷新为显式 no-op（S5）**：不写常驻明文 FTS/向量/索引；检索归 E6。节点 `contentEpoch = persona.epoch`。
+3. **派生索引刷新为显式 no-op（S5）**：不写常驻明文 FTS/向量/索引；检索归 E6。自 SH-013 E6 DP1 C-Fix 起，新建节点 `contentEpoch = 1`（节点局部内容/索引代际），与 Persona 遗忘代际 `personas.epoch` 分离；正文替换 bump 归 E7。
 4. **无生产会话关闭入口（S6 = C-A）**：`perception.clearSession` 与 Ingress 可选钩子已落地，但当前无生产路径自动调用。
 5. **幂等无索引 O(N)（DP3 = A）**：`(persona_id, source_event_id)` 通过既有分页扫描查找；未新增 migration/index；禁止内容哈希/指纹。
 6. **适配器版本来源待 E6（DP7）**：E5 仅以提案构造的 `baseVersion/baseEpoch` 与 persona 行版本/epoch 做事务外＋事务内双校验。

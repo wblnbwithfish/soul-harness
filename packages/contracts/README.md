@@ -198,8 +198,9 @@ TypeScript 用四型联合表达，JSON Schema 用四分支 `oneOf`（每支封�
 ### 7.2 版本与作用域语义
 
 - `MemoryEncodeProposal` 的 `baseVersion` / `baseEpoch` 为**批级必填**，语义固定为参照 `personas.version` / `personas.epoch`；`baseVersion ≥ 0`、`baseEpoch ≥ 1`。
-- `soul.memory.read.response.v1` 顶层必填 `baseVersion`（`personas.version` 快照）；`soul.memory.active_set.v1` 自身携带 `personaId` + `baseEpoch`，不得无作用域单独使用。
-- `MemoryNode.contentEpoch ≥ 1`；`stateVersion ≥ 0`。`ContentEpoch` 与 `StateVersion` 在类型上不可互换。
+- `soul.memory.read.response.v1` 顶层必填 `baseVersion`（`personas.version` 快照）；`soul.memory.active_set.v1` 自身携带 `personaId` + `baseEpoch`，不得无作用域单独使用。**SH-013 E6 窄批澄清**：`ActiveMemorySet.baseEpoch` 的语义与品牌类型为 `PersonaEpoch`（Persona 遗忘代际），线协议仍为 `integer ≥ 1`，与节点 `contentEpoch` 不可互换。
+- **SH-013 E6 additive 入口种子**：`MemoryReadRequest` 新增可选 `seedNodeIds?: MemoryNodeId[]`（最多 20 个、唯一、合法节点 ID；缺省/空数组合法，保持既有 `{ personaId, limit? }` 请求兼容）；Schema 不校验节点归属/lifecycle（归 E6 读服务，跨 persona/不存在 seed 不采纳且不泄漏）。`soul.memory.read.request.v1` 仍为 32 份 Schema 之一，无破坏性线协议变更。
+- `MemoryNode.contentEpoch ≥ 1`；`stateVersion ≥ 0`。`ContentEpoch`、`PersonaEpoch` 与 `StateVersion` 在类型上不可互换。
 - 提案 `nodes` 允许 `minItems: 0`；空批由 E5 校验 `edges=0` 后作 no-op done。提案节点 `text` 可选（B2）。
 - `tempId` 只保证形状；批内唯一、端点 ∈ 本批、空批规则与未注册 kind/relation 的拒绝均归 E5。`tempId` 可以形似正式 ID，但绝不可用来查库。
 
