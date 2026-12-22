@@ -37,8 +37,11 @@ import {
   verifySchema,
   type Store,
 } from '@soul-harness/persistence';
-import { createFactualRecordService } from '@soul-harness/factual-record';
-import { createMemoryKeyProvider, type KeyProvider } from '@soul-harness/memory-graph';
+import {
+  createEmptyKeyProvider,
+  createFactualRecordService,
+  type KeyProvider,
+} from '@soul-harness/factual-record';
 import type {
   NotificationDispatcherState,
   RetentionCoordinatorState,
@@ -288,7 +291,7 @@ export class SoulDaemon {
     this.#logger = options.logger;
     this.#clock = options.clock ?? ((): Date => new Date());
     this.#createNotifications = options.createNotifications ?? createDaemonNotifications;
-    this.#keyProvider = options.keyProvider ?? createMemoryKeyProvider([]);
+    this.#keyProvider = options.keyProvider ?? createEmptyKeyProvider();
     // A shutdown rejection is reported to whoever awaits `whenStopped()`; this
     // handler only prevents an unhandled-rejection crash when nobody does.
     this.#shutdownDone.promise.catch(() => undefined);

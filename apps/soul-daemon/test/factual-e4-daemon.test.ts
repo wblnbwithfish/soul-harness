@@ -22,9 +22,9 @@ import {
 import {
   COMPLETE_RECORD_NOTICE,
   COMPLETE_RECORD_NOTICE_VERSION,
+  createEmptyKeyProvider,
   createFactualRecordService,
 } from '@soul-harness/factual-record';
-import { createMemoryKeyProvider } from '@soul-harness/memory-graph';
 import { createRepositories, migrate, openStore, type Store } from '@soul-harness/persistence';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -117,9 +117,13 @@ describe('E4 real SoulDaemon E2E', () => {
     const databaseFile = join(dir, 'soul.db');
 
     // Pre-seed a mode-② persona and one complete factual record before start.
-    const seedProvider = createMemoryKeyProvider([
-      { personaId: PERSONA, domain: 'factual', keyPointer: KEY_A, key: randomBytes(32) },
-    ]);
+    const seedProvider = createEmptyKeyProvider();
+    seedProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'factual',
+      keyPointer: KEY_A,
+      key: randomBytes(32),
+    });
     const recordId = (() => {
       const store: Store = openStore({ file: databaseFile });
       try {

@@ -72,9 +72,6 @@ importers:
       '@soul-harness/factual-record':
         specifier: workspace:*
         version: link:../../packages/factual-record
-      '@soul-harness/memory-graph':
-        specifier: workspace:*
-        version: link:../../packages/memory-graph
       '@soul-harness/persistence':
         specifier: workspace:*
         version: link:../../packages/persistence

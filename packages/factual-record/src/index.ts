@@ -29,6 +29,9 @@ export type { FactualRecordErrorCode } from './errors.js';
 export { COMPLETE_RECORD_NOTICE, COMPLETE_RECORD_NOTICE_VERSION } from './service/notice.js';
 export type { CompleteRecordNotice } from './service/notice.js';
 
+export { createEmptyKeyProvider } from './service/key-provider.js';
+export type { KeyProvider } from './service/key-provider.js';
+
 export { createFactualRecordService } from './service/factual-record-service.js';
 export type {
   CreateFactualRecordInput,

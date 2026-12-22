@@ -23,10 +23,10 @@ import {
 import {
   COMPLETE_RECORD_NOTICE,
   COMPLETE_RECORD_NOTICE_VERSION,
+  createEmptyKeyProvider,
   createFactualRecordService,
   type FactualRecordService,
 } from '@soul-harness/factual-record';
-import { createMemoryKeyProvider, type MemoryKeyProvider } from '@soul-harness/memory-graph';
 import {
   createRepositories,
   migrate,
@@ -70,7 +70,7 @@ const validateGateResponse = ajv.compile(factualGateResponseSchema);
 const stores: Store[] = [];
 const dirs: string[] = [];
 const servers: LocalApiServer[] = [];
-const providers: MemoryKeyProvider[] = [];
+const providers: ReturnType<typeof createEmptyKeyProvider>[] = [];
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -82,7 +82,7 @@ afterEach(async () => {
   }
   for (const provider of providers.splice(0)) {
     try {
-      provider.destroyAll();
+      provider.destroyAll?.();
     } catch {
       /* already destroyed */
     }
@@ -130,7 +130,7 @@ interface Fixture {
   readonly dir: string;
   readonly store: Store;
   readonly repos: Repositories;
-  readonly provider: MemoryKeyProvider;
+  readonly provider: ReturnType<typeof createEmptyKeyProvider>;
   readonly service: FactualRecordService;
   readonly registry: ReturnType<typeof createAdapterRegistryService>;
   readonly server: LocalApiServer;
@@ -173,24 +173,22 @@ async function makeFixture(
     if (nowFailure) throw new Error('clock failure');
     return NOW;
   };
-  const seeds = options.emptyProvider
-    ? []
-    : [
-        {
-          personaId: PERSONA_A,
-          domain: 'factual' as const,
-          keyPointer: KEY_A,
-          key: randomBytes(32),
-        },
-        {
-          personaId: PERSONA_B,
-          domain: 'factual' as const,
-          keyPointer: KEY_B,
-          key: randomBytes(32),
-        },
-      ];
-  const provider = createMemoryKeyProvider(seeds);
+  const provider = createEmptyKeyProvider();
   providers.push(provider);
+  if (!options.emptyProvider) {
+    provider.injectKey({
+      personaId: PERSONA_A,
+      domain: 'factual',
+      keyPointer: KEY_A,
+      key: randomBytes(32),
+    });
+    provider.injectKey({
+      personaId: PERSONA_B,
+      domain: 'factual',
+      keyPointer: KEY_B,
+      key: randomBytes(32),
+    });
+  }
   const service = createFactualRecordService({ store, keyProvider: provider, now });
 
   // Mode ② for A and B; B is later forced back to ① while its key stays

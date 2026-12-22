@@ -36,10 +36,18 @@ describe('T13 — public surface and dependency boundaries', () => {
       'FACTUAL_RECORD_ERROR_CODES',
       'FACTUAL_RECORD_ERROR_MESSAGES',
       'FactualRecordError',
+      'createEmptyKeyProvider',
       'createFactualRecordService',
       'isFactualRecordError',
     ]);
     expect('createFactualRecordServiceInternal' in pkg).toBe(false);
+  });
+
+  it('exports an empty fail-closed provider factory for assembly', () => {
+    const provider = pkg.createEmptyKeyProvider();
+    expect(typeof provider.injectKey).toBe('function');
+    expect(typeof provider.invalidateDomain).toBe('function');
+    provider.destroyAll?.();
   });
 
   it('declares only the approved workspace dependencies and single "." export', () => {

@@ -1,8 +1,8 @@
 # `@soul-harness/factual-record` — complete record 领域服务（SH-013 E4）
 
 - **地位**：P3 领域能力包（[MODULES](../../docs/architecture/MODULES.md) §3：依赖 `contracts`、`persistence`、`memory-graph`）。
-- **当前状态**：**E4 实现已提交，待独立审查与 Owner 验收**。提供 `security_mode` 读取/切换编排、complete mode notice、服务级 factual record 写入、读取闸门（`readViaGate`）与审计编排。
-- **不声称**：不提供适配器 HTTP 写入路由（E4 只服务级写入；外部读取只经 Daemon `POST /v1/factual/gate`）；不提供生产密钥供给（DP2 A 注入式，密钥文件/包裹/轮换归 E7/Daemon）；不提供 `POST /v1/stimuli` 改造（X4）；不做追溯处置与金丝雀清理（E5/E8）；不调 `wal_checkpoint`、不写墓碑、不提升 epoch（E7）。
+- **当前状态**：**E4 实现已提交，待独立审查与 Owner 验收**。提供 `security_mode` 读取/切换编排、complete mode notice、服务级 factual record 写入、读取闸门（`readViaGate`）与审计编排，以及装配层默认失败关闭的空 `KeyProvider` 工厂 `createEmptyKeyProvider`。
+- **不声称**：不提供适配器 HTTP 写入路由（E4 只服务级写入；外部读取只经 Daemon `POST /v1/factual/gate`）；不提供生产密钥供给（DP2 A 注入式，密钥文件/包裹/轮换归 E7/Daemon；本包只提供空 provider 工厂供装配默认失败关闭）；不提供 `POST /v1/stimuli` 改造（X4）；不做追溯处置与金丝雀清理（E5/E8）；不调 `wal_checkpoint`、不写墓碑、不提升 epoch（E7）。
 
 ## 1. 负责什么 / 不负责什么
 
@@ -43,6 +43,7 @@ createFactualRecordService({
 //       FactualGateReadResult、SecurityModeView、SwitchSecurityModeInput、
 //       SecurityModeSwitchResult、FactualRecordLogger
 
+createEmptyKeyProvider(): KeyProvider // 空密钥库工厂（装配层默认失败关闭；支持 injectKey）
 COMPLETE_RECORD_NOTICE_VERSION // 'complete_record_notice_v1'
 COMPLETE_RECORD_NOTICE         // frozen { version, statements: [三条中文] }
 FACTUAL_RECORD_ERROR_CODES     // 10 个固定错误码

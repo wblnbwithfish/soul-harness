@@ -81,6 +81,7 @@ import {
   COMPLETE_RECORD_NOTICE_VERSION,
   FACTUAL_RECORD_ERROR_CODES,
   FactualRecordError,
+  createEmptyKeyProvider,
   createFactualRecordService,
   isFactualRecordError,
   type FactualRecordService,
@@ -444,6 +445,7 @@ export const consumerFactualError: FactualRecordError = new FactualRecordError(
 );
 export const consumerFactualErrorCodes: readonly string[] = FACTUAL_RECORD_ERROR_CODES;
 export const consumerFactualErrorIsError: boolean = isFactualRecordError(consumerFactualError);
+export const consumerFactualEmptyProvider: KeyProvider = createEmptyKeyProvider();
 export const consumerFactualNoticeVersion: string = COMPLETE_RECORD_NOTICE_VERSION;
 export const consumerFactualNoticeStatements: readonly string[] = COMPLETE_RECORD_NOTICE.statements;
 export const consumerFactualService: FactualRecordService = createFactualRecordService({

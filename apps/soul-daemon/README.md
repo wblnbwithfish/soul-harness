@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。**E4（待独立审查/P0 安全复核）**新增：注入式 `KeyProvider`（生产默认空 provider，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、空 Handler Map 的 Scheduler，以及本地 HTTP / WebSocket / Health。启动可进入 `RUNNING`；这不表示认知循环或任务派发已经实现。**E4（待独立审查/P0 安全复核）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责

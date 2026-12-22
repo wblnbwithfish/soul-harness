@@ -1018,6 +1018,10 @@ assert.equal(factualRecord.COMPLETE_RECORD_NOTICE_VERSION, 'complete_record_noti
 assert.equal(factualRecord.COMPLETE_RECORD_NOTICE.statements.length, 3);
 assert.equal(factualRecord.FACTUAL_RECORD_ERROR_CODES.includes('factual_gate_denied'), true);
 assert.equal(factualRecord.FACTUAL_RECORD_ERROR_CODES.length, 10);
+assert.equal(typeof factualRecord.createEmptyKeyProvider, 'function');
+const emptyFactualProvider = factualRecord.createEmptyKeyProvider();
+assert.equal(typeof emptyFactualProvider.injectKey, 'function');
+emptyFactualProvider.destroyAll();
 assert.equal(
   factualRecord.isFactualRecordError(new factualRecord.FactualRecordError('factual_gate_denied')),
   true,
