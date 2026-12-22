@@ -37,7 +37,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
   批次 C（检查点读写与恢复读取）+ 批次 D（集成验收）已完成**；
   **SH-013 E2（P3 存储底座）已落地**：0007–0009 schema、密钥指针接口、memory/factual/activation/gate-audit
   仓储与 `walCheckpointTruncate` 原语；
-  **SH-013 E4 存储增补已提交待审**：0010 `persona_security_mode_audits`、0011
+  **SH-013 E4 存储增补已合并（P0 复核签署见 E4 方案稿 §16）**：0010 `persona_security_mode_audits`、0011
   `adapter_registry.scopes_json`、`personas.compareAndSetSecurityMode` 共享 `version` CAS、
   切换审计仓储与 adapter scopes（单 persona 绑定）。
   **这不是"记忆功能/遗忘/闸门/加密已实现"**：AEAD 加密与内存密钥管理已由 E3 落地；E4 复用

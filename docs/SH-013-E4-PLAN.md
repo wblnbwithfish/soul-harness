@@ -553,7 +553,7 @@ ALTER TABLE adapter_registry
 
 ## 14. 已知限制 / 状态诚实
 
-- 本文件是方案稿；**未获得实施授权**；在 Owner 对 DP1–DP6 与附加项裁决前，不进行任何代码实现、migration 编写或分支/PR 实现提交。
+- 本文件是方案稿；实施授权与 DP 裁决已由 Owner 开工授权记录确认，P0 复核签署与授权确认见 §16。
 - 实现完成且通过审查前，不得声称"E4 完成/闸门可用/模式②可用/记忆功能完成/遗忘完成/认知完成"。E4 整批验收前须完成 Owner 安排的独立 **P0 安全复核**（§10.1）；未通过不得宣称通过验收或解除 MODULES §7 启用门槛。
 - 模式①默认不启用完整事实；模式②只有用户命令可开启，且开启文案三条须全部呈现。
 - DP2 选 A 时：Daemon 默认无生产密钥供给；模式②写入/读取需注入的 KeyProvider，否则失败关闭；生产密钥托管/包裹/轮换/销毁持久化未交付（E7/Daemon）。
@@ -570,3 +570,19 @@ ALTER TABLE adapter_registry
 3. Owner 另行授权实施（从基线 `46e42c7b4344ba93d8986ea26bf5bf3f3932f1b6` 创建实现分支）→ DSH 实现 → PR → 独立审查逐行审查 → Owner 合并 → Owner 安排独立 **P0 安全复核**（§10.1，实施方不自审）→ Owner 整批验收签署。
 4. 共享核心文件（MODULES/persistence/memory-graph/contracts/daemon 装配）按规则 §5/§6 先方案后审查；禁 push main、禁 auto-merge。
 5. 实施交付报告按 AI-DEVELOPMENT-RULES §12 模板（做了什么/状态/测试/是否改运行时/边界安全/未决/下一步），证据口径按 §10。
+
+---
+
+## 16. P0 安全复核签署（2026-12-22）
+
+- **复核对象**：PR #32（分支 `feature/sh013-e4-impl`，复核时 HEAD `b88a697`）。
+- **复核执行方**：独立审查方（Owner 安排，独立于实施方 DSH）。结论：**CONDITIONAL PASS**——P0 安全逻辑逐行通过（模式①闸门拒绝/禁写、跨 persona 统一拒绝且不探测、factual 域强制、密文完整性哈希、②→① 失败关闭顺序、①→② 告知确认、CAS 原子性、授权读审计失败即扣留明文、审计仅元数据、一次性明文/零化、生产默认空 provider 失败关闭），F-E4-1 边界清理达标（不暴露 `createMemoryKeyProvider`，Daemon 经 `factual-record` 工厂装配）。
+- **合并前三件闭环**：
+  1. **授权确认**：Owner 于 2026-12-22 明示授权（"授权了 往里干"）：MODULES §3 修订（`factual-record` 依赖 `contracts, persistence, memory-graph`，同层显式依赖注记）、memory-graph（factual AAD / `invalidateDomain` / `injectKey`）、persistence（0010/0011）均属开工授权 DP1–DP6 与附加确认范围。
+  2. **干净全绿（锁定 Node 24.21.0）**：从 Gitee 干净 clone `feature/sh013-e4-impl`（`b88a697`，`core.autocrlf=false`），Node `v24.21.0`（与 `.nvmrc` 一致）下：`format:check`、`lint`、`typecheck`（turbo 9 包）、`build`、`check:consumer` 全部 exit 0；全量测试 `vitest run --maxWorkers=1 --testTimeout=20000` → **132 files / 1527 passed / 9 skipped**，exit 0。
+  3. **P0 签署**：本节即签署记录。P0 通过；MODULES §7 `factual-record` 启用门槛中"P0 安全复核"项已满足。
+- **登记项处置（Owner 知悉）**：
+  - **切换审计 gap 不对称**：②→① 审计 3 次重试耗尽时切换仍生效（`auditRecorded:false` + metric `factual_mode_switch_audit_gap`）。安全态已生效不回滚为接受取舍；审计 trail 可能存在 gap，补偿/巡检属后续运维与审计层。
+  - **模式②生产状态**：模式②逻辑已落地；生产默认空 provider 失败关闭（闸门恒拒绝），真实密钥文件/包裹/轮换归 E7/Daemon。对外表述为"模式②逻辑已落地、生产待 E7 供钥"，不得写"完整记录已可用"。
+  - **EphemeralText 拷贝确认**：构造器对 `Uint8Array` 入参执行 `Buffer.alloc(byteLength)` + `set()` 拷贝（memory-graph `src/service/ephemeral.ts`），服务 `finally` 零化原 buffer 不影响句柄内容（P0 复核点确认）。
+- **合并**：Owner 授权后执行 PR #32 合并；合并后基线以 main HEAD 为准，整批验收签署以本节与合并记录为据。
