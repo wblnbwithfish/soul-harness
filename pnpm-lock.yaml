@@ -11,6 +11,9 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0)
+      '@soul-harness/activation':
+        specifier: workspace:*
+        version: link:packages/activation
       '@soul-harness/attention':
         specifier: workspace:*
         version: link:packages/attention
@@ -81,6 +84,9 @@ importers:
       '@soul-harness/factual-record':
         specifier: workspace:*
         version: link:../../packages/factual-record
+      '@soul-harness/memory-graph':
+        specifier: workspace:*
+        version: link:../../packages/memory-graph
       '@soul-harness/perception':
         specifier: workspace:*
         version: link:../../packages/perception
@@ -146,6 +152,19 @@ importers:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@24.19.2)(jsdom@27.4.0)
+
+  packages/activation:
+    dependencies:
+      '@soul-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@soul-harness/memory-graph':
+        specifier: workspace:*
+        version: link:../memory-graph
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
 
   packages/adapter-sdk:
     dependencies:
@@ -230,6 +249,9 @@ importers:
 
   packages/runtime:
     dependencies:
+      '@soul-harness/activation':
+        specifier: workspace:*
+        version: link:../activation
       '@soul-harness/contracts':
         specifier: workspace:*
         version: link:../contracts

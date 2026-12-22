@@ -248,3 +248,24 @@ export type {
   SessionCleanupOptions,
 } from './memory/session-cleanup.js';
 export { findEncodedNodesForEvent } from './memory/idempotency.js';
+
+// SH-013 E6 read-only subjective memory API service.
+export {
+  MEMORY_READ_ERROR_CODES,
+  MemoryReadError,
+  isMemoryReadError,
+} from './memory/read-errors.js';
+export type { MemoryReadErrorCode } from './memory/read-errors.js';
+export {
+  MEMORY_READ_DEFAULT_LIMIT,
+  MEMORY_READ_MAX_FRAGMENTS,
+  MEMORY_READ_MAX_GRAPH_EDGES,
+  MEMORY_READ_MAX_GRAPH_NODES,
+  MEMORY_READ_MAX_RESPONSE_BYTES,
+  createMemoryReadService,
+} from './memory/read-service.js';
+export type {
+  MemoryReadService,
+  MemoryReadServiceOptions,
+  ReadMemoryInput,
+} from './memory/read-service.js';

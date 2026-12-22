@@ -343,6 +343,7 @@ stats(): SchedulerStats
 | `test/ingress.test.ts` | 33 项。真实 SQLite：信封正反例与注入时钟、去重不插第二行且不声称正文一致、终态不重开、唯一约束冲突后的幂等收敛、会话复用与关闭后新建、金丝雀正文只活在 TTL 缓冲里、source 与人格两级在途上限、入队前背压、过期正文不可读、受理期间 TTL 到期时返回值与库一致、提交后时钟抛错仍返回已提交状态并进入无正文收口队列、TTL 元数据失败后的重试且时钟抛错不产生未处理 rejection、定时器登记失败与提前触发后重注册失败都收成 `processing_failed`、快照不被事后篡改、`receivedAt` 取入口时间、人格与 source 隔离、同人格串行、日志失败不掩盖结果、非法配置与非法参数拒绝 Promise |
 | `test/recovery.test.ts` | 61 项。真实 SQLite：`recoverRuntime` 的参数与预算、U1–U6、`attempt` 在恢复时不变、取消边界、无法物化的 attempt 按 `invalid_task_row` 失败关闭 |
 | `test/scheduler.test.ts` | 50 项。真实 SQLite + 注入时钟/手动定时器：配置与 policy 校验、未注册 kind 不领取、attempt/runId 语义、priority / scheduled_at / id 排序、未到期与人格门控、每单元与全局并发、轮转公平、成功/失败收口、固定退避、maxAttempts 终止、Recovery 不增 attempt、pause/resume/cancel 与 running 取消拒绝、CAS 冲突不盲写、stop 等待与不重启、Store lease 双向互斥与异常释放、最早到期定时唤醒、wake 恢复、零忙轮询、日志不含 payload/异常正文、源码无 SQL、入口不导出 lease 内部件 |
+| `test/memory-read-service.test.ts`（E6） | 真实 SQLite＋真实 memory-graph＋真实 keyProvider：请求 schema/绑定/空 seed/非法 seed、活跃子图与一次性片段解密、响应字节预算与片段上限、多次读不写库、epoch 变化丢弃活跃集、version 变化重试一次、密钥失效跳过片段且无金丝雀泄漏 |
 
 OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」写成验收。
 
@@ -382,7 +383,7 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 
 1. **E5 记忆重启不可解（S4 = K-A）**：每个片段使用提交时生成的随机 32B 密钥并注入进程内 `KeyProvider`；密钥不持久化，Daemon 重启后已写密文不可解。持久密钥托管/包裹/轮换归 E7。
 2. **无持久 memory Outbox（S3 = O-A）**：提交后仅进程内 post-commit 回调与元数据日志；不写持久通知表，偏离冻结 §7.1 Outbox 措辞（Owner 已知悉接受）。
-3. **派生索引刷新为显式 no-op（S5）**：不写常驻明文 FTS/向量/索引；检索归 E6。自 SH-013 E6 DP1 C-Fix 起，新建节点 `contentEpoch = 1`（节点局部内容/索引代际），与 Persona 遗忘代际 `personas.epoch` 分离；正文替换 bump 归 E7。
+3. **派生索引刷新为显式 no-op（S5）**：E5 不写常驻明文 FTS/向量/索引。自 SH-013 E6 DP1 C-Fix 起，新建节点 `contentEpoch = 1`（节点局部内容/索引代际），与 Persona 遗忘代际 `personas.epoch` 分离；正文替换 bump 归 E7。E6 只读召回 API 的向量索引在 `memory-graph` 进程中易失构建，不参与 HTTP 读路径；生产语义嵌入归 E8。
 4. **无生产会话关闭入口（S6 = C-A）**：`perception.clearSession` 与 Ingress 可选钩子已落地，但当前无生产路径自动调用。
 5. **幂等无索引 O(N)（DP3 = A）**：`(persona_id, source_event_id)` 通过既有分页扫描查找；未新增 migration/index；禁止内容哈希/指纹。
 6. **适配器版本来源待 E6（DP7）**：E5 仅以提案构造的 `baseVersion/baseEpoch` 与 persona 行版本/epoch 做事务外＋事务内双校验。
@@ -390,3 +391,24 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 8. **正文不旁路留存**：正文只在请求内存、加密前短暂缓冲与密文中；不进日志、错误体、`tasks.payload_json`、`events.summary`、checkpoint；错误消息固定。
 9. **单写入者／SQLite 同步**：短事务以 `withWrite` 单写者保证；无跨进程分布式锁语义。
 10. **降级边界**：等待器超时抛出由 Scheduler 重试；外部适配器模型失败/超时不会阻塞 `/v1/stimuli`，事件保持 `accepted`；TTL 到期后重试自动停止。
+
+## 10. SH-013 E6 只读主观记忆召回服务（runtime 侧）
+
+**状态口径：activation 数值引擎＋只读主观召回 API 已落地；不表示"记忆功能/认知循环/遗忘已完成"，也不表示 P4 或自动召回策略已实现。**
+
+新增（`src/memory/read-service.ts`、`read-errors.ts`，均为 E6 additive；E1–E5 既有行为保持）：
+
+- **`createMemoryReadService({ store, memoryGraph, logger?, now?, activationDefaults?, maxGraphNodes?, maxGraphEdges?, maxResponseBytes? })`**：只读单次 `stepActivation`（`dtMs=0`、初始状态为空），不持有跨请求激活状态；`read({ body, boundPersonaId })` 同步返回 `MemoryReadResponse`。
+- **请求纪律（DP4-B）**：严格 ajv 校验 `soul.memory.read.request.v1`（严格模式＋注册 `x-ephemeral` 注解 keyword）与 persona 绑定交叉校验；只使用请求显式 `seedNodeIds`，缺省/全空/全部无效均为合法空活跃集。不存在、跨 persona、lifecycle 非 `ACTIVE`/`FADING` 的 seed **静默不采纳**；格式非法（如重复 seed、超 20 个、额外字段）由 contracts schema 统一 `schema_invalid` 400，不泄露内部原因。`limit` 省略默认 20，作为激活 `maxActiveNodes`。
+- **图快照**：通过 `memoryGraph.listNodes` / `listEdges` 分页读取绑定 persona 的图（默认上限 5000 节点 / 10000 边，可配置；截断仅记录元数据 `memory_read_graph_truncated`），不跨 persona。激活传播/子图上限/Hub 抑制遵循 `@soul-harness/activation` 默认参数与硬上限。
+- **快照一致性**：读 persona `version`/`epoch` → 读图快照 → 激活 → 重读 persona；若 `epoch` 变化，丢弃活跃集返回空集＋最新 `baseVersion`/`baseEpoch`；仅 `version` 变化时重取一次，仍不一致返回空集＋最新值。`baseVersion = personas.version`，`baseEpoch = personas.epoch`（contracts `PersonaEpoch` 品牌语义）。
+- **一次性片段解密**：仅活跃节点经 `memoryGraph.listFragmentsByNode` + `getFragment` 解密，逐个 `EphemeralText.take()` 一次并 `dispose()`；密钥不可用/失效/解密失败跳过该片段并记录仅元数据日志（`memory_read_fragment_skipped`，不记正文/密钥/底层错误）；响应片段数 ≤256、UTF-8 响应预算默认 256 KiB（超限截断并记录元数据）。不缓存明文、不写权威库、不改 persona version/epoch/记忆行、不写 `activation_states`、无新 migration、无第三方运行时依赖。
+- **审计日志**：只写元数据事件 `memory_read_completed` / `memory_read_failed` / `memory_read_fragment_skipped` / `memory_read_graph_truncated`（`personaId`、`baseVersion`、`baseEpoch`、`nodeCount`、`edgeCount`、`fragmentCount`、`skippedFragmentCount`、`readBytes`、`seedCount`、`code`、`outcome` 等）；不记录片段正文、节点正文、密钥或密文。
+
+### E6 诚实限制
+
+1. **仅显式种子、只读主观召回**：没有默认种子选择、entry policy、自动向量召回、渲染或认知循环；`seedNodeIds` 由调用方提供。`POST /v1/memory/read` 是能力门控只读 API，不是完整记忆功能。
+2. **向量索引不参与 HTTP 读路径**：E6 在 `memory-graph` 落地进程内易失向量索引与确定性非语义嵌入基线，但读服务只做图上的 spreading activation；向量索引供后续 E8/上层使用，无持久索引/向量表。
+3. **激活状态为易失/单步**：runtime 读服务不持久化激活状态、不写 `activation_states`；`@soul-harness/activation` 的 per-persona 引擎为纯内存，重启即空。
+4. **快照不一致按失败关闭**：epoch 变化或重试后 version 仍变化时返回合法空活跃集与最新 base 值，不返回可能跨越遗忘代际的活跃节点。
+5. **无片段/密钥则无正文**：默认 Daemon `KeyProvider` 为空（失败关闭），重启后 E5 随机密钥不持久化（S4），片段解密失败按跳过处理；持久密钥与正文替换 bump 归 E7，生产语义嵌入归 E8。

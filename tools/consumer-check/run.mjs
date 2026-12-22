@@ -34,6 +34,7 @@ import {
   isRetryableErrorCode,
   stimulusInputV1Schema,
 } from '@soul-harness/contracts';
+import * as activation from '@soul-harness/activation';
 import * as attention from '@soul-harness/attention';
 import * as factualRecord from '@soul-harness/factual-record';
 import * as memoryGraph from '@soul-harness/memory-graph';
@@ -894,7 +895,10 @@ assert.equal(memoryGraph.MEMORY_KEY_DOMAINS.includes('archive'), false);
 assert.equal(typeof memoryGraph.createMemoryGraphService, 'function');
 assert.equal(typeof memoryGraph.createMemoryKeyProvider, 'function');
 assert.equal(typeof memoryGraph.openLexicalIndexSession, 'function');
-assert.equal('openVectorIndexSession' in memoryGraph, false, 'vector index is type-only in E3');
+assert.equal(typeof memoryGraph.openVectorIndexSession, 'function');
+assert.equal(typeof memoryGraph.createInMemoryVectorIndexFactory, 'function');
+assert.equal(typeof memoryGraph.createDeterministicEmbeddingProvider, 'function');
+assert.equal(typeof memoryGraph.createVolatileVectorIndexCache, 'function');
 
 const mgDir = mkdtempSync(join(tmpdir(), 'sh-consumer-memory-graph-'));
 try {
@@ -951,6 +955,29 @@ try {
     session.close();
     assert.throws(
       () => session.search('alpha'),
+      (error) =>
+        memoryGraph.isMemoryGraphError(error) && error.code === 'memory_index_session_closed',
+    );
+
+    const vector = memoryGraph.createInMemoryVectorIndexFactory().open({
+      personaId: PERSONA,
+      dimension: 2,
+      budget: { maxEntries: 1 },
+    });
+    vector.upsert({ fragmentId, vector: new Float32Array([1, 0]) });
+    assert.equal(vector.search(new Float32Array([1, 0]))[0].fragmentId, fragmentId);
+    assert.throws(
+      () =>
+        vector.upsert({
+          fragmentId: 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0AB2',
+          vector: new Float32Array([0, 1]),
+        }),
+      (error) =>
+        memoryGraph.isMemoryGraphError(error) && error.code === 'memory_index_budget_exceeded',
+    );
+    vector.close();
+    assert.throws(
+      () => vector.search(new Float32Array([1, 0])),
       (error) =>
         memoryGraph.isMemoryGraphError(error) && error.code === 'memory_index_session_closed',
     );
@@ -1256,6 +1283,68 @@ try {
       ),
       1,
     );
+    assert.equal(
+      persistence.withRead(
+        store,
+        (tx) => tx.prepare('SELECT content_epoch FROM memory_nodes').get().content_epoch,
+      ),
+      1,
+    );
+
+    // E6 read service over the real E5 rows: real SQLite, one-shot decrypt, no writes.
+    const graph = memoryGraph.createMemoryGraphService({
+      store,
+      keyProvider: provider,
+      now: () => NOW,
+    });
+    const readService = runtime.createMemoryReadService({
+      store,
+      memoryGraph: graph,
+      logger: noop,
+      now: () => NOW,
+    });
+    const readInput = {
+      boundPersonaId: E5_PERSONA,
+      body: { personaId: E5_PERSONA, seedNodeIds: submitted.nodeIds },
+    };
+    const readResult = readService.read(readInput);
+    assert.equal(readResult.baseVersion, 0);
+    assert.equal(readResult.activeSet.baseEpoch, 1);
+    assert.deepEqual(
+      readResult.activeSet.nodes.map((node) => node.nodeId),
+      submitted.nodeIds,
+    );
+    assert.equal(readResult.activeSet.fragments.length, 1);
+    assert.equal(readResult.activeSet.fragments[0].text, canary);
+    const secondRead = readService.read(readInput);
+    assert.equal(secondRead.activeSet.fragments[0].text, canary);
+    assert.equal(
+      persistence.withRead(
+        store,
+        (tx) => tx.prepare('SELECT COUNT(*) AS n FROM memory_nodes').get().n,
+      ),
+      1,
+    );
+    readService.dispose();
+
+    // E6 volatile vector index over the same real encrypted fragments.
+    const embedder = memoryGraph.createDeterministicEmbeddingProvider();
+    const vectorSession = memoryGraph.openVectorIndexSession(graph, {
+      personaId: E5_PERSONA,
+      embeddingProvider: embedder,
+    });
+    const vectorHits = vectorSession.search(embedder.embed(canary));
+    assert.equal(vectorHits[0].fragmentId, submitted.fragmentIds[0]);
+    assert.equal(JSON.stringify(vectorHits).includes(canary), false);
+    assert.equal(JSON.stringify(vectorSession).includes(canary), false);
+    const vectorCache = memoryGraph.createVolatileVectorIndexCache();
+    const cached = vectorCache.refresh({ service: graph, personaId: E5_PERSONA, baseEpoch: 1 });
+    assert.equal(cached.search(embedder.embed(canary))[0].fragmentId, submitted.fragmentIds[0]);
+    vectorCache.invalidateNode(E5_PERSONA, submitted.nodeIds[0]);
+    assert.equal(vectorCache.get(E5_PERSONA), null);
+    vectorSession.close();
+    vectorCache.close();
+
     const canaryBytes = Buffer.from(canary, 'utf8');
     for (const name of readdirSync(e5Dir)) {
       assert.equal(
@@ -1274,6 +1363,69 @@ try {
   rmSync(e5Dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
+// --- SH-013 E6 activation numeric engine consumer smoke -----------------------
+
+assert.equal(activation.ACTIVATION_DEFAULTS.maxHops, 2);
+assert.equal(activation.ACTIVATION_DEFAULTS.maxActiveNodes, 20);
+assert.equal(activation.ACTIVATION_ERROR_CODES.includes('activation_state_closed'), true);
+assert.equal(activation.activationHubFactor(16, 8), 0.5);
+const ACT_BODY = '01JQ8Z3K5M7P9R2T4V6X8Z';
+const ACT_PERSONA = `psn_${ACT_BODY}P001`;
+const ACT_NODE_1 = `mem_${ACT_BODY}A001`;
+const ACT_NODE_2 = `mem_${ACT_BODY}A002`;
+const ACT_EDGE_1 = `edg_${ACT_BODY}E001`;
+const actGraph = {
+  personaId: ACT_PERSONA,
+  nodes: [
+    { nodeId: ACT_NODE_1, personaId: ACT_PERSONA, lifecycle: 'ACTIVE', contentEpoch: 1 },
+    { nodeId: ACT_NODE_2, personaId: ACT_PERSONA, lifecycle: 'ACTIVE', contentEpoch: 1 },
+  ],
+  edges: [
+    {
+      edgeId: ACT_EDGE_1,
+      personaId: ACT_PERSONA,
+      srcId: ACT_NODE_1,
+      dstId: ACT_NODE_2,
+      relation: 'Episodic',
+      weight: 1,
+      gain: 1,
+      decay: 0,
+      confidence: 1,
+      directional: true,
+    },
+  ],
+};
+const actInput = {
+  personaId: ACT_PERSONA,
+  baseEpoch: 1,
+  now: 1_000,
+  dtMs: 0,
+  seeds: [{ nodeId: ACT_NODE_1, activation: 1 }],
+  graph: actGraph,
+};
+const actResult = activation.stepActivation(actInput);
+assert.deepEqual(
+  actResult.nodes.map((node) => [node.nodeId, node.activation]),
+  [
+    [ACT_NODE_1, 1],
+    [ACT_NODE_2, 0.5],
+  ],
+);
+assert.deepEqual(
+  actResult.edges.map((edge) => [edge.edgeId, edge.activation]),
+  [[ACT_EDGE_1, 0.5]],
+);
+const actEngine = activation.createActivationEngine();
+assert.equal(actEngine.step(actInput).nodes.length, 2);
+actEngine.resetPersona(ACT_PERSONA);
+actEngine.dispose();
+assert.equal(actEngine.closed, true);
+assert.throws(
+  () => actEngine.step(actInput),
+  (error) =>
+    error instanceof activation.ActivationError && error.code === 'activation_state_closed',
+);
+
 // D8 allocator smoke through the built runtime entry.
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('mem'), true);
 assert.equal(runtime.ALLOCATABLE_PREFIXES.includes('edg'), true);
@@ -1283,5 +1435,5 @@ assert.equal(runtime.allocateMemoryEdgeId().length, 30);
 assert.equal(runtime.allocateMemoryFragmentId().length, 30);
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates and E5 encoder submitter batch/canary E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok`,
 );

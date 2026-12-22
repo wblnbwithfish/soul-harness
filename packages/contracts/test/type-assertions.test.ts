@@ -147,8 +147,11 @@ const legalReadRequest: MemoryReadRequest = {
 };
 void legalReadRequest;
 
-// @ts-expect-error seedNodeIds only accepts MemoryNodeId, not PersonaId
-const badSeedRequest: MemoryReadRequest = { personaId: MEMORY_PERSONA, seedNodeIds: [MEMORY_PERSONA] };
+const badSeedRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  // @ts-expect-error seedNodeIds only accepts MemoryNodeId, not PersonaId
+  seedNodeIds: [MEMORY_PERSONA],
+};
 void badSeedRequest;
 
 const legalActiveSet: ActiveMemorySet = {

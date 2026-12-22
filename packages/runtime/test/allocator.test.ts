@@ -647,6 +647,7 @@ describe('allocator — surface and purity', () => {
           specifier === '@soul-harness/contracts' ||
           specifier === '@soul-harness/memory-graph' ||
           specifier === '@soul-harness/persistence' ||
+          specifier === '@soul-harness/activation' ||
           specifier === 'ajv';
         expect(allowed, `${file} imports ${specifier}`).toBe(true);
       }

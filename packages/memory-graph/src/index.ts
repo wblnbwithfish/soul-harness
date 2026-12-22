@@ -86,10 +86,35 @@ export type {
   OpenLexicalIndexInput,
 } from './index/lexical-index.js';
 
+export {
+  createVolatileVectorIndexCache,
+  createInMemoryVectorIndexFactory,
+  openVectorIndexSession,
+  VECTOR_INDEX_BUILD_DEFAULT_BUDGET,
+  VECTOR_INDEX_DEFAULT_DIMENSION,
+  VECTOR_INDEX_DEFAULT_LIMIT,
+  VECTOR_INDEX_DEFAULT_MAX_ENTRIES,
+  VECTOR_INDEX_MAX_DIMENSION,
+  VECTOR_INDEX_MAX_ENTRIES,
+  VECTOR_INDEX_MAX_LIMIT,
+} from './index/vector-index.js';
 export type {
+  OpenVectorIndexSessionInput,
+  VectorIndexBuildBudget,
+  VectorIndexCacheRefreshInput,
   VectorIndexEntry,
   VectorIndexFactory,
   VectorIndexOpenInput,
   VectorIndexSearchHit,
   VectorIndexSession,
+  VolatileVectorIndexCache,
 } from './index/vector-index.js';
+
+export {
+  DETERMINISTIC_EMBEDDING_ID,
+  EMBEDDING_DEFAULT_DIMENSION,
+  EMBEDDING_MAX_DIMENSION,
+  createDeterministicEmbeddingProvider,
+  embedDeterministicText,
+} from './index/embedding.js';
+export type { DeterministicEmbeddingOptions, EmbeddingProvider } from './index/embedding.js';
