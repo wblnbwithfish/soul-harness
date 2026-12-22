@@ -26,6 +26,7 @@ import {
   createScheduler,
   createStimulusIngress,
   recoverRuntime,
+  type AcceptedStimulusHookInfo,
   type NotificationConsumer,
   type NotificationConsumerRouter,
   type NotificationManagementReads,
@@ -40,6 +41,7 @@ import {
   type RuntimeLogFields,
   type RuntimeLogger,
   type RuntimeSnapshotService,
+  type SessionClosedHookInfo,
   type StimulusIngress,
   type TaskHandler,
   type TaskScheduler,
@@ -145,18 +147,25 @@ export function createDaemonIngress(input: {
   readonly logger: RuntimeLogger;
   readonly now: () => number;
   readonly ingress: DaemonConfig['ingress'];
+  /** SH-013 E5 perception hook (envelope metadata only). */
+  readonly onAccepted?: (info: AcceptedStimulusHookInfo) => void | Promise<void>;
+  /** SH-013 E5 session-close hook (cancel encode tasks / waiters). */
+  readonly onSessionClosed?: (info: SessionClosedHookInfo) => void | Promise<void>;
 }): StimulusIngress {
   return createStimulusIngress({
     store: input.store,
     logger: input.logger,
     now: input.now,
     config: input.ingress,
+    ...(input.onAccepted === undefined ? {} : { onAccepted: input.onAccepted }),
+    ...(input.onSessionClosed === undefined ? {} : { onSessionClosed: input.onSessionClosed }),
   });
 }
 
 /**
  * Scheduler over the same store and the same frozen policy Recovery used.
- * The handler map is empty and is not retained. Running does not dispatch.
+ * The handler map defaults to empty for direct callers; SH-013 E5 Daemon
+ * assembly passes `stimulus.encode`.
  */
 export function createDaemonScheduler(input: {
   readonly store: Store;
@@ -165,12 +174,13 @@ export function createDaemonScheduler(input: {
   readonly policy: DaemonConfig['policy'];
   readonly now: () => number;
   readonly scheduler: DaemonConfig['scheduler'];
+  readonly handlers?: ReadonlyMap<string, TaskHandler>;
 }): TaskScheduler {
   return createScheduler({
     store: input.store,
     logger: input.logger,
     policy: input.policy,
-    handlers: new Map<string, TaskHandler>(),
+    handlers: new Map<string, TaskHandler>(input.handlers ?? []),
     now: input.now,
     config: input.scheduler,
   });

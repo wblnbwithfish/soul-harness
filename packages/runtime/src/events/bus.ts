@@ -41,6 +41,7 @@ import type {
 } from '@soul-harness/contracts';
 import {
   ACTIVE_SESSION_EXTERNAL_ID_MAX_LENGTH,
+  MAX_LIST_LIMIT,
   Store,
   createRepositories,
   isPersistenceError,
@@ -135,6 +136,42 @@ export interface StimulusIngressOptions {
    * event id stays on the bounded retry list. Production callers omit it.
    */
   readonly beforeExpire?: () => void;
+  /**
+   * SH-013 E5 optional post-accept hook (perception gate). Receives envelope
+   * metadata only — never the payload. A throw/rejection is logged and does
+   * not fail the already-committed stimulus.
+   */
+  readonly onAccepted?: (info: AcceptedStimulusHookInfo) => void | Promise<void>;
+  /**
+   * SH-013 E5 optional session-close hook. Invoked after `closeSession` drops
+   * the session's buffered bodies and expires its accepted events.
+   */
+  readonly onSessionClosed?: (info: SessionClosedHookInfo) => void | Promise<void>;
+}
+
+/** Envelope metadata passed to `onAccepted`; deliberately has no payload. */
+export interface AcceptedStimulusHookInfo {
+  readonly personaId: PersonaId;
+  readonly eventId: EventId;
+  readonly sessionId: SessionId | null;
+  readonly source: SourceId;
+  readonly adapterId: AdapterId;
+  readonly salience: number;
+  readonly receivedAt: number;
+  readonly occurredAt: number | null;
+  readonly expiresAt: number;
+}
+
+export interface SessionClosedHookInfo {
+  readonly personaId: PersonaId;
+  readonly sessionId: SessionId;
+  readonly eventIds: readonly EventId[];
+}
+
+export interface CloseSessionResult {
+  readonly personaId: PersonaId;
+  readonly sessionId: SessionId;
+  readonly eventIds: readonly EventId[];
 }
 
 export interface IngressAccepted {
@@ -252,10 +289,21 @@ export interface StimulusIngress {
   acceptStimulus(input: AcceptStimulusInput): Promise<IngressResult>;
   /** Body for this persona only, or null when it is absent or past TTL. */
   readBuffered(personaId: PersonaId, eventId: EventId): BufferedStimulus | null;
+  /** True when this persona still holds a live buffer slot for the event. */
+  hasBuffered(personaId: PersonaId, eventId: EventId): boolean;
   /** Metadata only, ordered by `receivedAt` then `eventId`. No payload. */
   listQueued(personaId: PersonaId): readonly QueuedStimulus[];
   /** Close due buffers using the injected clock. Does not rewrite terminal rows. */
   evictExpired(): Promise<readonly TtlClose[]>;
+  /**
+   * SH-013 E5 session clear entry: drops buffered bodies of this persona's
+   * session, marks accepted events `expired(ttl_expired)`, then runs the
+   * optional `onSessionClosed` hook. No production HTTP caller exists.
+   */
+  closeSession(input: {
+    readonly personaId: PersonaId;
+    readonly sessionId: SessionId;
+  }): Promise<CloseSessionResult>;
   /** Drop every buffered body and cancel every timer. Idempotent. */
   close(): void;
   metrics(): IngressMetrics;
@@ -861,7 +909,7 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
     }
     if (outcome === 'accepted' && !closed) {
       try {
-        return settleAccepted(written.row, stimulus, expiresAt);
+        return await settleAccepted(written.row, stimulus, expiresAt);
       } catch {
         // The envelope is already committed. A later clock or diagnostic
         // failure must not turn that into a rejected promise.
@@ -878,7 +926,28 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
     return finishCreated(written.row, outcome);
   }
 
-  function settleAccepted(row: EventRow, stimulus: StimulusV1, expiresAt: number): IngressResult {
+  async function runAcceptedHook(info: AcceptedStimulusHookInfo): Promise<void> {
+    if (options.onAccepted === undefined) {
+      return;
+    }
+    try {
+      const maybe = options.onAccepted(info);
+      if (isThenable(maybe)) {
+        await maybe;
+      }
+    } catch {
+      safeLog('error', 'ingress.accepted_hook_failed', {
+        personaId: info.personaId,
+        eventId: info.eventId,
+      });
+    }
+  }
+
+  async function settleAccepted(
+    row: EventRow,
+    stimulus: StimulusV1,
+    expiresAt: number,
+  ): Promise<IngressResult> {
     const now = readClock();
     if (expiresAt <= now) {
       const expired = persistExpire(row.personaId, row.id, now, 'ttl_expired');
@@ -907,7 +976,19 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
       if (reported !== null) {
         return reported;
       }
+      return finishCreated(row, 'accepted');
     }
+    await runAcceptedHook({
+      personaId: row.personaId,
+      eventId: row.id,
+      sessionId: row.sessionId,
+      source: row.source,
+      adapterId: row.adapterId,
+      salience: row.salience,
+      receivedAt: row.receivedAt,
+      occurredAt: row.occurredAt,
+      expiresAt,
+    });
     return finishCreated(row, 'accepted');
   }
 
@@ -987,6 +1068,95 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
         expiresAt: slot.expiresAt,
         payload: structuredClone(slot.payload),
       };
+    },
+
+    hasBuffered(personaId, eventId) {
+      assertPersonaId(personaId);
+      if (!isEventId(eventId)) {
+        throw new RuntimeError('invalid_argument', 'eventId must be an event id', {
+          details: { field: 'eventId' },
+        });
+      }
+      const slot = buffer.peek(personaId, eventId);
+      if (slot === null) {
+        return false;
+      }
+      return slot.expiresAt > readClock();
+    },
+
+    async closeSession(input) {
+      if (typeof input !== 'object' || input === null) {
+        throw new RuntimeError('invalid_argument', 'closeSession input must be an object', {
+          details: { field: 'input' },
+        });
+      }
+      assertPersonaId(input.personaId);
+      if (!isSessionId(input.sessionId)) {
+        throw new RuntimeError('invalid_argument', 'sessionId must be a session id', {
+          details: { field: 'sessionId' },
+        });
+      }
+      if (closed) {
+        return { personaId: input.personaId, sessionId: input.sessionId, eventIds: [] };
+      }
+      return queue.run(input.personaId, async () => {
+        const now = readClock();
+        const eventIds: EventId[] = [];
+        const seen = new Set<EventId>();
+        for (const status of ['accepted', 'received'] as const) {
+          let afterId: EventId | undefined;
+          for (;;) {
+            const page = repos.events.listPageByPersonaStatus({
+              personaId: input.personaId,
+              status,
+              limit: MAX_LIST_LIMIT,
+              ...(afterId === undefined ? {} : { afterId }),
+            });
+            for (const row of page) {
+              if (row.sessionId === input.sessionId && !seen.has(row.id)) {
+                seen.add(row.id);
+                eventIds.push(row.id);
+              }
+            }
+            if (page.length < MAX_LIST_LIMIT) {
+              break;
+            }
+            const last = page[page.length - 1];
+            if (last === undefined) {
+              break;
+            }
+            afterId = last.id;
+          }
+        }
+        for (const eventId of eventIds) {
+          buffer.take(input.personaId, eventId);
+          persistExpire(input.personaId, eventId, now, 'ttl_expired');
+        }
+        const info: SessionClosedHookInfo = {
+          personaId: input.personaId,
+          sessionId: input.sessionId,
+          eventIds,
+        };
+        if (options.onSessionClosed !== undefined) {
+          try {
+            const maybe = options.onSessionClosed(info);
+            if (isThenable(maybe)) {
+              await maybe;
+            }
+          } catch {
+            safeLog('error', 'ingress.session_closed_hook_failed', {
+              personaId: input.personaId,
+              sessionId: input.sessionId,
+            });
+          }
+        }
+        safeLog('info', 'ingress.session_closed', {
+          personaId: input.personaId,
+          sessionId: input.sessionId,
+          eventCount: eventIds.length,
+        });
+        return { personaId: input.personaId, sessionId: input.sessionId, eventIds };
+      });
     },
 
     listQueued(personaId) {
@@ -1185,6 +1355,16 @@ function assertOptions(options: StimulusIngressOptions): void {
   if (options.beforeExpire !== undefined && typeof options.beforeExpire !== 'function') {
     throw new RuntimeError('invalid_argument', 'beforeExpire must be a function', {
       details: { field: 'beforeExpire' },
+    });
+  }
+  if (options.onAccepted !== undefined && typeof options.onAccepted !== 'function') {
+    throw new RuntimeError('invalid_argument', 'onAccepted must be a function', {
+      details: { field: 'onAccepted' },
+    });
+  }
+  if (options.onSessionClosed !== undefined && typeof options.onSessionClosed !== 'function') {
+    throw new RuntimeError('invalid_argument', 'onSessionClosed must be a function', {
+      details: { field: 'onSessionClosed' },
     });
   }
   if (options.timers !== undefined) {

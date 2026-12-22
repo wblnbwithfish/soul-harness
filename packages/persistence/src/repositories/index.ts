@@ -27,6 +27,7 @@ import { createActivationStateRepository } from './activation-states.js';
 import { createFactualGateAuditRepository } from './factual-gate-audits.js';
 import { createFactualRecordRepository } from './factual-records.js';
 import { createMemoryEdgeRepository } from './memory-edges.js';
+import { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 import { createMemoryFragmentRepository } from './memory-fragments.js';
 import { createMemoryNodeRepository } from './memory-nodes.js';
 import { createPersonaSecurityModeAuditRepository } from './security-mode-audits.js';
@@ -151,6 +152,17 @@ export type {
   UpdateMemoryEdgeCasInput,
 } from './memory-edges.js';
 
+export { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
+export type {
+  MemoryEncodeBatchInput,
+  MemoryEncodeBatchRepository,
+  MemoryEncodeBatchResult,
+  MemoryEncodeCommittedResult,
+  MemoryEncodeDuplicateResult,
+  MemoryEncodeStaleReason,
+  MemoryEncodeStaleResult,
+} from './memory-encode-batches.js';
+
 export {
   MAX_ACTIVATION_SNAPSHOT_ENTRIES,
   createActivationStateRepository,
@@ -204,6 +216,7 @@ export type {
   RejectActiveEventInput,
   P1CommitOutcome,
   ScopedEventId,
+  SetAttentionOutcomeInput,
 } from './events.js';
 
 export { createTaskRepository } from './tasks.js';
@@ -253,6 +266,7 @@ export function createRepositories(
     memoryNodes: createMemoryNodeRepository(store),
     memoryFragments: createMemoryFragmentRepository(store),
     memoryEdges: createMemoryEdgeRepository(store),
+    memoryEncodes: createMemoryEncodeBatchRepository(store),
     activationStates: createActivationStateRepository(store),
     factualRecords: createFactualRecordRepository(store),
     factualGateAudits: createFactualGateAuditRepository(store),

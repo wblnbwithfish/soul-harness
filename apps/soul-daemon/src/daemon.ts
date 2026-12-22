@@ -31,6 +31,7 @@ import { join } from 'node:path';
 
 import {
   createRepositories,
+  isPersistenceError,
   isStoreUnusable,
   migrate,
   openStore,
@@ -42,6 +43,17 @@ import {
   createFactualRecordService,
   type KeyProvider,
 } from '@soul-harness/factual-record';
+import { createAttentionGate } from '@soul-harness/attention';
+import { createPerceptionService, type PerceptionService } from '@soul-harness/perception';
+import {
+  MEMORY_ENCODE_TASK_KIND,
+  createEncodeTaskHandler,
+  createMemoryEncodeSessionCleanup,
+  createMemorySubmitter,
+  type MemoryEncodeSubmitter,
+  type StimulusIngress,
+  type TaskHandler,
+} from '@soul-harness/runtime';
 import type {
   NotificationDispatcherState,
   RetentionCoordinatorState,
@@ -915,15 +927,65 @@ export class SoulDaemon {
 
     await this.#boundary();
 
+    const memoryRepos = createRepositories(store);
+    let ingressForSubmitter: StimulusIngress | null = null;
+    let perception: PerceptionService | null = null;
+    const memorySubmitter: MemoryEncodeSubmitter = createMemorySubmitter({
+      store,
+      logger,
+      keyProvider: this.#keyProvider,
+      bufferTtlMs: this.#config.ingress.bufferTtlMs,
+      now,
+      isEventBuffered: (personaId, eventId) =>
+        ingressForSubmitter?.hasBuffered(personaId, eventId) ?? false,
+    });
+    const encodeHandler: TaskHandler = createEncodeTaskHandler({
+      store,
+      submitter: memorySubmitter,
+      logger,
+      bufferTtlMs: this.#config.ingress.bufferTtlMs,
+      now,
+    });
+    const memorySessionCleanup = createMemoryEncodeSessionCleanup({
+      store,
+      logger,
+      submitter: memorySubmitter,
+      now,
+    });
+
+    let ingress: StimulusIngress;
     try {
-      this.#ingress = createDaemonIngress({
+      ingress = createDaemonIngress({
         store,
         logger,
         now,
         ingress: this.#config.ingress,
+        onAccepted: async (info) => {
+          perception?.handleAccepted({
+            personaId: info.personaId,
+            eventId: info.eventId,
+            sessionId: info.sessionId,
+            source: info.source,
+            adapterId: info.adapterId,
+            salience: info.salience,
+            receivedAt: info.receivedAt,
+            occurredAt: info.occurredAt,
+            expiresAt: info.expiresAt,
+          });
+        },
+        onSessionClosed: async (info) => {
+          memorySessionCleanup.cancelSession({
+            personaId: info.personaId,
+            sessionId: info.sessionId,
+            eventIds: info.eventIds,
+          });
+        },
       });
+      this.#ingress = ingress;
+      ingressForSubmitter = ingress;
     } catch (error) {
       this.#throwAssemblyFailure(error, 'event_bus_start_failed', 'event bus failed to start');
+      throw error;
     }
     // The bus has no direct transport; the capability-gated adapter HTTP
     // route is assembled with the API below. At this earlier step neither is
@@ -939,6 +1001,7 @@ export class SoulDaemon {
         policy: this.#config.policy,
         now,
         scheduler: this.#config.scheduler,
+        handlers: new Map<string, TaskHandler>([[MEMORY_ENCODE_TASK_KIND, encodeHandler]]),
       });
     } catch (error) {
       this.#throwAssemblyFailure(error, 'scheduler_start_failed', 'scheduler failed to start');
@@ -951,12 +1014,57 @@ export class SoulDaemon {
     } catch (error) {
       this.#throwAssemblyFailure(error, 'scheduler_start_failed', 'scheduler failed to start');
     }
+
+    const attentionGate = createAttentionGate();
+    perception = createPerceptionService({
+      now,
+      ports: {
+        evaluateAttention: (meta) => attentionGate.evaluate(meta),
+        writeAttentionOutcome: (input) =>
+          memoryRepos.events.setAttentionOutcome({
+            id: input.eventId,
+            personaId: input.personaId,
+            outcome: input.outcome,
+            updatedAt: input.at,
+          }) !== null,
+        enqueueEncodeTask: (input) => {
+          try {
+            const pending = scheduler.enqueueTask({
+              personaId: input.personaId,
+              kind: MEMORY_ENCODE_TASK_KIND,
+              channel: 'external',
+              priority: input.priority,
+              payloadRefs: { eventId: input.eventId },
+              scheduledAt: input.scheduledAt,
+            });
+            void pending.catch((error: unknown) => {
+              this.#logger.error('memory_encode_task_enqueue_failed', {
+                personaId: input.personaId,
+                eventId: input.eventId,
+                code: isPersistenceError(error) ? error.code : 'unknown',
+              });
+            });
+          } catch (error) {
+            this.#logger.error('memory_encode_task_enqueue_failed', {
+              personaId: input.personaId,
+              eventId: input.eventId,
+              code: isPersistenceError(error) ? error.code : 'unknown',
+            });
+            throw error;
+          }
+        },
+        closeSessionResources: async ({ personaId, sessionId }) => {
+          await ingress.closeSession({ personaId, sessionId });
+        },
+      },
+    });
+
     this.#surface = READY_TARGET_SURFACE;
     this.#logger.info('step_ok', {
       step: 'scheduler',
       state: 'running',
-      handlerKinds: 0,
-      dispatchesTasks: false,
+      handlerKinds: 1,
+      dispatchesTasks: true,
     });
 
     await this.#boundary();
@@ -1056,10 +1164,6 @@ export class SoulDaemon {
         logger: this.#logger,
         now,
       });
-      const ingress = this.#ingress;
-      if (ingress === null) {
-        throw new DaemonError('http_api_start_failed', 'ingress is missing before stimulus wiring');
-      }
       const stimulusRateLimiter = createAdapterRateLimiter({
         refillPerSecond: this.#config.adapters.stimulusRatePerSecond,
         burst: this.#config.adapters.stimulusRateBurst,
@@ -1067,6 +1171,10 @@ export class SoulDaemon {
       const factualGateRateLimiter = createAdapterRateLimiter({
         refillPerSecond: this.#config.factualGate.ratePerSecond,
         burst: this.#config.factualGate.rateBurst,
+      });
+      const memoryProposeRateLimiter = createAdapterRateLimiter({
+        refillPerSecond: this.#config.memoryPropose.ratePerSecond,
+        burst: this.#config.memoryPropose.rateBurst,
       });
       this.#api = createLocalApiServer({
         api,
@@ -1091,6 +1199,11 @@ export class SoulDaemon {
           gate: factual,
           rateLimiter: factualGateRateLimiter,
           now,
+        },
+        memoryPropose: {
+          registry: adapterRegistry,
+          submitter: memorySubmitter,
+          rateLimiter: memoryProposeRateLimiter,
         },
         securityModes: { service: factual },
         v2: {

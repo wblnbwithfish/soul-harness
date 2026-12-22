@@ -11,6 +11,9 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0)
+      '@soul-harness/attention':
+        specifier: workspace:*
+        version: link:packages/attention
       '@soul-harness/contracts':
         specifier: workspace:*
         version: link:packages/contracts
@@ -20,6 +23,9 @@ importers:
       '@soul-harness/memory-graph':
         specifier: workspace:*
         version: link:packages/memory-graph
+      '@soul-harness/perception':
+        specifier: workspace:*
+        version: link:packages/perception
       '@soul-harness/persistence':
         specifier: workspace:*
         version: link:packages/persistence
@@ -66,12 +72,18 @@ importers:
       '@fastify/websocket':
         specifier: 11.3.7
         version: 11.3.7
+      '@soul-harness/attention':
+        specifier: workspace:*
+        version: link:../../packages/attention
       '@soul-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       '@soul-harness/factual-record':
         specifier: workspace:*
         version: link:../../packages/factual-record
+      '@soul-harness/perception':
+        specifier: workspace:*
+        version: link:../../packages/perception
       '@soul-harness/persistence':
         specifier: workspace:*
         version: link:../../packages/persistence
@@ -148,6 +160,16 @@ importers:
         specifier: ^24.19.2
         version: 24.19.2
 
+  packages/attention:
+    dependencies:
+      '@soul-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+
   packages/contracts:
     devDependencies:
       '@types/node':
@@ -186,6 +208,16 @@ importers:
         specifier: ^24.19.2
         version: 24.19.2
 
+  packages/perception:
+    dependencies:
+      '@soul-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+
   packages/persistence:
     dependencies:
       '@soul-harness/contracts':
@@ -201,6 +233,9 @@ importers:
       '@soul-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@soul-harness/memory-graph':
+        specifier: workspace:*
+        version: link:../memory-graph
       '@soul-harness/persistence':
         specifier: workspace:*
         version: link:../persistence

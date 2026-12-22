@@ -43,6 +43,12 @@ https://gitee.com/wblnn/soul_-harness_2.0
   **这不是"记忆功能/遗忘/闸门/加密已实现"**：AEAD 加密与内存密钥管理已由 E3 落地；E4 复用
   `KeyProvider` 实现模式切换/闸门服务编排；生产文件主密钥/包裹/轮换归 E7/Daemon（DP2 A 注入式，
   E4 不交付生产密钥文件）；遗忘事务编排归 E7。恢复 Runtime 对象、认知状态重建与生命周期编排属后续阶段。
+  **SH-013 E5 存储增补（Owner S1 = P-B / S2）**：仅 additive，不改既有方法与行为、不加 migration/index——
+  `events.setAttentionOutcome`（仅 `accepted` 且 `archive_state='none'` 条件写，不写通知）与
+  `createMemoryEncodeBatchRepository` / `repos.memoryEncodes.write`（单 `withWrite` 内复核 persona
+  RUNNING/version/epoch、event 状态/attention/TTL、逻辑幂等键 `(persona_id, source_event_id)`，
+  原子插入 nodes→fragments→edges，任一失败整批回滚）。**本包仍不做加密/密钥/ID 生成/业务编排**；
+  幂等无索引 O(N) 扫描（DP3 = A）；持久 memory Outbox 不在 E5（S3 = O-A）。
 - **集成验收**：`test/integration.test.ts` 覆盖真实文件的完整链路（open → migrate → 六表读写 →
   检查点 → close → 重新 open → 再 migrate → 读回），并在 `tools/consumer-check` 中以包名导入、
   真实建库跑通一次消费流程。
@@ -63,6 +69,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | P3 存储底座（SH-013 E2） | 0007–0009、`personas.security_mode`、`memory_nodes`/`memory_fragments`/`memory_edges`/`activation_states`/`factual_records`/`factual_gate_audits` 仓储、行内密钥指针（只存指针）、`state_version`/`content_epoch` CAS、`emotion-codec` |
 | WAL 截断原语（SH-013 E2） | `walCheckpointTruncate(store)`：事务外执行 `PRAGMA wal_checkpoint(TRUNCATE)`；遗忘事务编排仍属 E7 |
 | E4 存储增补（SH-013 E4） | 0010 `persona_security_mode_audits`（切换审计，不自动裁剪）、0011 `adapter_registry.scopes_json`、`personas.compareAndSetSecurityMode`（模式+version CAS）、adapter scopes 校验与单 persona 绑定（业务编排在 `factual-record`） |
+| E5 存储增补（SH-013 E5，additive） | `events.setAttentionOutcome`（仅 accepted 条件写）；`memoryEncodes.write` 单事务批写 nodes/fragments/edges（事务内重核 persona/event/attention/TTL 与逻辑幂等键；stale/duplicate 不写；失败整批回滚）。不改既有仓储方法、不加 migration/index |
 | 检查点 | 版本化 envelope 的保存/读取；epoch 校验；损坏与不支持版本的明确判定 |
 
 ## 2. 不负责什么

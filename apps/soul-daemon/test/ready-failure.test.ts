@@ -293,7 +293,7 @@ describe('READY failure paths', () => {
     expect(scheduler.config).toBe(config.scheduler);
     expect(ingress.now).toBe(scheduler.now);
     expect(scheduler.handlers).toBeInstanceOf(Map);
-    expect((scheduler.handlers as Map<string, unknown>).size).toBe(0);
+    expect((scheduler.handlers as Map<string, unknown>).size).toBe(1);
 
     await daemon.stop('done');
   });

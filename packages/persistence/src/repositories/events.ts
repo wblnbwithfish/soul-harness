@@ -21,6 +21,7 @@
 import {
   isAdapterEventRef,
   isAdapterId,
+  isAttentionOutcome,
   isEventId,
   isExpiredReason,
   isPersonaId,
@@ -150,6 +151,20 @@ export interface RejectActiveEventInput {
 }
 
 /**
+ * SH-013 E5 attention gate write (Owner S2).
+ *
+ * Additive conditional write: only a still-active `accepted` event row with
+ * `archive_state = 'none'` can receive an attention outcome. A miss returns
+ * null and writes nothing; the event status and notifications are untouched.
+ */
+export interface SetAttentionOutcomeInput {
+  readonly id: EventId;
+  readonly personaId: PersonaId;
+  readonly outcome: AttentionOutcome;
+  readonly updatedAt: number;
+}
+
+/**
  * Rejects a scope that cannot be a persona id before any database access.
  *
  * Identifier shape uses `invalid_identifier` (same code as `adapterEventRef`).
@@ -248,6 +263,21 @@ function assertRejectActiveInput(input: RejectActiveEventInput): void {
   if (!isRejectedReason(input.reason)) {
     throw new PersistenceError('invalid_argument', 'reason must be a rejected status reason', {
       details: { field: 'reason' },
+    });
+  }
+}
+
+function assertSetAttentionOutcomeInput(input: SetAttentionOutcomeInput): void {
+  if (!isEventId(input.id)) {
+    throw new PersistenceError('invalid_identifier', 'event id must be a valid EventId', {
+      details: { field: 'id' },
+    });
+  }
+  assertPersonaId(input.personaId);
+  assertTimestamp(input.updatedAt, 'updatedAt');
+  if (!isAttentionOutcome(input.outcome)) {
+    throw new PersistenceError('invalid_argument', 'outcome must be an attention outcome', {
+      details: { field: 'outcome' },
     });
   }
 }
@@ -601,6 +631,33 @@ export function createEventRepository(store: Store, options: EventNotificationOp
         }
         appendEventStatusNotification(tx, written, maxNotificationRows);
         return written;
+      });
+    },
+
+    /**
+     * SH-013 E5 additive conditional write: records the attention verdict only
+     * while the event is still `accepted` with `archive_state = 'none'`.
+     *
+     * It never changes the event status, never appends an event-status
+     * notification, and returns null when the guard misses.
+     */
+    setAttentionOutcome(input: SetAttentionOutcomeInput): EventRow | null {
+      assertSetAttentionOutcomeInput(input);
+
+      return withWrite(store, (tx) => {
+        const changes = tx
+          .prepare(
+            `UPDATE events
+                SET attention_outcome = ?, updated_at = ?
+              WHERE persona_id = ? AND id = ? AND status = 'accepted'
+                AND archive_state = 'none'`,
+          )
+          .run(input.outcome, input.updatedAt, input.personaId, input.id).changes;
+
+        if (Number(changes) === 0) {
+          return null;
+        }
+        return selectById(tx, input.personaId, input.id);
       });
     },
   };

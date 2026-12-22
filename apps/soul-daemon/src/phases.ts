@@ -101,7 +101,7 @@ export const STARTUP_STEPS: readonly LifecycleStep[] = [
     id: 'scheduler',
     phase: 'READY',
     status: 'implemented',
-    note: 'running with an empty handler map; tasks are not dispatched',
+    note: 'running with the stimulus.encode handler; other task kinds are not dispatched',
   },
   {
     id: 'http_api',
@@ -170,9 +170,9 @@ export interface SchedulerSurface {
   readonly started: boolean;
   /** `absent` is the E1 fact: no scheduler object exists. */
   readonly state: 'absent' | 'created' | 'running' | 'stopping' | 'stopped';
-  /** Fixed at 0 for this batch. Running does not mean a handler is registered. */
-  readonly handlerKinds: 0;
-  readonly dispatchesTasks: false;
+  /** 0 before READY; 1 once the SH-013 E5 `stimulus.encode` handler is mapped. */
+  readonly handlerKinds: 0 | 1;
+  readonly dispatchesTasks: boolean;
 }
 
 export type HttpApiComponentState =
@@ -207,7 +207,8 @@ export interface RuntimeCapabilitySurface {
   readonly eventBus: 'not_implemented' | 'assembled_no_transport';
   readonly eventIngress: 'not_implemented' | 'unavailable_no_transport' | 'available_adapter_http';
   readonly scheduler: 'not_implemented' | 'running';
-  readonly taskDispatch: 'not_implemented' | 'unavailable_no_handlers';
+  readonly taskDispatch:
+    'not_implemented' | 'unavailable_no_handlers' | 'available_stimulus_encode';
   readonly httpApi: HttpApiCapability;
   readonly healthEndpoint: HealthEndpointCapability;
 }
@@ -305,10 +306,9 @@ export const RECOVERED_RUNTIME_SURFACE: DaemonRuntimeSurface = freezeSurface(
 
 /**
  * What a successful READY boot reports once the ingress and the scheduler
- * actually exist. `scheduler: 'running'` stays paired with
- * `taskDispatch: 'unavailable_no_handlers'` and `dispatchesTasks: false`.
- * Assigned only after both objects are up; not a static claim that every
- * capability in `CAPABILITIES` is implemented.
+ * actually exist. SH-013 E5 maps one handler (`stimulus.encode`), so
+ * `handlerKinds` is 1 and `taskDispatch` is `available_stimulus_encode`;
+ * other kinds are not dispatched. Assigned only after both objects are up.
  */
 export const READY_TARGET_SURFACE: DaemonRuntimeSurface = freezeSurface(
   {
@@ -318,8 +318,8 @@ export const READY_TARGET_SURFACE: DaemonRuntimeSurface = freezeSurface(
       assembled: true,
       started: true,
       state: 'running',
-      handlerKinds: 0,
-      dispatchesTasks: false,
+      handlerKinds: 1,
+      dispatchesTasks: true,
     },
     httpApi: 'not_implemented',
     healthEndpoint: 'not_implemented',
@@ -334,7 +334,7 @@ export const READY_TARGET_SURFACE: DaemonRuntimeSurface = freezeSurface(
     eventBus: 'assembled_no_transport',
     eventIngress: 'unavailable_no_transport',
     scheduler: 'running',
-    taskDispatch: 'unavailable_no_handlers',
+    taskDispatch: 'available_stimulus_encode',
     httpApi: 'not_implemented',
     healthEndpoint: 'not_implemented',
   },
