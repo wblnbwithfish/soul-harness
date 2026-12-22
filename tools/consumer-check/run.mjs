@@ -1326,9 +1326,18 @@ try {
     assert.equal(readResult.activeSet.fragments[0].text, canary);
     const secondRead = readService.read(readInput);
     assert.equal(secondRead.activeSet.fragments[0].text, canary);
-    const baselineRead = readService.read({
+    const defaultRead = readService.read({
       boundPersonaId: E5_PERSONA,
       body: { personaId: E5_PERSONA },
+    });
+    assert.equal(defaultRead.truncated, false);
+    assert.deepEqual(defaultRead.activeSet.nodes, []);
+    assert.deepEqual(defaultRead.activeSet.edges, []);
+    assert.deepEqual(defaultRead.activeSet.fragments, []);
+    assert.equal(defaultRead.fragmentBudget.returnedFragments, 0);
+    const baselineRead = readService.read({
+      boundPersonaId: E5_PERSONA,
+      body: { personaId: E5_PERSONA, seedMode: 'baseline' },
     });
     assert.equal(baselineRead.truncated, false);
     assert.deepEqual(

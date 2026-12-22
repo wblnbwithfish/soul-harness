@@ -180,6 +180,10 @@ export const memoryReadRequestSchema = {
       uniqueItems: true,
       items: nodeId,
     },
+    seedMode: {
+      type: 'string',
+      enum: ['explicit', 'baseline'],
+    },
   },
 } as const satisfies JsonSchema;
 

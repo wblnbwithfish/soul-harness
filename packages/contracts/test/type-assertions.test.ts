@@ -28,6 +28,7 @@ import type {
   MemoryReadFragmentBudget,
   MemoryReadRequest,
   MemoryReadResponse,
+  MemoryReadSeedMode,
   PersonaEpoch,
   RenderedMemoryView,
   StateVersion,
@@ -148,6 +149,20 @@ const legalReadRequest: MemoryReadRequest = {
   seedNodeIds: ['mem_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as MemoryNodeId],
 };
 void legalReadRequest;
+
+const readSeedMode: MemoryReadSeedMode = 'baseline';
+const legalBaselineReadRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  seedMode: readSeedMode,
+};
+void legalBaselineReadRequest;
+
+const badSeedModeRequest: MemoryReadRequest = {
+  personaId: MEMORY_PERSONA,
+  // @ts-expect-error seedMode is only explicit | baseline
+  seedMode: 'auto',
+};
+void badSeedModeRequest;
 
 const badSeedRequest: MemoryReadRequest = {
   personaId: MEMORY_PERSONA,

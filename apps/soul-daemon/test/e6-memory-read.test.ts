@@ -186,6 +186,7 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     const personaA = await createPersona(token, 'E6 A');
     const proposeCap = await issue(token, 'e6-writer', [personaA], ['memory:propose']);
     const readCap = await issue(token, 'e6-reader', [personaA], ['memory:read']);
+    const baselineCap = await issue(token, 'e6-baseline', [personaA], ['memory:read']);
 
     const personaRow = readAll(
       databaseFile,
@@ -312,10 +313,29 @@ describe('E6 real SoulDaemon read-only memory API E2E', () => {
     expect((second.body as typeof response).activeSet.nodes).toHaveLength(1);
     expect((second.body as typeof response).activeSet.fragments).toHaveLength(1);
 
-    // DP4 taskbook: omitted/invalid seeds fall back to deterministic baseline seeds.
-    const baseline = await call('POST', '/v1/memory/read', {
+    // DP4 clarification: default explicit mode (old request without seedMode) has no fallback.
+    const legacyDefaultRead = await call('POST', '/v1/memory/read', {
       capability: readCap,
       body: { personaId: personaA },
+    });
+    expect(legacyDefaultRead.status).toBe(200);
+    const legacyBody = legacyDefaultRead.body as typeof response;
+    expect(legacyBody.truncated).toBe(false);
+    expect(legacyBody.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 0,
+      returnedBytes: 0,
+      truncated: false,
+    });
+    expect(legacyBody.activeSet.nodes).toEqual([]);
+    expect(legacyBody.activeSet.edges).toEqual([]);
+    expect(legacyBody.activeSet.fragments).toEqual([]);
+
+    // DP4 clarification: baseline is adapter opt-in only via seedMode.
+    const baseline = await call('POST', '/v1/memory/read', {
+      capability: baselineCap,
+      body: { personaId: personaA, seedMode: 'baseline' },
     });
     expect(baseline.status).toBe(200);
     const baselineBody = baseline.body as typeof response;

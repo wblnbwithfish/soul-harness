@@ -287,11 +287,19 @@ describe('SH-013 E6 runtime read service', () => {
     expect(fx.logs.some((entry) => entry.event === 'memory_read_completed')).toBe(true);
   });
 
-  it('validates request schema, persona binding and falls back to deterministic baseline seeds when no explicit seed is valid', () => {
+  it('validates request schema, persona binding and returns empty active set in default explicit mode', () => {
     expect(
       errorCode(() =>
         fx.readService.read({
           body: { personaId: PERSONA, extra: true },
+          boundPersonaId: PERSONA,
+        }),
+      ),
+    ).toBe('schema_invalid');
+    expect(
+      errorCode(() =>
+        fx.readService.read({
+          body: { personaId: PERSONA, seedMode: 'auto' },
           boundPersonaId: PERSONA,
         }),
       ),
@@ -339,24 +347,24 @@ describe('SH-013 E6 runtime read service', () => {
       boundPersonaId: PERSONA,
     });
     expect(validateResponse(noSeeds)).toBe(true);
-    expect([...noSeeds.activeSet.nodes.map((node) => node.nodeId)].sort()).toEqual([
-      NODE_1,
-      NODE_2,
-      NODE_3,
-    ]);
-    expect(noSeeds.activeSet.nodes.every((node) => node.activation >= 1)).toBe(true);
-    expect([...noSeeds.activeSet.edges.map((edge) => edge.edgeId)].sort()).toEqual([
-      EDGE_1,
-      EDGE_2,
-    ]);
-    expect([...noSeeds.activeSet.fragments.map((fragment) => fragment.fragmentId)].sort()).toEqual([
-      FRAG_1,
-      FRAG_2,
-      FRAG_3,
-    ]);
+    expect(noSeeds.activeSet.nodes).toEqual([]);
+    expect(noSeeds.activeSet.edges).toEqual([]);
+    expect(noSeeds.activeSet.fragments).toEqual([]);
     expect(noSeeds.activeSet.baseEpoch).toBe(1);
     expect(noSeeds.truncated).toBe(false);
-    expect(noSeeds.fragmentBudget?.returnedFragments).toBe(3);
+    expect(noSeeds.fragmentBudget).toEqual({
+      maxFragments: 256,
+      maxBytes: 256 * 1024,
+      returnedFragments: 0,
+      returnedBytes: 0,
+      truncated: false,
+    });
+    expect(
+      fx.readService.read({
+        body: { personaId: PERSONA, seedMode: 'explicit' },
+        boundPersonaId: PERSONA,
+      }),
+    ).toEqual(noSeeds);
     expect(fx.readService.read({ body: { personaId: PERSONA }, boundPersonaId: PERSONA })).toEqual(
       noSeeds,
     );
@@ -368,6 +376,37 @@ describe('SH-013 E6 runtime read service', () => {
     expect(validateResponse(invalidSeedsOnly)).toBe(true);
     expect(invalidSeedsOnly).toEqual(noSeeds);
     expect(JSON.stringify(invalidSeedsOnly)).not.toContain(NODE_B);
+  });
+
+  it('uses deterministic baseline seeds only when the adapter opts in with seedMode baseline', () => {
+    const baselineRead = fx.readService.read({
+      body: { personaId: PERSONA, seedMode: 'baseline' },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(baselineRead)).toBe(true);
+    expect([...baselineRead.activeSet.nodes.map((node) => node.nodeId)].sort()).toEqual([
+      NODE_1,
+      NODE_2,
+      NODE_3,
+    ]);
+    expect(baselineRead.activeSet.nodes.every((node) => node.activation >= 1)).toBe(true);
+    expect([...baselineRead.activeSet.edges.map((edge) => edge.edgeId)].sort()).toEqual([
+      EDGE_1,
+      EDGE_2,
+    ]);
+    expect(
+      [...baselineRead.activeSet.fragments.map((fragment) => fragment.fragmentId)].sort(),
+    ).toEqual([FRAG_1, FRAG_2, FRAG_3]);
+    expect(baselineRead.truncated).toBe(false);
+    expect(baselineRead.fragmentBudget?.returnedFragments).toBe(3);
+
+    const baselineIgnoresExplicitSeeds = fx.readService.read({
+      body: { personaId: PERSONA, seedMode: 'baseline', seedNodeIds: [NODE_B] },
+      boundPersonaId: PERSONA,
+    });
+    expect(validateResponse(baselineIgnoresExplicitSeeds)).toBe(true);
+    expect(baselineIgnoresExplicitSeeds.activeSet).toEqual(baselineRead.activeSet);
+    expect(JSON.stringify(baselineIgnoresExplicitSeeds)).not.toContain(NODE_B);
   });
 
   it('selects baseline seeds deterministically by accessibility*salience then vividness/updatedAt/nodeId', () => {
@@ -386,7 +425,7 @@ describe('SH-013 E6 runtime read service', () => {
     });
     try {
       const response = service.read({
-        body: { personaId: PERSONA },
+        body: { personaId: PERSONA, seedMode: 'baseline' },
         boundPersonaId: PERSONA,
       });
       expect(validateResponse(response)).toBe(true);

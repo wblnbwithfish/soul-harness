@@ -384,6 +384,25 @@ describe('memory wire schemas', () => {
       true,
     );
     expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedMode: 'explicit' }),
+    ).toBe(true);
+    expect(
+      isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedMode: 'baseline' }),
+    ).toBe(true);
+    expect(
+      isValid('soul.memory.read.request.v1', {
+        personaId: PERSONA,
+        seedMode: 'baseline',
+        seedNodeIds: [NODE],
+      }),
+    ).toBe(true);
+    expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedMode: 'auto' })).toBe(
+      false,
+    );
+    expect(isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedMode: null })).toBe(
+      false,
+    );
+    expect(
       isValid('soul.memory.read.request.v1', { personaId: PERSONA, seedNodeIds: [NODE] }),
     ).toBe(true);
     const seedIds = Array.from(

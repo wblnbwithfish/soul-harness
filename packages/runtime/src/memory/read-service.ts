@@ -4,13 +4,14 @@
  * - Validates the frozen contracts `soul.memory.read.request.v1` Schema in
  *   strict ajv mode (unknown fields rejected); personal binding is enforced.
  * - Never writes: reads personas / graph views / fragments only; activation is a
- *   single stateless numeric step (DP2-A pure memory, DP4 explicit seeds with a
- *   deterministic kernel baseline fallback only when no explicit seed is valid).
- * - Valid explicit adapter-provided `seedNodeIds` take precedence; when none are
- *   valid, a deterministic baseline selects up to `maxSeeds` ACTIVE/FADING nodes
- *   by `accessibility × salience`, `vividness`, `updatedAt`, `nodeId`. This is a
- *   non-cognitive fallback, not a policy/strategy; no vector build on the read
- *   path (vector index is a separate memory-graph capability).
+ *   single stateless numeric step (DP2-A pure memory; DP4 seedMode default
+ *   `explicit` = explicit `seedNodeIds` only, no valid seed -> empty active set).
+ * - `seedMode: 'baseline'` is adapter opt-in only: a deterministic kernel baseline
+ *   selects up to `maxSeeds` ACTIVE/FADING nodes by `accessibility × salience`,
+ *   `vividness`, `updatedAt`, `nodeId` (non-cognitive, not a policy/strategy).
+ *   Entry-strategy ownership stays with the external adapter; no automatic
+ *   fallback, and no vector build on the read path (vector index is a separate
+ *   memory-graph capability).
  * - Only decrypted fragments of selected active nodes are opened, consumed once
  *   and disposed; no response/cache/log plaintext retention.
  * - Persona epoch/version are rechecked before returning plaintext; stale epoch
@@ -354,16 +355,21 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
     const baseEpoch = persona.epoch as PersonaEpoch;
     const snapshot = readGraphSnapshot(personaId);
 
-    const explicitSeeds: ActivationSeed[] = [];
-    for (const seedNodeId of request.seedNodeIds ?? []) {
-      const node = snapshot.nodeViews.get(seedNodeId);
-      if (node === undefined) continue;
-      if (node.lifecycle !== 'ACTIVE' && node.lifecycle !== 'FADING') continue;
-      explicitSeeds.push({ nodeId: seedNodeId, activation: 1 });
+    let seeds: ActivationSeed[];
+    let baselineTruncated = false;
+    if ((request.seedMode ?? 'explicit') === 'baseline') {
+      const baseline = buildBaselineSeeds(snapshot);
+      seeds = baseline.seeds;
+      baselineTruncated = baseline.truncated;
+    } else {
+      seeds = [];
+      for (const seedNodeId of request.seedNodeIds ?? []) {
+        const node = snapshot.nodeViews.get(seedNodeId);
+        if (node === undefined) continue;
+        if (node.lifecycle !== 'ACTIVE' && node.lifecycle !== 'FADING') continue;
+        seeds.push({ nodeId: seedNodeId, activation: 1 });
+      }
     }
-    const baseline = explicitSeeds.length === 0 ? buildBaselineSeeds(snapshot) : null;
-    const seeds = baseline === null ? explicitSeeds : baseline.seeds;
-    const baselineTruncated = baseline?.truncated ?? false;
 
     const activation = stepActivation({
       personaId,

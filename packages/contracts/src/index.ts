@@ -275,6 +275,7 @@ export type {
   MemoryReadFragmentBudget,
   MemoryReadRequest,
   MemoryReadResponse,
+  MemoryReadSeedMode,
   RenderedMemoryView,
   StateVersion,
 } from './memory/types.js';

@@ -273,6 +273,8 @@ apps/soul-daemon (HTTP 路由/鉴权限流/装配，仅传输与授权)
 
 > 无论选 A/B，activation `step` 核心 API 必须支持显式种子数组（供未来 P5/P4 cognition 与测试）；HTTP 只映射选定的契约字段。DP4 还需确认：`memory:read` 主观召回对模式①/②均可用（P3 §5.3；不校验 security_mode，不读完整事实）；persona 不存在/绑定不符统一 `untrusted_source`（防探测）；是否要求 persona 为 RUNNING（建议仅要求存在，STOPPED 可读历史主观召回；若 Owner 要求 RUNNING 则加条件并测）。
 
+- **DP4 澄清（2026-12-23，任务书增量）**：入口种子改为适配器 opt-in（`seedMode`），入口策略决定权仍在外部，符合 E0 §6.1，无偏离；原自动 fallback 作废。
+
 ### 6.4 读取编排、快照与明文生命周期
 
 1. runtime read service 接收 `{personaId, limit, seedNodeIds?}`：读取 persona（不存在或绑定不符 → 固定拒绝）；记录 `baseVersion/baseEpoch`；种子处理规则固定为：**格式非法（非数组/超 20/重复/非法 ID 形状）→ Schema 层 `schema_invalid`；格式合法但节点不存在、跨 persona 或 lifecycle 不允许 → 不采纳该 seed（不报错、不泄漏存在性）**；过滤后无有效种子则返回合法空活跃集（若 DP4-B 叠加 fallback，则按 Owner 核准的 fallback 规则执行）。

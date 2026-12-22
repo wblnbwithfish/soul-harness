@@ -343,7 +343,7 @@ stats(): SchedulerStats
 | `test/ingress.test.ts` | 33 项。真实 SQLite：信封正反例与注入时钟、去重不插第二行且不声称正文一致、终态不重开、唯一约束冲突后的幂等收敛、会话复用与关闭后新建、金丝雀正文只活在 TTL 缓冲里、source 与人格两级在途上限、入队前背压、过期正文不可读、受理期间 TTL 到期时返回值与库一致、提交后时钟抛错仍返回已提交状态并进入无正文收口队列、TTL 元数据失败后的重试且时钟抛错不产生未处理 rejection、定时器登记失败与提前触发后重注册失败都收成 `processing_failed`、快照不被事后篡改、`receivedAt` 取入口时间、人格与 source 隔离、同人格串行、日志失败不掩盖结果、非法配置与非法参数拒绝 Promise |
 | `test/recovery.test.ts` | 61 项。真实 SQLite：`recoverRuntime` 的参数与预算、U1–U6、`attempt` 在恢复时不变、取消边界、无法物化的 attempt 按 `invalid_task_row` 失败关闭 |
 | `test/scheduler.test.ts` | 50 项。真实 SQLite + 注入时钟/手动定时器：配置与 policy 校验、未注册 kind 不领取、attempt/runId 语义、priority / scheduled_at / id 排序、未到期与人格门控、每单元与全局并发、轮转公平、成功/失败收口、固定退避、maxAttempts 终止、Recovery 不增 attempt、pause/resume/cancel 与 running 取消拒绝、CAS 冲突不盲写、stop 等待与不重启、Store lease 双向互斥与异常释放、最早到期定时唤醒、wake 恢复、零忙轮询、日志不含 payload/异常正文、源码无 SQL、入口不导出 lease 内部件 |
-| `test/memory-read-service.test.ts`（E6） | 真实 SQLite＋真实 memory-graph＋真实 keyProvider：请求 schema/绑定、缺省/非法 seed 的确定性基线 fallback 与排序（`maxSeeds` 截断）、活跃子图与一次性片段解密、响应 `truncated`/`fragmentBudget` 与字节预算、多次读不写库、epoch 变化丢弃活跃集、version 变化重试一次、密钥失效跳过片段且无金丝雀泄漏 |
+| `test/memory-read-service.test.ts`（E6） | 真实 SQLite＋真实 memory-graph＋真实 keyProvider：请求 schema/绑定、默认 explicit 无有效种子空集（旧请求兼容）、`seedMode:'baseline'` opt-in 确定性基线及排序（`maxSeeds` 截断）、活跃子图与一次性片段解密、响应 `truncated`/`fragmentBudget` 与字节预算、多次读不写库、epoch 变化丢弃活跃集、version 变化重试一次、密钥失效跳过片段且无金丝雀泄漏 |
 
 OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」写成验收。
 
@@ -399,7 +399,7 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 新增（`src/memory/read-service.ts`、`read-errors.ts`，均为 E6 additive；E1–E5 既有行为保持）：
 
 - **`createMemoryReadService({ store, memoryGraph, logger?, now?, activationDefaults?, maxGraphNodes?, maxGraphEdges?, maxResponseBytes? })`**：只读单次 `stepActivation`（`dtMs=0`、初始状态为空），不持有跨请求激活状态；`read({ body, boundPersonaId })` 同步返回 `MemoryReadResponse`。
-- **请求纪律（DP4 taskbook）**：严格 ajv 校验 `soul.memory.read.request.v1`（严格模式＋注册 `x-ephemeral` 注解 keyword）与 persona 绑定交叉校验；合法显式 `seedNodeIds` 优先；缺省/空/全部无效时按**内核确定性基线种子** fallback：从图快照中仅 `ACTIVE`/`FADING` 节点按 `accessibility × salience` 降序、`vividness` 降序、`updatedAt` 降序、`nodeId` 字典序升序排序，取前 `maxSeeds`（默认 20）个且 `activation=1`。这是非认知确定性基线，不是 entry policy/策略；不存在、跨 persona、非 `ACTIVE`/`FADING` 的 seed 仍**静默不采纳**；格式非法（如重复 seed、超 20 个、额外字段）由 contracts schema 统一 `schema_invalid` 400，不泄露内部原因。`limit` 省略默认 20，作为激活 `maxActiveNodes`。
+- **请求纪律（DP4 澄清 / seedMode 适配器 opt-in）**：严格 ajv 校验 `soul.memory.read.request.v1`（严格模式＋注册 `x-ephemeral` 注解 keyword）与 persona 绑定交叉校验；`seedMode` 可选，默认 **`explicit`**（旧请求无该字段仍合法且行为＝仅显式种子）：只用合法显式 `seedNodeIds`，缺省/空/全部无效返回合法空活跃集，**无自动 fallback**。仅当适配器显式传 `seedMode: 'baseline'` 时才使用**内核确定性基线种子**（忽略 `seedNodeIds`）：从图快照中仅 `ACTIVE`/`FADING` 节点按 `accessibility × salience` 降序、`vividness` 降序、`updatedAt` 降序、`nodeId` 字典序升序排序，取前 `maxSeeds`（默认 20）个且 `activation=1`；这是非认知确定性基线，入口策略决定权仍在外部适配器。不存在、跨 persona、非 `ACTIVE`/`FADING` 的显式 seed 仍**静默不采纳**；格式非法（重复 seed、超 20 个、额外字段、非法 `seedMode`）由 contracts schema 统一 `schema_invalid` 400，不泄露内部原因。`limit` 省略默认 20，作为激活 `maxActiveNodes`。
 - **图快照**：通过 `memoryGraph.listNodes` / `listEdges` 分页读取绑定 persona 的图（默认上限 5000 节点 / 10000 边，可配置；截断记录元数据 `memory_read_graph_truncated`），不跨 persona。激活传播/子图上限/Hub 抑制遵循 `@soul-harness/activation` 默认参数与硬上限。
 - **快照一致性**：读 persona `version`/`epoch` → 读图快照 → 激活 → 重读 persona；若 `epoch` 变化，丢弃活跃集返回空集＋最新 `baseVersion`/`baseEpoch`；仅 `version` 变化时重取一次，仍不一致返回空集＋最新值。`baseVersion = personas.version`，`baseEpoch = personas.epoch`（contracts `PersonaEpoch` 品牌语义）。
 - **一次性片段解密**：仅活跃节点经 `memoryGraph.listFragmentsByNode` + `getFragment` 解密，逐个 `EphemeralText.take()` 一次并 `dispose()`；密钥不可用/失效/解密失败跳过该片段并记录仅元数据日志（`memory_read_fragment_skipped`，不记正文/密钥/底层错误）；响应片段数 ≤256、UTF-8 响应预算默认 256 KiB（超限截断并记录元数据）；响应返回 additive `truncated` 与 `fragmentBudget`（`maxFragments`/`maxBytes`/`returnedFragments`/`returnedBytes`/`truncated`），不缓存明文、不写权威库、不改 persona version/epoch/记忆行、不写 `activation_states`、无新 migration、无第三方运行时依赖。
@@ -407,7 +407,7 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 
 ### E6 诚实限制
 
-1. **只读主观召回、显式种子优先＋确定性基线 fallback**：没有 entry policy、认知策略、自动向量召回、渲染或认知循环；`seedNodeIds` 由调用方提供，缺省/空/全无效时只使用排序公式固定的内核基线种子（非语义/非认知）。`POST /v1/memory/read` 是能力门控只读 API，不是完整记忆功能。
+1. **只读主观召回、默认 explicit＋baseline 适配器 opt-in**：没有 entry policy、认知策略、自动向量召回、渲染或认知循环；默认仅使用调用方提供的 `seedNodeIds`（无有效种子为空活跃集，无自动 fallback）；只有适配器显式 `seedMode: 'baseline'` 时才使用排序公式固定的内核基线种子（非语义/非认知，入口策略决定权仍在外部）。`POST /v1/memory/read` 是能力门控只读 API，不是完整记忆功能。
 2. **向量索引不参与 HTTP 读路径**：E6 在 `memory-graph` 落地进程内易失向量索引与确定性非语义嵌入基线，但读服务只做图上的 spreading activation；向量索引供后续 E8/上层使用，无持久索引/向量表。
 3. **激活状态为易失/单步**：runtime 读服务不持久化激活状态、不写 `activation_states`；`@soul-harness/activation` 的 per-persona 引擎为纯内存，重启即空。
 4. **快照不一致按失败关闭**：epoch 变化或重试后 version 仍变化时返回合法空活跃集与最新 base 值，不返回可能跨越遗忘代际的活跃节点。

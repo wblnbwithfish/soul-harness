@@ -109,10 +109,14 @@ export interface ActiveMemorySet {
   readonly fragments: readonly ActiveMemoryFragment[];
 }
 
+export type MemoryReadSeedMode = 'explicit' | 'baseline';
+
 export interface MemoryReadRequest {
   readonly personaId: PersonaId;
   readonly limit?: number;
   readonly seedNodeIds?: readonly MemoryNodeId[];
+  /** Defaults to `explicit` when omitted (old requests remain explicit-only). */
+  readonly seedMode?: MemoryReadSeedMode;
 }
 
 export interface MemoryReadFragmentBudget {

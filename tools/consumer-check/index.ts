@@ -33,6 +33,7 @@ import {
   type MemoryReadFragmentBudget,
   type MemoryReadRequest,
   type MemoryReadResponse,
+  type MemoryReadSeedMode,
   type PersonaEpoch,
   type RenderedMemoryView,
   type PersonaId,
@@ -517,6 +518,16 @@ export const consumerReadRequest: MemoryReadRequest = {
   seedNodeIds: [consumerSeedNode],
 };
 export const consumerReadRequestBare: MemoryReadRequest = { personaId: CONSUMER_PERSONA };
+export const consumerReadSeedMode: MemoryReadSeedMode = 'baseline';
+export const consumerReadRequestBaseline: MemoryReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  seedMode: consumerReadSeedMode,
+};
+export const consumerBadReadSeedMode: MemoryReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  // @ts-expect-error seedMode is only explicit | baseline
+  seedMode: 'auto',
+};
 export const consumerBadReadSeed: MemoryReadRequest = {
   personaId: CONSUMER_PERSONA,
   // @ts-expect-error a PersonaId is not a MemoryNodeId seed
