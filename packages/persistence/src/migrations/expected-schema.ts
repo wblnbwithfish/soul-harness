@@ -240,6 +240,7 @@ export const P1_TABLE_COLUMNS = {
     'actor',
     'disposition',
   ],
+  erasure_tombstones: ['persona_id', 'node_id', 'erase_epoch', 'erased_at', 'reason_code'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type P1TableName = keyof typeof P1_TABLE_COLUMNS;
@@ -328,6 +329,8 @@ export const P1_SCHEMA_SQL = {
     'CREATE INDEX ix_persona_security_mode_audits_persona ON persona_security_mode_audits (persona_id, at)',
   ix_persona_security_mode_audits_at:
     'CREATE INDEX ix_persona_security_mode_audits_at ON persona_security_mode_audits (at)',
+  erasure_tombstones:
+    'CREATE TABLE erasure_tombstones ( persona_id TEXT NOT NULL, node_id TEXT NOT NULL, erase_epoch INTEGER NOT NULL, erased_at INTEGER NOT NULL, reason_code TEXT, PRIMARY KEY (persona_id, node_id) )',
   runtime_state:
     'CREATE TABLE runtime_state ( persona_id TEXT PRIMARY KEY REFERENCES personas(id), state TEXT NOT NULL, boot_id TEXT, epoch INTEGER NOT NULL, checkpoint_json TEXT, updated_at INTEGER NOT NULL )',
   schema_migrations:

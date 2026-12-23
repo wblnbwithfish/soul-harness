@@ -38,6 +38,7 @@ import * as activation from '@soul-harness/activation';
 import * as attention from '@soul-harness/attention';
 import * as factualRecord from '@soul-harness/factual-record';
 import * as memoryGraph from '@soul-harness/memory-graph';
+import * as memoryDynamics from '@soul-harness/memory-dynamics';
 import * as perception from '@soul-harness/perception';
 import * as persistence from '@soul-harness/persistence';
 import * as runtime from '@soul-harness/runtime';
@@ -113,7 +114,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 11, 'SH-013 E4 must migrate through 0011');
+  assert.equal(result.currentVersion, 12, 'SH-013 E7 must migrate through 0012');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -1010,7 +1011,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 11, 'E4 adds migrations 0010 and 0011');
+    assert.equal(versions.at(-1).version, 12, 'E7 adds migration 0012');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');
@@ -1462,6 +1463,77 @@ assert.equal(runtime.allocateMemoryNodeId().length, 30);
 assert.equal(runtime.allocateMemoryEdgeId().length, 30);
 assert.equal(runtime.allocateMemoryFragmentId().length, 30);
 
+// --- SH-013 E7 memory-dynamics consumer smoke (real SQLite + real keys) -------
+
+assert.equal(typeof memoryDynamics.createMemoryDynamics, 'function');
+assert.equal(typeof memoryDynamics.isMemoryDynamicsError, 'function');
+assert.equal(
+  memoryDynamics.MEMORY_DYNAMICS_ERROR_CODES.includes('memory_dynamics_persona_not_found'),
+  true,
+);
+{
+  const e7Dir = mkdtempSync(join(tmpdir(), 'sh-consumer-e7-'));
+  const e7Store = persistence.openStore({ file: join(e7Dir, 'soul.db') });
+  try {
+    persistence.migrate(e7Store);
+    const e7Repos = persistence.createRepositories(e7Store);
+    const e7Persona = 'psn_01JQ8Z3K5M7P9R2T4V6X8ZA701';
+    const e7Node = 'mem_01JQ8Z3K5M7P9R2T4V6X8ZA701';
+    const e7Canary = 'CONSUMER-E7-FORGET-CANARY-19c4';
+    const e7Key = 'subjective:key-00000071';
+    e7Repos.personas.insert({
+      id: e7Persona,
+      displayName: 'E7 consumer',
+      state: 'STOPPED',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    const e7Provider = memoryGraph.createMemoryKeyProvider([
+      { personaId: e7Persona, domain: 'subjective', keyPointer: e7Key, key: cryptoRandomBytes(32) },
+    ]);
+    const e7Graph = memoryGraph.createMemoryGraphService({
+      store: e7Store,
+      keyProvider: e7Provider,
+      now: () => NOW,
+    });
+    e7Graph.createNode({
+      id: e7Node,
+      personaId: e7Persona,
+      kind: 'Experience',
+      vividness: 0.5,
+      accessibility: 0.4,
+      stability: 0.6,
+      salience: 0.7,
+      subjectiveConfidence: 0.8,
+      payload: { text: e7Canary, keyPointer: e7Key },
+    });
+    const e7Dynamics = memoryDynamics.createMemoryDynamics({
+      store: e7Store,
+      keyProvider: e7Provider,
+      now: () => NOW,
+    });
+    const e7Result = e7Dynamics.forgetPersona({ personaId: e7Persona, reasonCode: 'consumer' });
+    assert.equal(e7Result.epoch, 2);
+    assert.equal(e7Result.deletedNodes, 1);
+    assert.equal(e7Result.tombstonesWritten, 1);
+    assert.equal(e7Repos.memoryNodes.getById(e7Persona, e7Node), null);
+    assert.equal(e7Repos.erasureTombstones.getById(e7Persona, e7Node)?.eraseEpoch, 2);
+    assert.equal(e7Repos.personas.getById(e7Persona)?.epoch, 2);
+    const e7CanaryBytes = Buffer.from(e7Canary, 'utf8');
+    for (const name of readdirSync(e7Dir)) {
+      assert.equal(
+        readFileSync(join(e7Dir, name)).includes(e7CanaryBytes),
+        false,
+        `E7 canary leaked into ${name}`,
+      );
+    }
+    e7Provider.destroyAll();
+  } finally {
+    e7Store.close();
+    rmSync(e7Dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+}
+
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok`,
 );

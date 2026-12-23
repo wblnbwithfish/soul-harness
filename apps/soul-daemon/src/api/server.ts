@@ -54,6 +54,10 @@ import {
 } from './routes/memory-propose.js';
 import { registerMemoryReadRoutes, type MemoryReadRouteServices } from './routes/memory-read.js';
 import { registerSecurityModeRoutes, type SecurityModeServices } from './routes/security-mode.js';
+import {
+  registerMemoryForgetRoutes,
+  type MemoryForgetRouteServices,
+} from './routes/memory-forget.js';
 
 export type LocalApiState = 'assembled' | 'running' | 'draining' | 'stopped' | 'failed';
 
@@ -91,6 +95,8 @@ export interface LocalApiServerOptions {
   readonly memoryRead?: MemoryReadRouteServices;
   /** E4 security_mode management routes (management Bearer). */
   readonly securityModes?: SecurityModeServices;
+  /** E7 forgetting management route (management Bearer). */
+  readonly memoryForget?: MemoryForgetRouteServices;
 }
 
 /** Exact POST paths exempt from management Bearer (capability-authenticated). */
@@ -201,6 +207,9 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
   }
   if (options.securityModes !== undefined) {
     registerSecurityModeRoutes(app, options.securityModes);
+  }
+  if (options.memoryForget !== undefined) {
+    registerMemoryForgetRoutes(app, options.memoryForget);
   }
 
   app.addHook('onRequest', async (request, reply) => {

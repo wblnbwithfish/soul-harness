@@ -69,6 +69,7 @@ export type {
   MemoryNodeMetadataChanges,
   MemoryNodeView,
   MemoryPayloadInput,
+  ReplaceNodeContentInput,
   UpdateMemoryEdgeInput,
   UpdateMemoryNodeInput,
 } from './service/memory-graph-service.js';

@@ -2,7 +2,7 @@
 
 - **地位**：记忆域能力包（[MODULES](../../docs/architecture/MODULES.md) §3：`memory-graph`＝contracts＋persistence 之上的领域能力）。
 - **当前状态**：**记忆图加解密能力已落地（E3）；E4 增补 factual_record AAD 实体与域级密钥失效/注入原语；E6 增补进程内易失向量索引、`EmbeddingProvider` 端口、确定性非语义嵌入基线与易失缓存失效（DP3-A）**。本包提供 AEAD 原语、内存注入式 `KeyProvider`、节点/片段/边的加解密读写服务、一次性明文句柄、临时词法索引会话、进程内向量索引会话/缓存，以及片段级遗忘结构原语。
-- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换实现（E4 归 `factual-record`）、提交器/幂等/编码管线（E5 归 `runtime`）、activation 数值引擎/只读 API 路由（E6 归 `activation` / `runtime` / Daemon；本包只提供向量索引与嵌入端口）、遗忘事务/墓碑/epoch 提升/检查点/金丝雀恢复（E7）、适配器集成（E8）。
+- **不声称**：记忆功能已完成、遗忘已完成、闸门已实现。本包不含认知、闸门/模式切换实现（E4 归 `factual-record`）、提交器/幂等/编码管线（E5 归 `runtime`）、activation 数值引擎/只读 API 路由（E6 归 `activation` / `runtime` / Daemon；本包只提供向量索引与嵌入端口）、遗忘事务编排/墓碑/epoch 提升/检查点/金丝雀恢复（E7 编排归 `memory-dynamics`）、适配器集成（E8）。E7 在本包 additively 增加 `replaceNodeContent`（内容替换强制 `contentEpoch=expectedContentEpoch+1`，metadata-only 仍走 `updateNode` 不 bump）。
 
 ## 1. 负责什么 / 不负责什么
 

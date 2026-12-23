@@ -31,6 +31,10 @@ import { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 import { createMemoryFragmentRepository } from './memory-fragments.js';
 import { createMemoryNodeRepository } from './memory-nodes.js';
 import { createPersonaSecurityModeAuditRepository } from './security-mode-audits.js';
+import {
+  createErasureTombstoneRepository,
+  forgetPersonaRecordsInTx,
+} from './erasure-tombstones.js';
 
 export { createCheckpointRepository } from './checkpoint.js';
 export { createAdapterRegistryRepository } from './adapter-registry.js';
@@ -130,6 +134,19 @@ export type {
   SecurityModeSwitchDisposition,
 } from './security-mode-audits.js';
 export { SECURITY_MODE_SWITCH_DISPOSITIONS } from './security-mode-audits.js';
+
+export {
+  createErasureTombstoneRepository,
+  forgetPersonaRecordsInTx,
+} from './erasure-tombstones.js';
+export type {
+  ErasureTombstoneRepository,
+  ErasureTombstoneRow,
+  ForgetPersonaTxInput,
+  ForgetPersonaTxResult,
+  InsertErasureTombstoneInput,
+  ListErasureTombstonePageInput,
+} from './erasure-tombstones.js';
 
 export { createMemoryNodeRepository } from './memory-nodes.js';
 export type {
@@ -271,6 +288,8 @@ export function createRepositories(
     factualRecords: createFactualRecordRepository(store),
     factualGateAudits: createFactualGateAuditRepository(store),
     securityModeAudits: createPersonaSecurityModeAuditRepository(store),
+    erasureTombstones: createErasureTombstoneRepository(store),
+    forgetPersonaRecordsInTx,
   };
 }
 

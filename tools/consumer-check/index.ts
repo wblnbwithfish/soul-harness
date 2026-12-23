@@ -104,6 +104,16 @@ import {
   type VolatileVectorIndexCache,
 } from '@soul-harness/memory-graph';
 import {
+  MEMORY_DYNAMICS_ERROR_CODES,
+  MemoryDynamicsError,
+  createMemoryDynamics,
+  isMemoryDynamicsError,
+  type ForgetPersonaInput,
+  type ForgetPersonaResult,
+  type MemoryDynamicsOptions,
+  type MemoryDynamicsService,
+} from '@soul-harness/memory-dynamics';
+import {
   COMPLETE_RECORD_NOTICE,
   COMPLETE_RECORD_NOTICE_VERSION,
   FACTUAL_RECORD_ERROR_CODES,
@@ -580,6 +590,28 @@ export const consumerActivationEngine: ActivationEngine = createActivationEngine
 export const consumerActivationClosedError: ActivationError = new ActivationError(
   'activation_state_closed',
 );
+
+// --- SH-013 E7 memory-dynamics consumer boundary -----------------------------
+export const consumerDynamicsOptions: MemoryDynamicsOptions = {
+  store,
+  keyProvider: consumerMemoryKeyProvider,
+  now: () => 0,
+};
+export const consumerDynamics: MemoryDynamicsService =
+  createMemoryDynamics(consumerDynamicsOptions);
+export const consumerDynamicsInput: ForgetPersonaInput = {
+  personaId: CONSUMER_PERSONA,
+  reasonCode: 'consumer_check',
+};
+export const consumerDynamicsResult: ForgetPersonaResult =
+  consumerDynamics.forgetPersona(consumerDynamicsInput);
+export const consumerDynamicsError: MemoryDynamicsError = new MemoryDynamicsError(
+  'memory_dynamics_persona_not_found',
+);
+export const consumerDynamicsErrorCodes: readonly string[] = MEMORY_DYNAMICS_ERROR_CODES;
+export const consumerDynamicsErrorIsError: boolean = isMemoryDynamicsError(consumerDynamicsError);
+// @ts-expect-error keyProvider is required (fail-closed injection)
+export const consumerDynamicsNoProvider = createMemoryDynamics({ store });
 
 export const consumerReadServiceOptions: MemoryReadServiceOptions = {
   store,

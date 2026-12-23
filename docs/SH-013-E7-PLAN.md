@@ -201,7 +201,7 @@ apps/soul-daemon (HTTP 管理路由/管理 Bearer/装配/日志白名单)
 - **现状**：任务书只在目标/DP4 提及“巩固/衰退/重构”，验收门槛未列算法、数据变更、幂等、调度接口和测试断言；P3 只说“P3 只做巩固事务＋调度接口，梦境本体留 P7”，且 runtime 允许依赖 memory-dynamics，sleep-dream 与 memory-dynamics 互不依赖。
 - **本稿建议**：
   1. 方案阶段先请 Owner/独立审查补充（§7-X5）：巩固事务的输入（personaId/now/预算）、读取哪些字段、如何更新（如时间衰减/边权/accessibility/stability/来源演化/重构规则）、事务内是否读写密文正文（建议不读正文，只做数值/结构事务）、幂等/并发/epoch 校验、runtime 调度接口与任务状态、验收测试/基准口径。
-  2. 在行为未冻结前，**不在实施中自行发明算法/参数**，也不以 returns `{status:'ok'}` 的空实现冒充“睡眠巩固已落地”；若 Owner 要缩小 E7 到遗忘事务先行，请明确拆分/登记睡眠巩固延后（状态口径相应限定）。
+  2. 在行为未冻结前，**不在实施中自行发明算法/参数**，也不以 returns `{status:'ok'}` 的空实现冒充“睡眠巩固已落地”；若 Owner 要缩小 E7 到遗忘事务先行，请明确拆分/登记睡眠巩固延后（状态口径相应限定）。**独立审查报告 R1 落实：行为未冻结前不实现睡眠巩固（不提供空壳）；因此本批实施状态限定为“遗忘事务 + contentEpoch 栅栏已落地”，睡眠巩固归后续规格冻结后的 E7 批次。**
   3. 若补充规格后实现，建议属于 memory-dynamics，通过 runtime 编排（runtime 依赖 memory-dynamics）；事务须单 persona、单写协调器同步事务、无 IO、无网络、不读 Archive、不涉及梦境；与遗忘事务一样不得在事务内提供无界循环/大 IO。
 - 验收测试待规格冻结后补充（确定性输入/输出、真实 SQLite、幂等、无跨 persona、失败回滚）；不得以 mock 冒充。
 
@@ -267,6 +267,7 @@ apps/soul-daemon (HTTP 管理路由/管理 Bearer/装配/日志白名单)
 ## 6. 允许修改范围（实施前定稿建议）
 
 - 新增 `packages/memory-dynamics/**`（源码/测试/README/bench 如需）。
+- `packages/memory-graph` 实现 `replaceNodeContent` 的精确文件：`packages/memory-graph/src/service/memory-graph-service.ts`（以及 `src/index.ts` 导出、README/测试）；E3 既有测试必须 100% 通过（独立审查报告 R2 落实）。
 - `packages/persistence` additive：
   - `migrations/0012_erasure_tombstones.sql` + `expected-schema.ts`/迁移测试同步（全字段按 X3 定稿）；
   - 新 `repositories/erasure-tombstones.ts` + 导出；
