@@ -12,6 +12,8 @@
 > 本稿只做方案分析与澄清：**未写实现代码、未新建实现分支、未改任何源码、未改 contracts/migration/architecture 文档**。
 > 任务书授权性质为**仅方案阶段**；DP1–DP7 与本稿 §7 附加确认项须 Owner 裁决并另行授权实现后才可开工。
 > 效力顺序：P3-MEMORY-PLAN（FROZEN）＞已签 ADR＞任务书；发现冲突或 SQLite 语义不可行处，本稿明确标出并请 Owner 裁定，不静默按字面实现。
+>
+> **后续增补（2026-12-24）**：原方案稿 v0.1 及历史审批状态原样保留不改；实施后的真实状态、本次 Owner 裁决、安全阻塞项与未决问题见 **§10 实施记录**。§10 与原文不一致处，以 §10 记录的 Owner 最新裁决与事实为准；原 §0–§9 作为历史方案稿保留。
 
 ---
 
@@ -314,3 +316,150 @@ apps/soul-daemon (HTTP 管理路由/管理 Bearer/装配/日志白名单)
 1. 请 Owner 对 DP1–DP7 与本稿 §7 X1–X11 作出裁决/补充（尤其 X1 SQLite checkpoint 语义、X2 persistence 事务接口、X5 睡眠巩固规格、X6 replaceNodeContent 落点）。
 2. 裁决后由 Owner 钉死最新 main base commit 并另行授权实施；本稿再更新为方案 PASS 版（记录裁决结果与文件范围定稿）。
 3. 实施时按“实现提交 + 验收记录提交”分开；测试/证据如实；独立审查与 Owner 合并前不自动合并、不 push main。
+
+---
+
+## 10. 实施记录、裁决与未决项（2026-12-24 增补）
+
+> **阅读约定**：§0–§9 是原始方案稿 v0.1 的历史原文，其中“方案稿 v0.1（待独立审查预审＋Owner 核准…）”“不构成实施授权”等历史状态**保留不改**。本节只增补实施事实、本次 Owner 裁决和未决项；不得据此把原稿中的待裁决项追认为当时已获 Owner 批准。仓库中未见 DP1–DP7 / X1–X11 的正式历史书面裁决记录，相关状态均按合并代码与测试等落地事实列示并标“正式裁决记录：仓库未见（待核实）”。
+
+### 10.1 原始设计版本与基线
+
+| 项目 | 事实（仓库证据） |
+| :--- | :--- |
+| 原始方案稿 | v0.1，首次提交 `44f058e`；PR #43 合并 `8466561`（`docs/SH-013-E7-PLAN.md` 原稿 blob `c3c2aab` 起） |
+| 原稿基线 | `gitee/main` `a41956c`（PR #42 合并提交）；原稿 §0 的“当前仓库快照”仅代表该历史时点 |
+| 实施提交 | `b776728`（feat：memory-dynamics 遗忘事务 + contentEpoch 栅栏；另增 R1/R2 两行于 §4.3/§6）、`5f0449b`（test：遗忘前备份密文在密钥销毁后不可解） |
+| 合并结果 | PR #44 合并提交 `66b9791`（父 `8466561` + `5f0449b`）；当前 `docs/SH-013-E7-PLAN.md` 原稿后 blob `73a5fa9`（本次仅在其后追加 §10，不改 §0–§9 原文） |
+| 本次文档修订 | 2026-12-24；仅修改 `docs/P3-MEMORY-PLAN.md` 与 `docs/SH-013-E7-PLAN.md`，不含代码/测试/Migration/Contracts/Schema/配置/CI 改动 |
+
+### 10.2 本次 Owner 裁决记录（2026-12-24，D1–D13）
+
+| 编号 | 裁决内容 |
+| :--- | :--- |
+| D1 | 生产级密钥管理按**方案 A 分阶段交付**：当前 E7 仅交付测试级/运行时范围（注入式进程内 KeyProvider）遗忘机制，不构成生产级真实遗忘完成；生产密钥生命周期、持久化销毁、备份隔离另立明确计划与独立验收；P3 最终安全要求不降低。 |
+| D2 | 采纳 **E7A/E7B/E7C 拆分**；单批通过不代表整个 P3 E7 完成；不得宣称 E7A/E7B 已完整验收。 |
+| D3 | 提交后处置采用**独立尝试**：建议顺序为密钥失效 → 派生索引失效 → WAL checkpoint；任一步失败不得阻断其余步骤；**当前不扩展 API 错误协议**。 |
+| D4 | **暂不引入 `operationId`**；明确当前重复请求会递增 epoch，不能宣称严格请求幂等。 |
+| D5 | 将 `keyId` 单一内容所有权列为**目标不变式**，但注明当前底层 API 尚未强制保证、共享场景安全未证明；共享销毁风险列为**安全阻塞项**（见 §10.8）。 |
+| D6 | `actor` 使用认证上下文可证明的主体类型，不接受请求体伪造身份；`reasonCode` 受控枚举作为目标要求，具体枚举及 API 改动暂不实施。 |
+| D7 | 遗忘后的 Event 重放不得复活已遗忘内容；当前实现存在潜在复活风险，列为 **E7 安全阻塞项**，提出候选方向但不改代码（见 §10.8）。 |
+| D8 | 保留 `ERASURE_PENDING` / `ERASED`，明确当前为预留未使用；不引入软删除状态机。 |
+| D9 | `source_group` / `causal_root_id` 由系统侧赋值，模型及低信任来源不得直接赋予；具体生成与复用规则继续列为未决。 |
+| D10 | 批准追加 Migration 实施映射，保留 §3.6 原始设计基线（P3 §3.6.1）。 |
+| D11 | 不扩大修改范围；`docs/PLAN.md` 与 `docs/architecture/MODULES.md` 的漂移只登记待处理。 |
+| D12 | 在 E7 实施记录中披露缺少独立验收记录；CI 证据如实标记，不得把未核实或失败状态写成通过。 |
+| D13 | 保留原方案稿 v0.1 和历史审批状态，通过新增实施记录补充实际情况。 |
+
+### 10.3 DP1–DP7 落地对照（正式历史裁决记录：仓库未见，待核实）
+
+| DP | 方案建议 | 落地事实与证据 | 状态/偏差 |
+| :--- | :--- | :--- | :--- |
+| DP1 包位置 | A 独立 `packages/memory-dynamics` | `packages/memory-dynamics/**`（`b776728`） | 已落地；正式裁决记录待核实 |
+| DP2 遗忘触发 | A 管理 API `POST /v1/memory/forget` | `apps/soul-daemon/src/api/routes/memory-forget.ts`、`daemon.ts` 装配、`e7-memory-forget.test.ts` | 已落地；草案 `actor` 字段未实现 |
+| DP3 contentEpoch bump | A 内容替换时 bump | `memory-graph-service.ts` `replaceNodeContent`、`memory-dynamics.test.ts` | 已落地；正式裁决记录待核实 |
+| DP4 睡眠巩固归属 | A 归 E7（附规格前提） | 未实现；§4.3 仅增 R1 说明 | 未实现；规格未冻结 |
+| DP5 派生索引失效时机 | A 事务内清表 + 提交后同步失效 | 事务内删 `activation_states`；提交后同步调用 `derivedIndexes` | 已落地；提交后顺序与 D3 不一致（见 §10.5.1） |
+| DP6 金丝雀恢复测试 | A 真实 SQLite + 备份恢复 | `memory-dynamics.test.ts` 覆盖库/WAL 扫描、遗忘后备份恢复、遗忘前备份恢复不可解、崩溃残留 | 已有测试；无独立验收记录 |
+| DP7 墓碑写入 | A 事务内写入 | `0012` + `forgetPersonaRecordsInTx` 事务内写墓碑 | 已落地；正式裁决记录待核实 |
+
+### 10.4 X1–X11 落地对照（正式历史裁决记录：仓库未见，待核实）
+
+| 编号 | 计划建议 | 实际落地/文档事实 | 判定 |
+| :--- | :--- | :--- | :--- |
+| X1 | 两阶段：SQL 事务提交后事务外同步 checkpoint | 实现为提交后同步 `walCheckpointTruncate`；README §2 披露 | 落地事实；正式裁决记录待核实 |
+| X2 | 批准 persistence additive 事务内仓储/UoW（方案 A） | 实际为 persistence 单个专用原语 `forgetPersonaRecordsInTx`（方案 B 形态），既有仓储未改 | **实施偏差**；采用原因仓库无记录（待补充说明） |
+| X3 | DATA-MODEL §5 全字段、`erase_epoch=新 epoch`、冲突幂等、无 FK | 0012 DDL 与实现一致（`ON CONFLICT DO NOTHING`，`erase_epoch=nextEpoch`） | 已落地 |
+| X4 | 仅 `subjective` 域失效 | 仅 `invalidateDomain({domain:'subjective'})`；测试断言其他 persona 与 factual 密钥不受影响 | 已落地 |
+| X5 | 睡眠巩固需规格否则延后 | 未实现；README §4 明示不造空壳；本机未跟踪的 `ADR-MEM-CONSOLIDATION-002` 草案未签署、不在 `main` | 未实现，待规格冻结 |
+| X6 | `replaceNodeContent` 落 memory-graph additive，仅 node payload，旧 key 失效 | 已实现（`memory-graph-service.ts`）；测试覆盖 metadata 不 bump、1→2、旧 key 失效、错误 fence 不写入 | 已落地；keyId 共享安全未证明（见 §10.8） |
+| X7 | 按任务书不扩围：生产密钥未交付并写入限制 | README §4 明示未交付；D1=A 明确分阶段 | 已按不扩围落地；与 P3 §4.3 最终要求存在未闭合缺口 |
+| X8 | 遗忘前/后备份恢复测试 | 测试覆盖遗忘后备份恢复（行删除、墓碑仍在、扫描 0）与遗忘前备份恢复（不可解密）、崩溃残留 | 已有测试；仅进程内 K-A 范围 |
+| X9 | 路由字段/错误码/任意存在状态/重复 forget 递增 epoch/管理 Bearer only | 路由仅接受 `personaId`、`reasonCode`；错误映射 400/401/404/503/500；重复调用递增 epoch；管理 Bearer 强制 | 部分落地；`actor` 未实现、`reasonCode` 非枚举（D6） |
+| X10 | checkpoint busy 固定错误、重试、补偿口径 | 有固定错误码与 README 重试说明；但当前代码 checkpoint 失败会阻断密钥/派生失效；无启动补偿 | 部分落地；按 D3 需修正语义（代码未改） |
+| X11 | 按最新 main 基线开 PR，不混提交、不 push main | `a41956c` 基线开发，PR #44 合并 `66b9791` | 已落地 |
+
+### 10.5 裁决后语义口径（不改写 §0–§9 原文；代码现状差异如实标注）
+
+#### 10.5.1 遗忘事务失败语义（D3）
+
+- **自本增补起的目标语义（修正 §4.1 第 3/5 项失败处理口径）**：SQL 事务提交后，后置处置为**独立尝试**，建议顺序：**密钥失效 → 派生索引失效 → WAL checkpoint**；任一步失败不得阻断其余步骤，应继续尝试全部剩余步骤。当前**不扩展 API 错误协议/响应结构**。
+- **多失败确定性返回与记录规则**：所有失败步骤都必须被记录，不得只报告第一个错误而丢失其他失败信息。核对当前实现：`memory_dynamics_key_invalidation_failed`、`memory_dynamics_derived_invalidation_failed`、`memory_dynamics_checkpoint_failed` 仅存在于 memory-dynamics 内部错误面（`packages/memory-dynamics/src/errors.ts`），**不是对外协议错误码**；对外 `POST /v1/memory/forget` 使用 daemon-local 既有固定错误信封（`invalid_request` 400 / `not_found` 404 / `unavailable` 503 / `internal_error` 500），当前映射为 `checkpoint_failed` → `unavailable`、密钥/派生失效 → `internal_error`。为遵守 D3“不扩展 API 错误协议/响应字段/对外错误码集合”：响应不得暴露上述内部码，也不新增对外错误码；多失败时对外确定性返回规则沿用既有错误码——只要密钥失效或派生索引失效任一失败返回 `internal_error`（500），否则仅 checkpoint 失败时返回 `unavailable`（503）；全部后置步骤成功才返回成功（200）。全部失败步骤集合及各自内部错误码写入结构化元数据日志（仅含 personaId、epoch、失败步骤/内部错误码等审计元数据，不含正文/密钥/密文/路径），不得据单个响应码推断仅一步失败。内部优先级（密钥失效 ＞ 派生索引失效 ＞ checkpoint）仅作为内部处理/日志排序规则，且为本轮文档新增的实现细化（非既有 Owner 裁决原文，不构成对外协议变更，保留待 Owner 确认）。**只有全部后置步骤成功，才允许报告遗忘处置完整成功**；任一步失败必须报告失败，不得伪称成功。
+- 重试或恢复路径：重试可再次执行前向处置（数据删除与墓碑幂等），但**每次调用仍会递增 epoch/version，不得因此称为请求幂等**（见 §10.5.2）；当前无后台补偿任务或启动对账。
+- **崩溃语义**：SQL 提交后、密钥失效前进程崩溃时，SQL 删除/墓碑/epoch 已持久化；当前 K-A 下进程内密钥随进程消失（重启后解密失败关闭），**进程内墓碑不跨进程持久化，不能描述为跨进程保证**。未来持久化密钥方案需按持久墓碑/epoch 做启动对账（未实现，按 D1 另立计划）。
+- **代码现状差异（如实披露）**：当前 `packages/memory-dynamics/src/service.ts` 实际执行顺序仍为 checkpoint → 密钥失效 → 派生失效，且每一步抛错都会直接中止后续步骤；多失败时当前只抛出首个错误，尚无上述全失败记录与既有错误码确定性返回规则。与 D3 目标语义不一致，属未修复项（本次纯文档任务未改代码/测试）。
+
+#### 10.5.2 重复 forget 与请求幂等（D4）
+
+当前不引入 `operationId`/幂等键。每次成功调用都会 `epoch + 1`、`version + 1`；重复调用删除计数为 0、墓碑因主键冲突不新增、`erase_epoch` 保持首次擦除 epoch。因此**不能宣称严格请求幂等**；响应丢失后重试会再次递增 epoch。墓碑与 epoch 的关联不构成请求去重。
+
+#### 10.5.3 contentEpoch 与 keyId 所有权（D5）
+
+`keyId` 单一内容所有权列为**目标不变式**，但当前底层 API（`MemoryPayloadInput.keyPointer` 由调用方传入、`replaceNodeContent` 无条件失效旧指针、`key_id` 无数据库唯一约束/引用计数）**尚未强制保证**；E5 当前按 fragment 生成唯一指针属于实际使用约定，不构成机制保证。共享场景安全未证明，列为安全阻塞项（§10.8 S2）。
+
+#### 10.5.4 管理接口审计身份与 reasonCode（D6）
+
+- `actor` 不接受请求体传入，只能来自认证上下文可证明的主体类型；当前服务只有单一管理 Bearer，无法区分具体操作者，不得伪造更精确身份。当前路由白名单拒绝 `actor` 字段（实际实现与 §4.6 草案不同）。
+- `reasonCode` 受控枚举为目标要求，具体枚举与 API 校验改动暂不实施；当前为自由字符串（≤200），不得据此写入私密正文；墓碑仍只保留必要最小审计字段。
+- 当前 `POST /v1/memory/forget` 未写单独操作审计记录（仅墓碑字段与响应）。
+
+#### 10.5.5 Event 重放不得复活（D7）
+
+见 §10.8 S1：当前实现存在潜在复活风险，为 E7 遗忘语义安全阻塞项；候选方向列入 §10.8，未改代码。
+
+#### 10.5.6 生命周期状态（D8）
+
+`ERASURE_PENDING` / `ERASED` 保留为预留枚举值，当前未使用、无生产方/维护者、不引入软删除状态机；E7 以硬删除节点＋`erasure_tombstones` 实现（P3 §3.1 后续增补）。
+
+#### 10.5.7 source_group / causal_root_id（D9）
+
+两字段由系统侧赋值，模型提案及低信任来源不得直接赋予；E5 提交器当前固定写 `null`，底层仅做形状/同 persona 校验。具体生成者、复用条件与防止信任等级隐式提升的规则仍为未决项。
+
+### 10.6 实际实施内容与偏差
+
+- 新增 `packages/memory-dynamics/**`（`createMemoryDynamics`、`forgetPersona`、错误面、测试、README、配置）。
+- 新增 `packages/persistence/migrations/0012_erasure_tombstones.sql`、`src/repositories/erasure-tombstones.ts`（`erasureTombstones` 仓储与 `forgetPersonaRecordsInTx`）及 `expected-schema.ts`/迁移测试同步（0001–0011 未改）。
+- `packages/memory-graph/src/service/memory-graph-service.ts` 新增 `replaceNodeContent` 与导出。
+- `apps/soul-daemon/src/api/routes/memory-forget.ts`、`server.ts`、`daemon.ts`、README、`test/e7-memory-forget.test.ts`、依赖声明。
+- `tools/consumer-check` 增加导入与真实 SQLite E7 冒烟；根 `package.json`/`pnpm-lock.yaml` 增加 workspace 链接。
+- **偏差**：§2.1 推荐的方案 A（事务内仓储/UoW）未采用，改为方案 B 单个 persistence 原语（原因未记录，待核实）；§4.6 草案 `actor` 字段未实现；后置步骤执行顺序/阻断行为未按 D3 修正（代码未改）；睡眠巩固未实现（不出空壳）。
+
+### 10.7 交付范围与验收状态（E7A / E7B / E7C）
+
+| 批次 | 范围 | 当前代码/文档状态 | 验收状态（如实） |
+| :--- | :--- | :--- | :--- |
+| **E7A** | 遗忘事务、墓碑、密钥失效、epoch、缓存失效、WAL 处置 | 代码已合并（`b776728`/`5f0449b`/`66b9791`）；运行时 K-A 范围；D3 目标后置处置语义尚未进入代码 | **未完整验收**：无 `docs/reviews/SH-013-E7-ACCEPTANCE.md`；存在安全阻塞项 S1、S2；生产级密钥/备份隔离未交付（D1=A）；不得宣称已完成 |
+| **E7B** | `contentEpoch` 内容替换栅栏 | `replaceNodeContent` 已合并；测试覆盖 | **未完整验收**：无独立验收记录；keyId 共享销毁安全未证明（S2） |
+| **E7C** | 睡眠巩固/衰退事务及调度契约 | 未实现；规格草案未签署、未入 `main` | 未开始、未验收 |
+
+**单批通过（含未来 E7A 或 E7B 单独通过）不等于整个 P3 E7 完成。** 当前诚实状态口径仅限：“**E7A 遗忘事务 + E7B contentEpoch 栅栏代码已合并（运行时进程内密钥范围），尚未完成独立验收，存在安全阻塞项；E7C 未实现**”；不得写“E7 完成/生产级真实遗忘完成/睡眠巩固已实现”。
+
+**三个概念须明确区分**：① **代码已合并**（`b776728`/`5f0449b`/`66b9791`）；② **独立验收尚未完成**（缺 `docs/reviews/SH-013-E7-ACCEPTANCE.md`）；③ **存在安全阻塞项**（S1、S2）。特别地，**E7A 的代码合并不代表 D3 目标语义已经实现**：D3 规定的提交后独立尝试顺序、失败不阻断后续步骤、全失败记录与多失败既有错误码确定性返回规则尚未进入代码，当前 WAL 后置处置仍为旧顺序且失败即中止；E7A 当前不具备“完整后置处置保障”，不得据代码合并宣称已交付。
+
+### 10.8 安全阻塞项
+
+**S1 · Event 重放复活已遗忘内容（D7）——安全阻塞项**
+
+- 证据：编码幂等仅通过查询 `memory_nodes` 是否仍存在 `(persona_id, source_event_id)` 判断（`packages/runtime/src/memory/idempotency.ts`、`packages/runtime/src/memory/submitter.ts` 与 `packages/persistence/src/repositories/memory-encode-batches.ts`）；E7 遗忘硬删除节点行并写 `erasure_tombstones`/递增 persona epoch，但提交器不检查墓碑/epoch。若同一 `source_event_id` 的 Event 仍在 TTL/有效窗口内重放，查不到已有节点会重新编码，可能复活已遗忘内容。
+- 约束细节（核对源码）：现有 `erasure_tombstones` 仅记录 `persona_id`、`node_id`、`erase_epoch`、`erased_at`、`reason_code`，**没有 `source_event_id`**，删除节点后墓碑本身不能直接告知提交器某 Event 是否曾生成被遗忘的内容；仅检查当前 Persona epoch 亦不足，重放流程若重新生成提案并使用遗忘后的当前 epoch，可能绕过旧提案的 epoch 栅栏。
+- 候选方向（仅登记，不实施、不改代码/Schema/Migration）：(a) 为 Event 建立遗忘后仍可查询的持久化编码/处置标记（须可按 persona + `source_event_id` 查询且不随节点删除消失；若新增独立持久化映射/标记结构，属于对 P3 §7.4 冻结设计“不增独立映射表”的正式调整，须另行裁决并修订设计，不得当作已批准设计）；(b) 在 Event 接受阶段记录其所属 epoch，确保遗忘前的 Event 不能以新 epoch 重新提交；(c) 设计等效的不可复活机制。
+- 状态：**未解决**；在修复并验证前不得宣称遗忘能抵抗 Event 重放。
+
+**S2 · 共享 keyId 被误销毁（D5）——安全阻塞项**
+
+- 证据：`keyId` 由调用方传入的 `keyPointer` 指定，`memory_nodes.key_id` 无唯一约束；`replaceNodeContent` 成功后直接 `keyProvider.invalidate(oldKeyId)`，不检查其他节点/片段是否仍引用同一 `keyId`（`packages/memory-graph/src/service/memory-graph-service.ts`）。E5 每个 fragment 独立密钥仅是当前调用约定，不构成强制保证。
+- 候选方向（仅登记，不实施）：强制 keyId 与内容实体一对一并在替换前校验占用/残留引用；引入引用计数或占用查询；按 P3 §4.3 制定内容密钥管理粒度（配合 D1 生产密钥计划）。
+- 状态：**未解决**；共享场景安全未证明前不得宣称安全。
+
+### 10.9 测试与 CI 证据（如实口径）
+
+- 仓库现有测试：`packages/memory-dynamics/test/memory-dynamics.test.ts`（4 个 `it`：真实 SQLite 遗忘事务主流程/重复遗忘、遗忘前备份恢复与崩溃残留、非法输入与缺 persona、`replaceNodeContent` 栅栏）；`apps/soul-daemon/test/e7-memory-forget.test.ts`（2 个 `it`：管理 Bearer 401、body 校验/404/成功响应与 DB 状态）；`tools/consumer-check` 含 E7 真实 SQLite 冒烟。
+- 提交证据：`b776728`、`5f0449b`、合并 `66b9791`；PR #44 已合并。
+- 现有测试**未覆盖**提交后后置步骤失败注入（checkpoint/密钥/派生失效抛错）、Event 重放复活、keyId 共享销毁。
+- CI：仓库存在 `.workflow/pipeline-ci.yml`（Node 24.21.0 下 `pnpm run check`）。**已有可查的 GitHub Actions 运行失败证据**：run **#51346433699**，对应提交 `66b9791023be6479dfae76e564fbc36834ae6919`（`main` 合并提交），运行结论 **`failure`**；其中 Format check、Lint、Typecheck、Test、Build 均通过，**Studio E2E (real daemon) 失败**，**Cross-package consumer check 因前序失败被跳过**。**本次文档修订没有重新运行 CI**；仓库内没有持久化的 CI 验收记录。因此：不能写成整个 CI 通过，也不能把已有失败证据归为完全未知；当前 CI 门禁状态为失败，需修复/复跑后另补证据。
+- **D12 披露**：缺少独立的 `docs/reviews/SH-013-E7-ACCEPTANCE.md` 验收记录（`docs/reviews` 仅有 E3/E5/E6 等），E7A/E7B 未完成独立验收签署。
+
+### 10.10 未解决问题与漂移登记
+
+- 未解决：S1（Event 重放复活）、S2（共享 keyId 销毁）、D3 失败顺序代码未对齐（含多失败全记录与既有错误码确定性返回未实现）、D4 严格请求幂等未提供、D6 `reasonCode` 枚举与审计身份 API 未实施、D9 `source_group`/`causal_root_id` 生成与复用规则未定、D1 生产密钥管理计划与独立验收待立、E7C 睡眠巩固规格待冻结（本机未跟踪 `ADR-MEM-CONSOLIDATION-002` 草案未签署、未入 `main`）、E7 独立验收记录缺失、CI 运行 #51346433699 失败（Studio E2E 失败，Cross-package consumer check 被跳过）且本次未重跑，需修复/复跑后补证。
+- 漂移登记（按 D11 本次不修改）：`docs/PLAN.md`（L6、L420、L598 仍写 E5–E8 未开始/仅至 E4 合并）与 `docs/architecture/MODULES.md`（`memory-dynamics` 行仍标“未实现”）已过期；`packages/memory-dynamics/README.md` §2 仍写旧顺序“checkpoint → 销毁密钥 → 派生索引失效”并使用“重复遗忘幂等”表述，与本次 D3/D4 新裁决直接冲突（本轮不扩大修改范围，不改该 README）。以上均仅登记待后续授权同步。

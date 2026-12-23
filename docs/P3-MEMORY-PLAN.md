@@ -91,6 +91,8 @@
 
 【已确认决议】新增辅助前缀 `mem`（node）/`edg`（edge）/`frg`（fragment），沿用 **26 字符 Crockford Base32** 算法；同步修订 IDENTITY-PROTOCOL §3.1 辅助前缀与正则。
 
+> **后续增补 · 生命周期状态（2026-12-24；不改冻结原文）**：`ERASURE_PENDING` / `ERASED` 保留为 `memory_nodes.lifecycle` 的**预留枚举值**；截至本增补，当前 E7 遗忘事务采用硬删除节点并写 `erasure_tombstones`，全仓没有生产方/维护者设置这两个状态，也不引入软删除状态机。二者当前为预留未使用状态，不得描述为现有遗忘流程的一环。
+
 ### 3.2 §4.2 加密审查清单逐项定案（P3 记忆层）
 【已确认决议】DATA-MODEL §4.2 初判＋冻结定案：
 
@@ -107,6 +109,8 @@
 
 ### 3.3 来源分组与同源溯源
 【已确认决议】`source_group`＝系统侧不透明分组 ID（区分"独立证据"与"同源复述"）；`causal_root_id` 指向同一原始刺激的根节点，自述→复述→梦境沿用同一 root（H16）。编码幂等以 eventId 溯源（§7.4），不用内容哈希。
+
+> **后续增补 · source_group / causal_root_id 赋值边界（2026-12-24；不改冻结原文）**：两字段由**系统侧**赋值，模型提案及低信任来源不得直接赋予；当前底层仅做不透明令牌/同 persona 节点形状校验，E5 提交器固定写 `null`。**具体生成者、生成时机、允许复用条件以及防止信任等级被隐式提升的规则仍为未决项（待 Owner 裁决）**；本增补不表示 H16 独立证据判定已实现。
 
 ### 3.4 FTS / 向量索引抽象＋§11.2 FTS 定案
 【已确认决议】DATA-MODEL §4.1 / TRUST-BOUNDARIES §11.2：FTS5 默认明文，`node:sqlite` 无法加密索引；**定案前禁止"常驻明文 FTS＋可遗忘内容"**。三候选 A（临时重建）/B（只索引标签）/C（只服务不可遗忘内容），默认倾向 A，需 P3 基准。
@@ -139,6 +143,8 @@
 【事实】当前 persistence 未实现显式 `wal_checkpoint(TRUNCATE)`（README/§11.3 注明为目标约束）——P3 遗忘事务必须落地该语句。
 【已确认决议】遗忘事务由 `memory-dynamics` 执行，经 persona 级单写入协调器；epoch+1、写 `erasure_tombstones`（P6 表，P3 先定契约）、销毁密钥、清派生索引、checkpoint、金丝雀验证，作为一个一致性流程。
 
+> **后续增补 · 实施现状与生产级真实遗忘边界（2026-12-24；Owner D1=A）**：本节及 §4.3、`TRUST-BOUNDARIES.md` §11.4 的最终安全要求**不降低**。截至本增补，E7 仅交付运行时注入式进程内 `KeyProvider`（K-A）下的遗忘事务（SQL 删除、墓碑、epoch/version、提交后处置）；§4.3 要求的人格主密钥库外托管、内容密钥包裹、轮换、持久销毁状态与备份恢复隔离**尚未交付**，因此当前 E7 **不构成生产级真实遗忘完成**。生产级密钥管理与持久化销毁/备份隔离按**分阶段交付（方案 A）**另立明确计划与独立验收标准，不在 E7 扩围。另：进程内密钥墓碑不跨进程持久化，不能描述为跨进程保证；内容密钥 `keyId` 单一内容所有权为目标不变式，但当前底层 API 尚未强制保证，共享场景安全未证明；`actor` 只能取认证上下文可证明的主体类型，`reasonCode` 受控枚举为目标要求、暂未实施。
+
 ### 3.6 Migration 续接编号
 【事实】当前最大 migration＝`0006_adapter_registry_audit.sql`。
 【已确认决议】P3 新增 Migration **0007–0009**：
@@ -147,6 +153,22 @@
 - `0009_factual_records.sql`（factual_records＋读取闸门审计表）
 - FTS 并入 **0008 或 0010**；若 C1 方案 A 成立（无常驻 FTS 表），不得建常驻 FTS 表；具体归 0008/0010 以 E1/E2 冻结为准。
 【已确认决议】DATA-MODEL §8：每变更一文件＋checksum、幂等、空库可重放、禁改已提交 migration、破坏性变更两步、表归属唯一。P3 设计冻结前不得写 Migration；本冻结不授权写迁移。
+
+### 3.6.1 实施映射（2026-12-24 增补；保留 §3.6 原始设计基线原文）
+
+> 本节只补充事实，不改写 §3.6 的原始冻结基线（“当前最大 0006、P3 计划新增 0007–0009、FTS 并入 0008 或 0010”）。实际编号以仓库 `packages/persistence/migrations/` 文件为准。
+
+| 实际 Migration | 归属批次与提交（仓库证据） | 与 §3.6 原始设计基线的关系 |
+| :--- | :--- | :--- |
+| `0001`–`0006`（至 `0006_adapter_registry_audit.sql`） | 既有 P1／早期批次 | 即原稿基线“当前最大 migration＝0006” |
+| `0007_personas_security_mode.sql` | E2（`6ed9e3f`） | 对应原计划 0007 |
+| `0008_memory_graph.sql` | E2（`6ed9e3f`） | 对应原计划 0008；**未建常驻 FTS 表**（依 §3.4 方案 A 为主、B 为辅） |
+| `0009_factual_records.sql` | E2（`6ed9e3f`） | 对应原计划 0009 |
+| `0010_security_mode_audits.sql` | E4（`b786ff1`） | 原稿预留“FTS 并入 0008 或 0010”未成立：实际 0010 为 E4 模式切换审计表，非 FTS |
+| `0011_adapter_registry_scopes.sql` | E4（`b786ff1`） | 原稿未列出；E4 落地 capability scope 持久化 |
+| `0012_erasure_tombstones.sql` | E7（`b776728`） | 原稿未列出；来自 DATA-MODEL §5 三期表、提前在 E7 落地，字段与 §5 DDL 一致，无 FK |
+
+**差异说明（实施事实）**：FTS 按既定技术路线未建常驻明文表；0010/0011 为 E4 新增，不属于 P3 最初 0007–0009 规划；0012 由 E7 新增。原始基线文本保留为历史设计事实，不得回改成“从一开始即存在”。
 
 ---
 
@@ -166,6 +188,8 @@
 - 内容密钥按批次/记录，`key_id`/`enc_key_id` 只是指针；
 - 销毁内容密钥即不可解（真实遗忘／模式②→①处置）；
 - 密钥状态独立于备份管理（§11.4）。
+
+> **后续增补 · 阶段状态（2026-12-24；Owner D1=A）**：本节的人格主密钥库外托管、内容密钥包裹、轮换与备份隔离仍为最终安全要求；当前 E7（K-A 进程内 provider）未交付上述能力，按分阶段交付另立明确计划与独立验收标准。P3 文档不宣称“生产级真实遗忘已完成”，后续生产级遗忘必须有独立验收。
 
 ### 4.4 读取闸门契约
 【已确认决议】`factual-record` 读取闸门（MODULES §3：依赖 contracts＋persistence）：
@@ -261,6 +285,8 @@ attention 门禁（`attentionOutcome ∈ {partially_aware, fully_aware, forced_c
 【已确认决议】CONSOLIDATION v2 D6：编码幂等以 eventId 溯源为键，**禁内容哈希/指纹**。
 【已确认决议】使用 `memory_nodes.source_event_id` 记录来源 eventId（不增独立映射表）；**一 event 可产生多节点**，因此采用**批内去重/复合键**，**不设全局唯一约束**；同 eventId 重复编码在批内不产生重复节点。`source_group`/`causal_root_id` 用于同源判定（H16）。DATA-MODEL §4 DDL 已同步（B4）。
 
+> **后续增补 · 跨请求/跨进程重试与遗忘后重放（2026-12-24；E7 安全阻塞项）**：当前编码幂等仅在 `(persona_id, source_event_id)` 范围内通过提交事务内查询已有节点实现（无全局唯一约束、无稳定 batch ID、扫描为 O(N)）；批写事务原子失败回滚。跨请求/跨进程重试尚无持久 batch ID/唯一性约束。**安全阻塞项（Owner D7）**：E7 遗忘删除节点后，同一 `source_event_id` 的 Event 若仍在 TTL/有效窗口内重放，当前实现会因查不到节点而重新编码，**存在复活已遗忘内容的风险**。注意现有 `erasure_tombstones` 只记录 `persona_id`、`node_id`、`erase_epoch`、`erased_at`、`reason_code`，**没有 `source_event_id`**，单纯“查墓碑”无法判断某 Event 是否曾生成被遗忘内容；单纯检查当前 Persona epoch 亦可能被“用遗忘后新 epoch 重新生成的提案”绕过。候选解决方向（仅登记，不改代码/Schema/Migration）：(a) 为 Event 建立遗忘后仍可查询的持久化编码/处置标记（须能按 persona + `source_event_id` 查询且不随节点删除消失；若选择新增独立持久化映射/标记结构，属于对 §7.4 冻结设计“不增独立映射表”的正式调整，须另行裁决并修订设计，不得视为已批准候选）；(b) 在 Event 接受阶段记录其所属 epoch，确保遗忘前 Event 不能以新 epoch 重新提交；(c) 设计等效的不可复活机制。具体方案待 Owner 裁决并另行授权；修复前不得宣称遗忘对 Event 重放安全。
+
 ### 7.5 重试/降级
 【已确认决议】CONSOLIDATION v2 D10：models 失败/超时→任务 failed，Scheduler 有界重试，可重试性受 TTL 约束（缓冲失效即 `expired`）；Schema 失败拒绝提案；提交冲突重算或丢弃；编码失败不阻塞事件管线；通知失败走 ADR-002 DLQ/retention；**不得 mock 冒充真实编码**（十条禁止 §7）。
 
@@ -350,6 +376,8 @@ attention 门禁（`attentionOutcome ∈ {partially_aware, fully_aware, forced_c
 
 【已确认决议】证据口径（AI-DEVELOPMENT-RULES §8）：权威写入用真实 SQLite 不用 mock；边界安全测试须能在旧实现上失败；遗忘用金丝雀恢复测试；外部动作幂等重放=0；**"能跑通"不算验收**。
 【已确认决议】P3 整批验收对齐 PLAN §7 P3 通过标准＋H03/H05/H12/H13/H16/H17；模式① P0 守护与隐私过滤为**否决项**。
+
+> **后续增补 · E7 拆分与验收口径（2026-12-24；Owner D2）**：E7 按建议拆分为 **E7A**（遗忘事务、墓碑、密钥失效、epoch、缓存失效、WAL 处置）、**E7B**（`contentEpoch` 内容替换栅栏）、**E7C**（睡眠巩固/衰退事务与调度契约）。**单批通过不等于整个 P3 E7 完成。** 截至本增补：E7A/E7B 仅有代码合并记录，缺少独立验收记录，且存在安全阻塞项（Event 重放复活风险、keyId 共享销毁风险，详见 `docs/SH-013-E7-PLAN.md` §10）；不得宣称 E7A/E7B 已完整验收。E7C 规格未冻结、未实现、未验收。E7 计划书原始方案稿 v0.1 及其历史“待审查/待核准”状态保留不改，实施状态以 E7 计划书 §10 增补记录为准。
 
 ---
 
