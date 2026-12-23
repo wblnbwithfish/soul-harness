@@ -221,7 +221,7 @@ describe('migration 0004 data preservation', () => {
         )
         .run(SUB, PERSONA, NOW);
 
-      expect(migrate(store).applied).toStrictEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+      expect(migrate(store).applied).toStrictEqual([4, 5, 6, 7, 8, 9, 10, 11, 12]);
       expect(() => verifySchema(store)).not.toThrow();
 
       const rows = auditRows(store);

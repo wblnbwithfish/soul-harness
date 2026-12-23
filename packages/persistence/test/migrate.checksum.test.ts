@@ -37,7 +37,7 @@ describe('checksum verification', () => {
     stores.push(store);
 
     expect(migrate(store, { dir: migrationsDir }).applied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     ]);
 
     // Tamper with the already-applied file.
@@ -58,6 +58,6 @@ describe('checksum verification', () => {
       .get() as {
       n: number;
     };
-    expect(count.n).toBe(11);
+    expect(count.n).toBe(12);
   });
 });

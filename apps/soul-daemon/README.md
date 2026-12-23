@@ -212,6 +212,7 @@ API Token 语义：
 | POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
 | POST | `/v1/memory/propose` | Adapter capability (`memory:propose`) | E5 单次记忆编码提案；单 persona 绑定、独立限流；daemon-local 响应 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}` |
 | POST | `/v1/memory/read` | Adapter capability (`memory:read`) | E6 只读主观召回；单 persona 绑定、`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空集）或 opt-in `baseline`（确定性基线）；独立限流；响应 `truncated`/`fragmentBudget` additive 字段；`Cache-Control: no-store`；capability 缺失/过期/错 scope → 403 `untrusted_source`，管理 Bearer → 401 `auth_failed`，`schema_invalid` 400、`rate_limited` 429、`internal_error` 500 |
+| POST | `/v1/memory/forget` | Bearer | E7 真实遗忘事务（管理 Bearer only，无 capability 豁免）；body `{personaId, reasonCode?}`；单事务删节点/片段/边+墓碑+epoch+1+清 activation_states，提交后 WAL TRUNCATE、销毁 subjective 密钥、同步失效派生索引；`Cache-Control: no-store`；400 `invalid_request` / 404 `not_found` / 503 `unavailable`（checkpoint 失败）/ 500 `internal_error` |
 
 补充事实：
 
@@ -288,6 +289,7 @@ API Token 语义：
 | `test/factual-e4-daemon.test.ts` | 真实 SoulDaemon E2E：模式切换、PersonaView.securityMode、管理签发 scope、闸门读取、②→①后拒绝、/stimuli 回归、数据目录/日志金丝雀=0 |
 | `test/e5-memory-encode.test.ts` | SH-013 E5 真实 SoulDaemon E2E：stimulus→perception→attention→`stimulus.encode`→`POST /v1/memory/propose`→加密落库→Scheduler done、路由 401/403/429 固定错误面、独立 per-capability 限流、TTL 窗口<TTL、幂等 duplicate、迟到的 stale 409、盘/日志金丝雀=0；以及真实 SQLite 的 perception.clearSession 会话清理（缓冲清除、事件 expired(ttl_expired)、queued/paused 任务 cancelled、等待器解除、迟到提案 stale、0 记忆行） |
 | `test/e6-memory-read.test.ts` | SH-013 E6 真实 SoulDaemon E2E（3 tests）：stimulus→E5 propose 写加密节点/边/片段→`POST /v1/memory/read` 返回活跃子图（seed=1、边贡献 0.45）、旧请求默认 explicit 无 fallback、opt-in `seedMode:'baseline'` 确定性基线、`truncated`/`fragmentBudget`、一次性解密片段、`Cache-Control: no-store`、baseVersion/PersonaEpoch、不写库/不写 activation_states、盘与日志金丝雀=0；以及 DP5 固定错误（capability 缺失/过期/错 scope/persona 不符 403 `untrusted_source`、管理 Bearer 401 `auth_failed`）、跨 persona 隔离、schema 负例、独立 per-capability 限流 429 |
+| `test/e7-memory-forget.test.ts` | SH-013 E7 真实 store + memory-dynamics 路由测试：管理 Bearer only（无/错 token 401，capability token 不通过）、body 未知字段/类型 400、缺 persona 404、成功遗忘 200 + DB 行/墓碑/epoch 断言、响应无金丝雀/密钥、`Cache-Control: no-store` |
 
 进程测试在 `beforeAll` 构建 `dist/` 后运行 `apps/soul-daemon/dist/main.js`，不是 Fastify `inject`。Windows 不能向子进程投递 POSIX SIGTERM，测试使用同进程 `process.emit('SIGTERM')` 路径；这不声称验证了 Windows OS 信号投递。Linux CI 执行同一路径及 POSIX 权限测试。
 
@@ -315,7 +317,8 @@ node apps/soul-daemon/dist/main.js
 |---|---|
 | 真实任务派发 | SH-013 E5 起 Handler Map 仅含 1 个 `stimulus.encode` 处理器；其它任务 kind 不派发；这不是认知循环 |
 | 外部 Stimulus transport | E3 已接入 `POST /v1/stimuli`（capability 鉴权）；E4 新增只读闸门 `POST /v1/factual/gate`；E5 新增 `POST /v1/memory/propose`（`memory:propose` scope+单 persona 绑定+独立限流）；E6 新增只读主观召回 `POST /v1/memory/read`（`memory:read` scope+单 persona 绑定+默认 explicit 仅显式种子/opt-in baseline+独立限流）；这不是完整记忆功能或自动召回 |
-| 生产密钥文件 | E4 只接受注入式 `KeyProvider`；生产默认空 provider（失败关闭），文件主密钥/包裹/轮换/备份隔离归 E7/Daemon |
+| 生产密钥文件 | 仍只接受注入式 `KeyProvider`；生产默认空 provider（失败关闭）。E7 只对注入 provider 执行 `invalidateDomain(subjective)`，生产文件主密钥/包裹/轮换/备份隔离**未交付**（按任务书不扩围） |
+| 遗忘与睡眠巩固 | E7 已落地 `POST /v1/memory/forget` 真实遗忘事务与 `memory-graph.replaceNodeContent` contentEpoch 栅栏；**睡眠巩固行为规格未冻结、未实现**（无空壳）；不存在定时自动遗忘/巩固任务；不涉及梦境/P7、渲染/P5、Archive/P8 |
 | 认知循环 | 无主观记忆生成、思维循环、扫描 A/B、检查点编排 |
 | 完整健康指标 | 只有最小 live/ready |
 | Studio / CLI | 目录不存在；Studio dev port 仅为预留 |

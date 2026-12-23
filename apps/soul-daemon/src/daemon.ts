@@ -45,6 +45,7 @@ import {
 } from '@soul-harness/factual-record';
 import { createAttentionGate } from '@soul-harness/attention';
 import { createMemoryGraphService } from '@soul-harness/memory-graph';
+import { createMemoryDynamics } from '@soul-harness/memory-dynamics';
 import { createPerceptionService, type PerceptionService } from '@soul-harness/perception';
 import {
   MEMORY_ENCODE_TASK_KIND,
@@ -965,6 +966,11 @@ export class SoulDaemon {
       logger,
       now,
     });
+    const memoryDynamics = createMemoryDynamics({
+      store,
+      keyProvider: this.#keyProvider,
+      now,
+    });
 
     let ingress: StimulusIngress;
     try {
@@ -1229,6 +1235,7 @@ export class SoulDaemon {
           isManagementBearer: (candidate) => token.verify(candidate),
         },
         securityModes: { service: factual },
+        memoryForget: { service: memoryDynamics },
         v2: {
           api,
           now,

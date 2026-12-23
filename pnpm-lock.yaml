@@ -23,6 +23,9 @@ importers:
       '@soul-harness/factual-record':
         specifier: workspace:*
         version: link:packages/factual-record
+      '@soul-harness/memory-dynamics':
+        specifier: workspace:*
+        version: link:packages/memory-dynamics
       '@soul-harness/memory-graph':
         specifier: workspace:*
         version: link:packages/memory-graph
@@ -84,6 +87,9 @@ importers:
       '@soul-harness/factual-record':
         specifier: workspace:*
         version: link:../../packages/factual-record
+      '@soul-harness/memory-dynamics':
+        specifier: workspace:*
+        version: link:../../packages/memory-dynamics
       '@soul-harness/memory-graph':
         specifier: workspace:*
         version: link:../../packages/memory-graph
@@ -199,6 +205,22 @@ importers:
         version: 8.20.0
 
   packages/factual-record:
+    dependencies:
+      '@soul-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@soul-harness/memory-graph':
+        specifier: workspace:*
+        version: link:../memory-graph
+      '@soul-harness/persistence':
+        specifier: workspace:*
+        version: link:../persistence
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+
+  packages/memory-dynamics:
     dependencies:
       '@soul-harness/contracts':
         specifier: workspace:*
@@ -1075,10 +1097,6 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
-
-  agent-base@7.1.0:
-    resolution: {integrity: sha512-o/zjMZRhJxny7OyEF+Op8X+efiELC7k7yOjMzgfzVqOzXqkBkWI79YoTdOtsuWd5BWhAGAuOY/Xa6xpiaWXiNg==}
-    engines: {node: '>= 14'}
 
   agent-base@7.1.2:
     resolution: {integrity: sha512-JVzqkCNRT+VfqzzgPWDPnwvDheSAUdiMUn3NoLXpDJF5lRqeJqyC9iGsAxIOAW+mzIdq+uP1TvcX6bMtrH0agg==}
@@ -2693,12 +2711,6 @@ snapshots:
 
   acorn@8.19.0: {}
 
-  agent-base@7.1.0:
-    dependencies:
-      debug: 4.4.3
-    transitivePeerDependencies:
-      - supports-color
-
   agent-base@7.1.2:
     dependencies:
       debug: 4.4.3
@@ -3063,7 +3075,7 @@ snapshots:
 
   http-proxy-agent@7.0.2:
     dependencies:
-      agent-base: 7.1.0
+      agent-base: 7.1.2
       debug: 4.4.3
     transitivePeerDependencies:
       - supports-color

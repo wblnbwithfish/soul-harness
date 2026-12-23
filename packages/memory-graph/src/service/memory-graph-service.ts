@@ -175,6 +175,19 @@ export interface UpdateMemoryNodeInput {
   readonly changes: MemoryNodeMetadataChanges & { readonly payload?: MemoryPayloadInput | null };
 }
 
+/**
+ * E7 (DP3-A / OPEN-SH013-E3-01): content replacement must bump contentEpoch
+ * by exactly one under the expectedContentEpoch CAS fence. Metadata-only
+ * updates keep using updateNode and do not bump.
+ */
+export interface ReplaceNodeContentInput {
+  readonly personaId: PersonaId;
+  readonly id: MemoryNodeId;
+  readonly expectedStateVersion: StateVersion;
+  readonly expectedContentEpoch: ContentEpoch;
+  readonly payload: MemoryPayloadInput;
+}
+
 export interface GetMemoryNodeResult {
   readonly node: MemoryNodeView;
   readonly payload: EphemeralText | null;
@@ -262,6 +275,7 @@ export interface MemoryGraphService {
   getNode(personaId: PersonaId, nodeId: MemoryNodeId): GetMemoryNodeResult | null;
   listNodes(input: ListMemoryNodesInput): readonly MemoryNodeView[];
   updateNode(input: UpdateMemoryNodeInput): MemoryNodeView | null;
+  replaceNodeContent(input: ReplaceNodeContentInput): MemoryNodeView | null;
   deleteNode(personaId: PersonaId, nodeId: MemoryNodeId): boolean;
 
   createFragment(input: CreateMemoryFragmentInput): MemoryFragmentView;
@@ -753,6 +767,60 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         }),
       );
       return row === null ? null : toNodeView(row);
+    },
+
+    replaceNodeContent(input: ReplaceNodeContentInput): MemoryNodeView | null {
+      assertPlainObject(input, 'input');
+      assertPersonaId(input.personaId);
+      assertMemoryNodeId(input.id);
+      assertNonNegativeInt(input.expectedStateVersion, 'expectedStateVersion');
+      assertPositiveInt(input.expectedContentEpoch, 'expectedContentEpoch');
+      assertPlainObject(input.payload, 'payload');
+      const nextContentEpoch = (input.expectedContentEpoch + 1) as ContentEpoch;
+      if (!Number.isSafeInteger(nextContentEpoch)) {
+        invalidArgument('expectedContentEpoch');
+      }
+
+      const existing = translatePersistenceFailure(() =>
+        memoryNodes.getById(input.personaId, input.id),
+      );
+      if (existing === null) {
+        return null;
+      }
+      const encrypted = encryptPayload(
+        input.personaId,
+        'node',
+        input.id,
+        'payload_enc',
+        input.payload,
+      );
+      const updatedAt = readNow();
+      const row = translatePersistenceFailure(() =>
+        memoryNodes.updateCas({
+          personaId: input.personaId,
+          id: input.id,
+          expectedStateVersion: input.expectedStateVersion,
+          expectedContentEpoch: input.expectedContentEpoch,
+          changes: {
+            payloadEnc: encrypted.payloadEnc,
+            keyId: encrypted.keyId,
+            contentEpoch: nextContentEpoch,
+          },
+          updatedAt,
+        }),
+      );
+      if (row === null) {
+        return null;
+      }
+      const oldKeyId = existing.keyId;
+      if (oldKeyId !== null && oldKeyId !== encrypted.keyId) {
+        keyProvider.invalidate({
+          personaId: input.personaId,
+          domain: 'subjective',
+          keyPointer: oldKeyId,
+        });
+      }
+      return toNodeView(row);
     },
 
     deleteNode(personaId: PersonaId, nodeId: MemoryNodeId): boolean {
