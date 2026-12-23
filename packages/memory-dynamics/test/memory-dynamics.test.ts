@@ -23,9 +23,12 @@ import {
 } from '@soul-harness/memory-graph';
 import {
   createRepositories,
+  forgetPersonaRecordsInTx,
   migrate,
   openStore,
   verifySchema,
+  walCheckpointTruncate,
+  withWrite,
   type Repositories,
   type Store,
 } from '@soul-harness/persistence';
@@ -251,6 +254,15 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
 
     const before = fx.repos.personas.getById(PERSONA_A);
     expect(before?.epoch).toBe(1);
+
+    // Take a real pre-forget backup containing the ciphertext BLOBs. Flush the
+    // WAL first so the single-file backup is self-contained (rows + ciphertext).
+    expect(walCheckpointTruncate(fx.store).checkpointedFrames).toBeGreaterThanOrEqual(0);
+    const preForgetDir = mkdtempSync(join(tmpdir(), 'sh-mem-dyn-preforget-'));
+    const preForgetFile = join(preForgetDir, 'soul.db');
+    copyFileSync(file, preForgetFile);
+    expect(scanCount(preForgetFile, CANARY)).toBe(0);
+
     const result = dynamics.forgetPersona({
       personaId: PERSONA_A,
       reasonCode: 'user_request',
@@ -333,7 +345,63 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     expect(scanCount(file, CANARY)).toBe(0);
     expect(scanCount(wal, CANARY)).toBe(0);
 
-    // Backup/restore after forgetting: scan restored copy and confirm rows stay gone.
+    // E7 key evidence: restore the PRE-FORGET backup (ciphertext rows still
+    // exist!) and try to decrypt with destroyed keys. Failure must come from
+    // key destruction, not from row deletion.
+    try {
+      expect(scanCount(preForgetFile, CANARY)).toBe(0);
+      expect(scanCount(`${preForgetFile}-wal`, CANARY)).toBe(0);
+      const preRestoredStore = openStore({ file: preForgetFile });
+      try {
+        verifySchema(preRestoredStore);
+        const preRestoredRepos = createRepositories(preRestoredStore);
+        const survivingRow = preRestoredRepos.memoryNodes.getById(PERSONA_A, NODE_A);
+        expect(survivingRow).not.toBeNull();
+        expect(survivingRow?.payloadEnc?.byteLength ?? 0).toBeGreaterThan(0);
+        expect(preRestoredRepos.memoryFragments.getById(PERSONA_A, FRAG_A)).not.toBeNull();
+
+        // Same provider retains exact composite-key tombstones after destroy.
+        const destroyedProviderService = createMemoryGraphService({
+          store: preRestoredStore,
+          keyProvider: fx.keyProvider,
+          now: () => CLOCK,
+        });
+        let destroyedError: unknown;
+        try {
+          destroyedProviderService.getNode(PERSONA_A, NODE_A);
+        } catch (error) {
+          destroyedError = error;
+        }
+        expect((destroyedError as { code?: string } | undefined)?.code).toBe(
+          'memory_key_invalidated',
+        );
+        expect(String(destroyedError)).not.toContain(CANARY);
+
+        // A restarted process has an empty in-memory provider (K-A): still no
+        // plaintext can be recovered from the surviving ciphertext.
+        const freshProvider = createMemoryKeyProvider([]);
+        const freshProviderService = createMemoryGraphService({
+          store: preRestoredStore,
+          keyProvider: freshProvider,
+          now: () => CLOCK,
+        });
+        let freshError: unknown;
+        try {
+          freshProviderService.getNode(PERSONA_A, NODE_A);
+        } catch (error) {
+          freshError = error;
+        }
+        expect((freshError as { code?: string } | undefined)?.code).toBe('memory_key_not_found');
+        expect(String(freshError)).not.toContain(CANARY);
+        freshProvider.destroyAll();
+      } finally {
+        preRestoredStore.close();
+      }
+    } finally {
+      rmSync(preForgetDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+
+    // Post-forget backup/restore: rows stay gone and tombstones persist.
     const restoredDir = mkdtempSync(join(tmpdir(), 'sh-mem-dyn-restore-'));
     const restoredFile = join(restoredDir, 'soul.db');
     copyFileSync(file, restoredFile);
@@ -364,6 +432,64 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     expect(second.deletedNodes).toBe(0);
     expect(second.tombstonesWritten).toBe(0);
     expect(fx.repos.erasureTombstones.listPageByPersona({ personaId: PERSONA_A })).toHaveLength(2);
+  });
+
+  it('covers committed-delete-before-checkpoint crash residual: ciphertext survives in main db, in-memory keys gone -> undecryptable', () => {
+    seedMemory(fx);
+    // Ensure pre-crash state has all rows/ciphertext in the main db file.
+    walCheckpointTruncate(fx.store);
+
+    // Simulate the first phase of forgetting: SQL delete/tombstone/epoch are
+    // committed, but the process crashes before wal_checkpoint(TRUNCATE) and
+    // before explicit key invalidation (in-memory keys vanish with the crash).
+    const committed = withWrite(fx.store, (tx) =>
+      forgetPersonaRecordsInTx(tx, {
+        personaId: PERSONA_A,
+        now: CLOCK,
+        reasonCode: 'crash_before_checkpoint',
+      }),
+    );
+    expect(committed?.deletedNodes).toBe(2);
+    expect(committed?.tombstonesWritten).toBe(2);
+
+    // Main db alone still holds pre-checkpoint ciphertext pages (delete frames
+    // are only in -wal); copy it as the crash residual snapshot.
+    const file = join(fx.dir, 'soul.db');
+    const residualDir = mkdtempSync(join(tmpdir(), 'sh-mem-dyn-crash-'));
+    const residualFile = join(residualDir, 'soul.db');
+    copyFileSync(file, residualFile);
+    try {
+      expect(scanCount(residualFile, CANARY)).toBe(0);
+      const residualStore = openStore({ file: residualFile });
+      try {
+        verifySchema(residualStore);
+        const residualRepos = createRepositories(residualStore);
+        const residualRow = residualRepos.memoryNodes.getById(PERSONA_A, NODE_A);
+        expect(residualRow).not.toBeNull();
+        expect(residualRow?.payloadEnc?.byteLength ?? 0).toBeGreaterThan(0);
+
+        // Restart after crash: provider is empty (K-A has no persisted keys).
+        const crashProvider = createMemoryKeyProvider([]);
+        const crashService = createMemoryGraphService({
+          store: residualStore,
+          keyProvider: crashProvider,
+          now: () => CLOCK,
+        });
+        let decryptError: unknown;
+        try {
+          crashService.getNode(PERSONA_A, NODE_A);
+        } catch (error) {
+          decryptError = error;
+        }
+        expect((decryptError as { code?: string } | undefined)?.code).toBe('memory_key_not_found');
+        expect(String(decryptError)).not.toContain(CANARY);
+        crashProvider.destroyAll();
+      } finally {
+        residualStore.close();
+      }
+    } finally {
+      rmSync(residualDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 
   it('rejects invalid input and missing persona with fixed errors', () => {

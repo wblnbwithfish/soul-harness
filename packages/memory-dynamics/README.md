@@ -47,7 +47,9 @@
 ## 5. 真实测试
 
 - `test/memory-dynamics.test.ts`（真实 SQLite + 真 AEAD/KeyProvider + 真实 volatile vector cache/lexical session）：
-  - 单事务删除节点/片段/边 + 清 activation_states + 墓碑 + epoch/version 递增 + 提交后 checkpoint（`-wal` 大小=0）+ subjective 密钥失效 + factual/其它 persona 不受影响 + 派生索引失效 + 备份恢复扫描 + 重复遗忘幂等；
+  - 单事务删除节点/片段/边 + 清 activation_states + 墓碑 + epoch/version 递增 + 提交后 checkpoint（`-wal` 大小=0）+ subjective 密钥失效 + factual/其它 persona 不受影响 + 派生索引失效 + 重复遗忘幂等；
+  - **命门备份恢复证据**：遗忘前先 checkpoint 并留存含密文 BLOB 的备份；遗忘销毁密钥后恢复该遗忘前备份，断言密文行仍存在、旧密钥报 `memory_key_invalidated`、空 provider 报 `memory_key_not_found`、明文/金丝雀不可得；另覆盖“删除已提交但 checkpoint 前崩溃”残留：主库仍含密文页、进程崩溃丢钥后仍不可解；
+  - 遗忘后备份恢复：行仍删除、墓碑仍在、扫描=0；
   - 固定参数/缺 persona 错误；
   - `replaceNodeContent`：metadata 不 bump；内容替换 1→2、旧 key 失效、错误 fence 不落写。
 - `apps/soul-daemon/test/e7-memory-forget.test.ts`：真实 store；管理 Bearer 鉴权/无豁免、body 校验、404 映射、成功响应与 DB 状态、响应无金丝雀/密钥。
