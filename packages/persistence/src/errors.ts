@@ -33,6 +33,7 @@ export const PERSISTENCE_ERROR_CODES = [
   'invalid_identifier',
   // database errors
   'unique_conflict',
+  'epoch_conflict',
   'foreign_key_violation',
   'check_violation',
   'not_null_violation',

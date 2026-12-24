@@ -105,6 +105,8 @@ export interface EventRow {
   readonly archiveDisposition: ArchiveDisposition | null;
   readonly archiveState: ArchiveState;
   readonly statusReason: StatusReason | null;
+  /** Persona epoch at acceptance; NULL for legacy rows (fail-closed at encode). */
+  readonly acceptedEpoch: number | null;
 }
 
 export interface TaskRow {

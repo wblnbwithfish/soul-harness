@@ -160,6 +160,7 @@ function commit(store: Store, id: EventId = EVENT, personaId: PersonaId = PERSON
     adapterEventRef: `ref-${id}`,
     receivedAt: Date.now(),
     updatedAt: Date.now(),
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }

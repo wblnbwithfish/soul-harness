@@ -267,6 +267,7 @@ describe('events are persona-scoped', () => {
       adapterEventRef: 'ref-commit-b',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -300,6 +301,7 @@ describe('event session references are persona-scoped', () => {
       adapterEventRef: `ref-${id}`,
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
   }

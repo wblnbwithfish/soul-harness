@@ -116,6 +116,7 @@ function seedAcceptedEvent(
   const eventId = input.eventId ?? EVENT;
   const personaId = input.personaId ?? PERSONA;
   const receivedAt = input.receivedAt ?? NOW - 1_000;
+  const admissionEpoch = repos.personas.getById(personaId)?.epoch ?? 1;
   repos.events.commitP1Envelope({
     id: eventId,
     personaId,
@@ -124,6 +125,7 @@ function seedAcceptedEvent(
     adapterEventRef: 'stim-e5-1',
     receivedAt,
     updatedAt: receivedAt,
+    admissionEpoch,
     outcome: { status: 'accepted' },
   });
   if (input.attention !== null) {

@@ -68,6 +68,7 @@ function accept(store: Store, personaId: PersonaId, id: EventId, at: number, ref
     adapterEventRef: ref,
     receivedAt: at,
     updatedAt: at,
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }

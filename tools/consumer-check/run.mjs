@@ -114,7 +114,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 12, 'SH-013 E7 must migrate through 0012');
+  assert.equal(result.currentVersion, 13, 'SH-013 E7.R1-A must migrate through 0013');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -546,6 +546,7 @@ const closeConsumerStore = ({ dir, store }) => {
       adapterEventRef: 'lease-a-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
     const scheduler = runtime.createScheduler({
@@ -1011,7 +1012,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 12, 'E7 adds migration 0012');
+    assert.equal(versions.at(-1).version, 13, 'E7.R1-A adds migration 0013');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');
@@ -1230,6 +1231,7 @@ try {
       adapterEventRef: 'e5-consumer-1',
       receivedAt: NOW - 1_000,
       updatedAt: NOW - 1_000,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
     assert.equal(

@@ -72,6 +72,7 @@ function commit(store: Store, id: EventId = EVENT_1, personaId: PersonaId = PERS
     adapterEventRef: `ref-${id}`,
     receivedAt: NOW,
     updatedAt: NOW,
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }

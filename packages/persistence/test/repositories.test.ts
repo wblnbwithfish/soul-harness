@@ -206,6 +206,7 @@ describe('events repository', () => {
       adapterEventRef: 'mc-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -228,6 +229,7 @@ describe('events repository', () => {
       adapterEventRef: 'mc-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -261,6 +263,7 @@ describe('events repository', () => {
       adapterEventRef: 'mc-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -308,6 +311,7 @@ describe('events repository', () => {
       adapterEventRef: 'mc-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -435,9 +439,9 @@ describe('schema_migrations repository is read-only', () => {
   it('reports what the migrator applied', () => {
     const { repos } = setup();
     expect(repos.schemaMigrations.listApplied().map((row) => row.version)).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
-    expect(repos.schemaMigrations.getLatest()?.version).toBe(12);
+    expect(repos.schemaMigrations.getLatest()?.version).toBe(13);
   });
 });
 
@@ -462,6 +466,7 @@ describe('database errors are classified', () => {
           adapterEventRef: 'mc-1',
           receivedAt: NOW,
           updatedAt: NOW,
+          admissionEpoch: 1,
           outcome: { status: 'accepted' },
         }),
       ),
@@ -515,6 +520,7 @@ describe('events.summary is never written through the production API', () => {
       adapterEventRef: 'mc-1',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
       ...(summary === undefined ? {} : { summary }),
     } as never);
@@ -556,6 +562,7 @@ describe('events.adapterEventRef format is enforced at the write boundary', () =
       adapterEventRef,
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
