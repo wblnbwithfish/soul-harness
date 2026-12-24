@@ -11,10 +11,12 @@ import type { MemoryFragmentId, MemoryNodeId, PersonaId } from '@soul-harness/co
 import { allRows, oneRow, type StatementSource } from '../db/rows.js';
 import { readDatabaseOf } from '../db/read.js';
 import type { Store } from '../db/store.js';
+import { PersistenceError } from '../errors.js';
 import { isKeyPointerFor } from '../keys/pointer.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
 import type { MemoryFragmentRow } from '../types/rows.js';
+import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
 import { assertLimit } from './shared.js';
 import {
   assertMemoryFragmentId,
@@ -34,6 +36,8 @@ export interface InsertMemoryFragmentInput {
   readonly ordinal: number;
   readonly contentEnc?: Uint8Array | null;
   readonly keyId?: string | null;
+  /** Required when keyId is non-null: staged reservation identity to activate. */
+  readonly keyReservationOwner?: string;
 }
 
 function assertKeyId(value: unknown, field: string): asserts value is string | null {
@@ -83,12 +87,37 @@ function selectById(
   return raw === undefined ? null : mapRow(raw);
 }
 
-export function createMemoryFragmentRepository(store: Store) {
+export function createMemoryFragmentRepository(
+  store: Store,
+  ledgerOptions: MemoryKeyLedgerOptions = {},
+) {
   return {
     insert(input: InsertMemoryFragmentInput): MemoryFragmentRow {
       assertInsertInput(input);
 
       return withWrite(store, (tx) => {
+        if (input.keyId !== undefined && input.keyId !== null) {
+          if (
+            typeof input.keyReservationOwner !== 'string' ||
+            input.keyReservationOwner.length === 0
+          ) {
+            throw new PersistenceError(
+              'key_reservation_required',
+              'a staged key reservation owner is required when inserting a keyed fragment',
+            );
+          }
+          activateStagedKeyInTx(
+            tx,
+            {
+              personaId: input.personaId,
+              keyPointer: input.keyId,
+              reservationOwner: input.keyReservationOwner,
+              ownerKind: 'fragment',
+              ownerId: input.id,
+            },
+            ledgerOptions,
+          );
+        }
         tx.prepare(
           `INSERT INTO memory_fragments (id, persona_id, node_id, ordinal, content_enc, key_id)
            VALUES (?, ?, ?, ?, ?, ?)`,

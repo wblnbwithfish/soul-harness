@@ -27,6 +27,7 @@ import { withWrite } from '../tx/coordinator.js';
 import { invalidArgument } from './p3-shared.js';
 import type { InsertMemoryEdgeInput } from './memory-edges.js';
 import type { InsertMemoryFragmentInput } from './memory-fragments.js';
+import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
 import type { InsertMemoryNodeInput } from './memory-nodes.js';
 import {
   assertEventId,
@@ -129,6 +130,11 @@ function assertBatchInput(input: MemoryEncodeBatchInput): void {
     assertMemoryKind(node.kind, 'kind');
     assertNullableBytes(node.payloadEnc ?? null, 'payloadEnc');
     assertKeyPointer(node.keyId, 'keyId');
+    if (node.keyId !== undefined && node.keyId !== null) {
+      if (typeof node.keyReservationOwner !== 'string' || node.keyReservationOwner.length === 0) {
+        invalidArgument('keyReservationOwner', 'is required for a keyed node');
+      }
+    }
     assertUnitInterval(node.vividness, 'vividness');
     assertUnitInterval(node.accessibility, 'accessibility');
     assertUnitInterval(node.stability, 'stability');
@@ -164,6 +170,14 @@ function assertBatchInput(input: MemoryEncodeBatchInput): void {
     assertSafeNonNegativeInt(fragment.ordinal, 'ordinal');
     assertNullableBytes(fragment.contentEnc ?? null, 'contentEnc');
     assertKeyPointer(fragment.keyId, 'keyId');
+    if (fragment.keyId !== undefined && fragment.keyId !== null) {
+      if (
+        typeof fragment.keyReservationOwner !== 'string' ||
+        fragment.keyReservationOwner.length === 0
+      ) {
+        invalidArgument('keyReservationOwner', 'is required for a keyed fragment');
+      }
+    }
     if (!nodeIds.has(fragment.nodeId)) {
       invalidArgument('nodeId', 'must reference a node in the same batch');
     }
@@ -234,7 +248,10 @@ function selectExistingNodeIds(
   return rows.map((row) => row.id as MemoryNodeId);
 }
 
-export function createMemoryEncodeBatchRepository(store: Store) {
+export function createMemoryEncodeBatchRepository(
+  store: Store,
+  ledgerOptions: MemoryKeyLedgerOptions = {},
+) {
   return {
     write(input: MemoryEncodeBatchInput): MemoryEncodeBatchResult {
       assertBatchInput(input);
@@ -287,6 +304,39 @@ export function createMemoryEncodeBatchRepository(store: Store) {
         const existingNodeIds = selectExistingNodeIds(tx, input.personaId, input.sourceEventId);
         if (existingNodeIds.length > 0) {
           return { status: 'duplicate', existingNodeIds };
+        }
+
+        // Activate every staged key in this write transaction before inserting
+        // any content row.
+        for (const node of input.nodes) {
+          if (node.keyId !== undefined && node.keyId !== null) {
+            activateStagedKeyInTx(
+              tx,
+              {
+                personaId: input.personaId,
+                keyPointer: node.keyId,
+                reservationOwner: node.keyReservationOwner as string,
+                ownerKind: 'node_payload',
+                ownerId: node.id,
+              },
+              ledgerOptions,
+            );
+          }
+        }
+        for (const fragment of input.fragments) {
+          if (fragment.keyId !== undefined && fragment.keyId !== null) {
+            activateStagedKeyInTx(
+              tx,
+              {
+                personaId: input.personaId,
+                keyPointer: fragment.keyId,
+                reservationOwner: fragment.keyReservationOwner as string,
+                ownerKind: 'fragment',
+                ownerId: fragment.id,
+              },
+              ledgerOptions,
+            );
+          }
         }
 
         const insertNode = tx.prepare(

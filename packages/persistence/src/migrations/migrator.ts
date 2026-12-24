@@ -22,6 +22,10 @@ import { allRows, oneRow } from '../db/rows.js';
 import { PersistenceError } from '../errors.js';
 import { assertStoreUsable } from '../tx/coordinator.js';
 import { P1_INDEXES, P1_SCHEMA_SQL, P1_TABLE_COLUMNS } from './expected-schema.js';
+import {
+  auditLegacyMemoryKeys,
+  summarizeLegacyKeyAudit,
+} from '../repositories/memory-key-audit.js';
 import { formatMigrationVersion, loadMigrationsFromDir, normalizeMigrations } from './load.js';
 import type { AppliedMigration, MigrateOptions, MigrateResult, MigrationFile } from './types.js';
 
@@ -167,6 +171,32 @@ export function migrate(store: Store, options: MigrateOptions = {}): MigrateResu
   }
 
   const pending = migrations.filter((migration) => migration.version > lastApplied);
+
+  if (pending.some((migration) => migration.version === 14)) {
+    // Audit runs before any pending migration executes. Fresh databases have
+    // no legacy tables yet (audit is a no-op); existing databases are checked
+    // read-only before 0014 (and any earlier still-pending migration) runs.
+    const report = auditLegacyMemoryKeys(
+      store,
+      options.legacyKeyProbe === undefined ? {} : { keyExists: options.legacyKeyProbe },
+    );
+    if (!report.ok) {
+      throw new PersistenceError(
+        'migration_legacy_key_audit_failed',
+        `pre-0014 legacy key audit stopped the migration: ${summarizeLegacyKeyAudit(report)}`,
+        {
+          details: {
+            duplicateNodeKeys: report.duplicateNodeKeys.length,
+            duplicateFragmentKeys: report.duplicateFragmentKeys.length,
+            crossTableDuplicateKeys: report.crossTableDuplicateKeys.length,
+            malformedPointers: report.malformedPointers.length,
+            unattributableKeys: report.unattributableKeys.length,
+            orphanRows: report.orphanRows.length,
+          },
+        },
+      );
+    }
+  }
 
   const appliedNow: number[] = [];
   for (const migration of pending) {

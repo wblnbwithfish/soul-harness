@@ -26,9 +26,11 @@ import type {
 import { allRows, oneRow, type StatementSource } from '../db/rows.js';
 import { readDatabaseOf } from '../db/read.js';
 import type { Store } from '../db/store.js';
+import { PersistenceError } from '../errors.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
 import type { MemoryNodeRow } from '../types/rows.js';
+import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
 import { assertLimit } from './shared.js';
 import {
   assertEventId,
@@ -109,6 +111,11 @@ export interface InsertMemoryNodeInput {
   readonly lifecycle: MemoryLifecycle;
   readonly createdAt: number;
   readonly updatedAt: number;
+  /**
+   * Required when `keyId` is non-null: the caller-owned staged reservation
+   * identity that this insert activates in the same write transaction.
+   */
+  readonly keyReservationOwner?: string;
 }
 
 export interface MemoryNodePatch {
@@ -135,6 +142,8 @@ export interface UpdateMemoryNodeCasInput {
   readonly expectedContentEpoch?: ContentEpoch;
   readonly changes: MemoryNodePatch;
   readonly updatedAt: number;
+  /** Required when a new non-null keyId replaces a different existing key. */
+  readonly keyReservationOwner?: string;
 }
 
 export interface ListMemoryNodePageInput {
@@ -334,12 +343,37 @@ function buildPatchAssignments(
   return { assignments, params };
 }
 
-export function createMemoryNodeRepository(store: Store) {
+export function createMemoryNodeRepository(
+  store: Store,
+  ledgerOptions: MemoryKeyLedgerOptions = {},
+) {
   return {
     insert(input: InsertMemoryNodeInput): MemoryNodeRow {
       assertInsertInput(input);
 
       return withWrite(store, (tx) => {
+        if (input.keyId !== undefined && input.keyId !== null) {
+          if (
+            typeof input.keyReservationOwner !== 'string' ||
+            input.keyReservationOwner.length === 0
+          ) {
+            throw new PersistenceError(
+              'key_reservation_required',
+              'a staged key reservation owner is required when inserting a keyed node',
+            );
+          }
+          activateStagedKeyInTx(
+            tx,
+            {
+              personaId: input.personaId,
+              keyPointer: input.keyId,
+              reservationOwner: input.keyReservationOwner,
+              ownerKind: 'node_payload',
+              ownerId: input.id,
+            },
+            ledgerOptions,
+          );
+        }
         tx.prepare(
           `INSERT INTO memory_nodes
              (id, persona_id, source_event_id, kind, payload_enc, key_id,
@@ -445,6 +479,34 @@ export function createMemoryNodeRepository(store: Store) {
       }
 
       return withWrite(store, (tx) => {
+        if (input.changes.keyId !== undefined && input.changes.keyId !== null) {
+          const existing = selectById(tx, input.personaId, input.id);
+          if (existing === null) {
+            return null;
+          }
+          if (existing.keyId !== input.changes.keyId) {
+            if (
+              typeof input.keyReservationOwner !== 'string' ||
+              input.keyReservationOwner.length === 0
+            ) {
+              throw new PersistenceError(
+                'key_reservation_required',
+                'a staged key reservation owner is required when replacing a node key',
+              );
+            }
+            activateStagedKeyInTx(
+              tx,
+              {
+                personaId: input.personaId,
+                keyPointer: input.changes.keyId,
+                reservationOwner: input.keyReservationOwner,
+                ownerKind: 'node_payload',
+                ownerId: input.id,
+              },
+              ledgerOptions,
+            );
+          }
+        }
         const changes = tx
           .prepare(`UPDATE memory_nodes SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`)
           .run(...params, ...whereParams).changes;

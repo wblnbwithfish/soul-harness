@@ -154,7 +154,26 @@ function fragment(id: MemoryFragmentId, nodeId: MemoryNodeId): InsertMemoryFragm
     ordinal: 0,
     contentEnc: new Uint8Array([1, 2, 3]),
     keyId: `subjective:frg.${id}`,
+    keyReservationOwner: 'r1a-owner',
   };
+}
+
+function stageBatchKeys(
+  repos: Repositories,
+  input: Parameters<Repositories['memoryEncodes']['write']>[0],
+): void {
+  for (const row of [...input.nodes, ...input.fragments]) {
+    if (row.keyId === undefined || row.keyId === null) continue;
+    const owner = row.keyReservationOwner;
+    if (owner === undefined) continue;
+    if (repos.memoryKeyLedger.getByPointer(input.personaId, row.keyId) === null) {
+      repos.memoryKeyLedger.stage({
+        personaId: input.personaId,
+        keyPointer: row.keyId,
+        reservationOwner: owner,
+      });
+    }
+  }
 }
 
 function edge(id: MemoryEdgeId, srcId: MemoryNodeId, dstId: MemoryNodeId): InsertMemoryEdgeInput {
@@ -251,8 +270,8 @@ describe('R1-A migration 0013 (legacy NULL fail-closed)', () => {
       .run(LEGACY_EVENT, PERSONA, SOURCE, ADAPTER, NOW, NOW);
 
     const upgraded = migrate(store);
-    expect(upgraded.applied).toStrictEqual([13]);
-    expect(upgraded.currentVersion).toBe(13);
+    expect(upgraded.applied).toStrictEqual([13, 14]);
+    expect(upgraded.currentVersion).toBe(14);
     expect(() => verifySchema(store)).not.toThrow();
     expect(migrate(store).applied).toStrictEqual([]);
 
@@ -260,7 +279,9 @@ describe('R1-A migration 0013 (legacy NULL fail-closed)', () => {
     expect(legacy?.acceptedEpoch).toBeNull();
     expect(rawEventEpoch(store, LEGACY_EVENT)).toBeNull();
 
-    const stale = repos.memoryEncodes.write(batch(LEGACY_EVENT));
+    const legacyBatch = batch(LEGACY_EVENT);
+    stageBatchKeys(repos, legacyBatch);
+    const stale = repos.memoryEncodes.write(legacyBatch);
     expect(stale).toEqual({ status: 'stale', reason: 'event_epoch_mismatch' });
     expect(count(store, 'memory_nodes')).toBe(0);
     expect(count(store, 'memory_fragments')).toBe(0);
@@ -270,7 +291,9 @@ describe('R1-A migration 0013 (legacy NULL fail-closed)', () => {
     const fresh = commit(repos, { id: EVENT, ref: 'fresh-1', admissionEpoch: 1 });
     expect(fresh.acceptedEpoch).toBe(1);
     qualify(repos, EVENT);
-    expect(repos.memoryEncodes.write(batch(EVENT)).status).toBe('committed');
+    const freshBatch = batch(EVENT);
+    stageBatchKeys(repos, freshBatch);
+    expect(repos.memoryEncodes.write(freshBatch).status).toBe('committed');
   });
 });
 
@@ -425,7 +448,9 @@ describe('R1-A in-transaction batch guard (A-12)', () => {
 
     // Tamper persona epoch only; expectedEpoch matches persona, accepted_epoch does not.
     databaseOf(store).prepare('UPDATE personas SET epoch = 2 WHERE id = ?').run(PERSONA);
-    expect(repos.memoryEncodes.write(batch(EVENT, { expectedEpoch: 2 }))).toEqual({
+    const guardBatch = batch(EVENT, { expectedEpoch: 2 });
+    stageBatchKeys(repos, guardBatch);
+    expect(repos.memoryEncodes.write(guardBatch)).toEqual({
       status: 'stale',
       reason: 'event_epoch_mismatch',
     });
@@ -474,9 +499,9 @@ describe('R1-A in-transaction batch guard (A-12)', () => {
       forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: NOW + 100 });
     });
     // Proposal still carries the old base epoch: persona guard rejects first.
-    expect(
-      repos.memoryEncodes.write(batch(EVENT, { expectedEpoch: 1, expectedVersion: 1 })),
-    ).toEqual({
+    const oldEpochBatch = batch(EVENT, { expectedEpoch: 1, expectedVersion: 1 });
+    stageBatchKeys(repos, oldEpochBatch);
+    expect(repos.memoryEncodes.write(oldEpochBatch)).toEqual({
       status: 'stale',
       reason: 'persona_epoch_mismatch',
     });

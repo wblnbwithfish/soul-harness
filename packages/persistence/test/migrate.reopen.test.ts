@@ -65,7 +65,7 @@ describe('reopening a database that already holds data', () => {
       const store = openStore({ file });
       const result = migrate(store);
       if (cycle === 0) {
-        expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
       } else {
         expect(result.applied).toStrictEqual([]);
       }
@@ -79,6 +79,6 @@ describe('reopening a database that already holds data', () => {
       .get() as {
       n: number;
     };
-    expect(count.n).toBe(13);
+    expect(count.n).toBe(14);
   });
 });

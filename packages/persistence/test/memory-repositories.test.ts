@@ -85,7 +85,7 @@ function baseNode(overrides: Partial<InsertMemoryNodeInput> = {}): InsertMemoryN
     sourceEventId: EVENT_A,
     kind: 'EventMemory',
     payloadEnc: CIPHERTEXT,
-    keyId: SUBJECTIVE_KEY,
+    keyId: null,
     vividness: 0.5,
     accessibility: 0.4,
     stability: 0.6,
@@ -103,6 +103,19 @@ function baseNode(overrides: Partial<InsertMemoryNodeInput> = {}): InsertMemoryN
     updatedAt: 1000,
     ...overrides,
   };
+}
+
+function insertKeyedNode(
+  overrides: Partial<InsertMemoryNodeInput> = {},
+): ReturnType<Repositories['memoryNodes']['insert']> {
+  const owner = 'test-owner-node';
+  const keyId = SUBJECTIVE_KEY;
+  repos.memoryKeyLedger.stage({
+    personaId: PERSONA_A,
+    keyPointer: keyId,
+    reservationOwner: owner,
+  });
+  return repos.memoryNodes.insert(baseNode({ ...overrides, keyId, keyReservationOwner: owner }));
 }
 
 function seedTwoNodes(): void {
@@ -159,7 +172,7 @@ describe('memory_nodes repository', () => {
   });
 
   it('keeps ciphertext bytes, key pointer and emotion JSON on the storage row', () => {
-    const created = repos.memoryNodes.insert(baseNode());
+    const created = insertKeyedNode();
 
     expect(created.id).toBe(NODE_A);
     expect(created).not.toHaveProperty('nodeId');
@@ -430,6 +443,12 @@ describe('memory_nodes repository', () => {
 describe('memory_fragments repository', () => {
   it('enforces (node_id, ordinal) uniqueness (Owner R1), FK and ordering', () => {
     repos.memoryNodes.insert(baseNode());
+    const fragmentOwner = 'test-owner-fragment';
+    repos.memoryKeyLedger.stage({
+      personaId: PERSONA_A,
+      keyPointer: SUBJECTIVE_KEY,
+      reservationOwner: fragmentOwner,
+    });
 
     const first = repos.memoryFragments.insert({
       id: FRAG_A,
@@ -438,6 +457,7 @@ describe('memory_fragments repository', () => {
       ordinal: 1,
       contentEnc: new Uint8Array([1, 2]),
       keyId: SUBJECTIVE_KEY,
+      keyReservationOwner: fragmentOwner,
     });
     expect(Array.from(first.contentEnc ?? [])).toStrictEqual([1, 2]);
     expect(first.keyId).toBe(SUBJECTIVE_KEY);

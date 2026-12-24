@@ -18,6 +18,7 @@ export const PERSISTENCE_ERROR_CODES = [
   'migration_out_of_order',
   'migration_checksum_mismatch',
   'migration_failed',
+  'migration_legacy_key_audit_failed',
   'schema_mismatch',
   // transactions
   'nested_write',
@@ -51,6 +52,16 @@ export const PERSISTENCE_ERROR_CODES = [
   'not_dead_letter',
   'already_disposed',
   'unresolved_dlq',
+  // memory key ledger (SH-013 E7.R1-B1)
+  'key_pointer_occupied',
+  'key_reservation_required',
+  'key_reservation_not_found',
+  'key_reservation_owner_mismatch',
+  'key_reservation_expired',
+  'key_ledger_transition_rejected',
+  'key_ledger_content_conflict',
+  'key_not_registered',
+  'aftercare_lease_conflict',
   // mapping
   'invalid_field_name',
   'invalid_column_value',

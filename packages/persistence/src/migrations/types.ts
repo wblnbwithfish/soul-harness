@@ -35,6 +35,12 @@ export interface MigrateOptions {
   readonly dir?: string;
   /** Pre-loaded migrations; takes precedence over `dir`. */
   readonly migrations?: readonly MigrationFile[];
+  /**
+   * Optional KeyProvider existence probe used by the pre-0014 legacy key
+   * audit. When supplied, a content key pointer missing from KeyProvider stops
+   * the migration as unattributable.
+   */
+  readonly legacyKeyProbe?: (personaId: string, keyPointer: string) => boolean;
 }
 
 export interface MigrateResult {
