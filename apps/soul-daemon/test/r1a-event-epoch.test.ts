@@ -142,27 +142,63 @@ function scanDirForCanary(dir: string, canary: string): string[] {
   return hits;
 }
 
-interface LockedEpochBump {
+interface LockedForgetTransaction {
   readonly worker: Worker;
   readonly locked: Promise<void>;
   readonly committed: Promise<void>;
 }
 
-/** Holds a real write lock while advancing the persona epoch on a second connection. */
-function holdWriteLockAndBumpEpoch(
+/**
+ * Holds a real write lock while running the same single forget transaction as
+ * `forgetPersonaRecordsInTx` on an independent SQLite connection:
+ * delete edges/fragments/nodes/activation_states, write tombstones for the
+ * removed node ids, and CAS-bump persona epoch/version. The fork is still open
+ * (uncommitted) while the HTTP admission reads the old snapshot, then commits
+ * while the admission's commit transaction waits for the write lock.
+ */
+function holdWriteLockAndRunForget(
   dbFile: string,
   personaId: PersonaId,
   holdMs: number,
-): LockedEpochBump {
+  now: number,
+): LockedForgetTransaction {
   const script = `
     const { DatabaseSync } = require('node:sqlite');
     const { parentPort, workerData } = require('node:worker_threads');
     const db = new DatabaseSync(workerData.file);
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('BEGIN IMMEDIATE');
-    db.prepare('UPDATE personas SET epoch = epoch + 1, version = version + 1 WHERE id = ?').run(
-      workerData.personaId,
+    const p = db.prepare('SELECT epoch, version FROM personas WHERE id = ?').get(workerData.personaId);
+    if (!p) throw new Error('persona missing in forget worker');
+    const previousEpoch = Number(p.epoch);
+    const previousVersion = Number(p.version);
+    const nextEpoch = previousEpoch + 1;
+    const nodeIds = db
+      .prepare('SELECT id FROM memory_nodes WHERE persona_id = ? ORDER BY id ASC')
+      .all(workerData.personaId)
+      .map((row) => row.id);
+    db.prepare('DELETE FROM memory_edges WHERE persona_id = ?').run(workerData.personaId);
+    db.prepare('DELETE FROM memory_fragments WHERE persona_id = ?').run(workerData.personaId);
+    db.prepare('DELETE FROM memory_nodes WHERE persona_id = ?').run(workerData.personaId);
+    db.prepare('DELETE FROM activation_states WHERE persona_id = ?').run(workerData.personaId);
+    const insertTombstone = db.prepare(
+      \`INSERT INTO erasure_tombstones (persona_id, node_id, erase_epoch, erased_at, reason_code)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (persona_id, node_id) DO NOTHING\`,
     );
+    for (const nodeId of nodeIds) {
+      insertTombstone.run(workerData.personaId, nodeId, nextEpoch, workerData.now, 'user_request');
+    }
+    const updated = Number(
+      db
+        .prepare(
+          \`UPDATE personas SET epoch = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND epoch = ? AND version = ?\`,
+        )
+        .run(nextEpoch, workerData.now, workerData.personaId, previousEpoch, previousVersion)
+        .changes,
+    );
+    if (updated !== 1) throw new Error('persona epoch update conflicted in forget worker');
     parentPort.postMessage('locked');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.holdMs);
     db.exec('COMMIT');
@@ -171,7 +207,7 @@ function holdWriteLockAndBumpEpoch(
   `;
   const worker = new Worker(script, {
     eval: true,
-    workerData: { file: dbFile, personaId, holdMs },
+    workerData: { file: dbFile, personaId, holdMs, now },
   });
   let markLocked: () => void = () => {};
   let markCommitted: () => void = () => {};
@@ -328,19 +364,36 @@ describe('R1-A real Daemon HTTP E2E (A-17)', () => {
     expect(scanDirForCanary(join(databaseFile, '..'), CANARY)).toStrictEqual([]);
   });
 
-  it('rejects an in-flight admission with 409 conflict when forget commits first', async () => {
+  it('rejects an in-flight admission with 409 conflict when a real forget transaction commits first', async () => {
     const { dir, databaseFile, token, records } = await startDaemon();
     const { personaId, capability } = await createPersonaAndCapability(token);
-    const before = personaState(databaseFile, personaId);
 
-    const bump = holdWriteLockAndBumpEpoch(databaseFile, personaId, 1500);
-    await bump.locked;
+    // Create real memory content first so the concurrent forget has rows to erase.
+    const beforeMemory = personaState(databaseFile, personaId);
+    const seeded = await call('POST', '/v1/stimuli', {
+      capability,
+      body: stimulusBody(personaId, 'r1a-before-forget'),
+    });
+    expect(seeded.status).toBe(202);
+    const seededEvent = (seeded.body as { eventId: EventId }).eventId;
+    const committedBefore = await call('POST', '/v1/memory/propose', {
+      capability,
+      body: proposalBody(personaId, seededEvent, beforeMemory.version, beforeMemory.epoch),
+    });
+    expect(committedBefore.status).toBe(200);
+    expect(
+      readAll(databaseFile, 'SELECT id FROM memory_nodes WHERE persona_id = ?', personaId),
+    ).toHaveLength(1);
+
+    const before = personaState(databaseFile, personaId);
+    const forget = holdWriteLockAndRunForget(databaseFile, personaId, 1500, Date.now());
+    await forget.locked;
     const response = await call('POST', '/v1/stimuli', {
       capability,
       body: stimulusBody(personaId, 'r1a-conflict'),
     });
-    await bump.committed;
-    await bump.worker.terminate();
+    await forget.committed;
+    await forget.worker.terminate();
 
     expect(response.status).toBe(409);
     expect(response.body).toStrictEqual({
@@ -351,6 +404,25 @@ describe('R1-A real Daemon HTTP E2E (A-17)', () => {
       epoch: before.epoch + 1,
       version: before.version + 1,
     });
+    // The forget transaction really erased memory and wrote tombstones.
+    expect(
+      readAll(databaseFile, 'SELECT id FROM memory_nodes WHERE persona_id = ?', personaId),
+    ).toHaveLength(0);
+    expect(
+      readAll(databaseFile, 'SELECT id FROM memory_fragments WHERE persona_id = ?', personaId),
+    ).toHaveLength(0);
+    expect(
+      readAll(databaseFile, 'SELECT id FROM memory_edges WHERE persona_id = ?', personaId),
+    ).toHaveLength(0);
+    expect(
+      readAll(
+        databaseFile,
+        'SELECT node_id, erase_epoch FROM erasure_tombstones WHERE persona_id = ?',
+        personaId,
+      ),
+    ).toEqual([expect.objectContaining({ erase_epoch: before.epoch + 1 })]);
+    // The previously accepted event keeps its original accepted epoch.
+    expect(eventEpoch(databaseFile, seededEvent)).toBe(before.epoch);
     expect(
       readAll(
         databaseFile,

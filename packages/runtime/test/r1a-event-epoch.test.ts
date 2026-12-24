@@ -34,6 +34,7 @@ import {
   MemorySubmitError,
   createMemorySubmitter,
   createStimulusIngress,
+  recoverRuntime,
   type AcceptStimulusInput,
   type IngressPersistView,
   type IngressScheduler,
@@ -561,7 +562,7 @@ describe('R1-A duplicate delivery, TTL and restart (A-06/A-07/A-08/A-13)', () =>
     expect(eventEpoch(fixture, eventId)).toBe(1);
   });
 
-  it('A-13: after a restart, lifecycle operations keep accepted_epoch unchanged', async () => {
+  it('A-13: real startup recovery expires the accepted event as buffer_lost and preserves epochs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'sh-r1a-restart-'));
     const file = join(dir, 'soul.db');
     const store1 = openStore({ file });
@@ -595,38 +596,59 @@ describe('R1-A duplicate delivery, TTL and restart (A-06/A-07/A-08/A-13)', () =>
       config: { queueCapacity: 4, bufferTtlMs: INGRESS_TTL, personaAdmissionCapacity: 4 },
     });
     const eventId = await eventOf(bus1.acceptStimulus(envelope('a13')));
+    const beforePersona = repos1.personas.getById(PERSONA);
+    expect(beforePersona?.epoch).toBe(1);
+    expect(repos1.events.getById({ personaId: PERSONA, id: eventId })?.acceptedEpoch).toBe(1);
+
+    // Simulate process exit: in-memory ingress buffer is gone, only SQLite remains.
     bus1.close();
     store1.close();
 
     const store2 = openStore({ file });
+    const keyProvider = createMemoryKeyProvider([]);
     try {
       const repos2 = createRepositories(store2);
-      const bus2 = createStimulusIngress({
+      time += INGRESS_TTL + 10; // recovery runs after a restart, well past any TTL
+      const report = await recoverRuntime({
         store: store2,
         logger,
-        timers: new ManualScheduler(),
+        policy: { maxAttempts: 3, retryBackoffMs: 1000 },
         now: () => time,
-        config: { queueCapacity: 4, bufferTtlMs: INGRESS_TTL, personaAdmissionCapacity: 4 },
       });
-      const row = repos2.events.getById({ personaId: PERSONA, id: eventId });
-      expect(row?.acceptedEpoch).toBe(1);
-      time += 10; // past ingress TTL; recovered lifecycle work must not rewrite the epoch
-      repos2.events.setAttentionOutcome({
-        id: eventId,
-        personaId: PERSONA,
-        outcome: 'partially_aware',
-        updatedAt: time,
+      expect(report.events.expired).toBe(1);
+      expect(report.incomplete).toBeNull();
+
+      const recovered = repos2.events.getById({ personaId: PERSONA, id: eventId });
+      expect(recovered).toMatchObject({
+        status: 'expired',
+        statusReason: 'buffer_lost',
+        acceptedEpoch: 1,
       });
-      await bus2.evictExpired();
-      repos2.events.expireActive({
-        id: eventId,
-        personaId: PERSONA,
-        updatedAt: time + 1,
-        reason: 'ttl_expired',
+      const afterPersona = repos2.personas.getById(PERSONA);
+      expect(afterPersona?.epoch).toBe(1);
+      expect(afterPersona?.version).toBe(beforePersona?.version);
+
+      // A later memory proposal for the recovered event uses the existing stale path
+      // and writes no memory rows at all.
+      const writer = createMemorySubmitter({
+        store: store2,
+        logger,
+        keyProvider,
+        bufferTtlMs: SUBMITTER_TTL,
+        now: () => time,
       });
-      expect(repos2.events.getById({ personaId: PERSONA, id: eventId })?.acceptedEpoch).toBe(1);
-      bus2.close();
+      await expectStale(() =>
+        writer.submitProposal({ proposal: proposal(eventId), boundPersonaId: PERSONA }),
+      );
+      for (const table of ['memory_nodes', 'memory_fragments', 'memory_edges']) {
+        const row = withRead(store2, (tx) =>
+          tx.prepare(`SELECT count(*) AS n FROM ${table}`).get(),
+        ) as { n: number } | undefined;
+        expect(Number(row?.n ?? 0)).toBe(0);
+      }
+      expect(recovered?.acceptedEpoch).toBe(1);
     } finally {
+      keyProvider.destroyAll?.();
       store2.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
     }
