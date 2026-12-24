@@ -49,6 +49,7 @@ const FRAG_A = 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0AB1' as MemoryFragmentId;
 const EDGE_A = 'edg_01JQ8Z3K5M7P9R2T4V6X8Z0AB1' as MemoryEdgeId;
 const KEY_A1 = 'subjective:key-00000001';
 const KEY_A2 = 'subjective:key-00000002';
+const KEY_A3 = 'subjective:key-00000003';
 const KEY_B1 = 'subjective:key-00000011';
 const FACTUAL_A = 'factual:key-00000001';
 const CLOCK = 1_731_700_000_000;
@@ -94,6 +95,12 @@ function makeFixture(): Fixture {
       personaId: PERSONA_A,
       domain: 'subjective',
       keyPointer: KEY_A2,
+      key: randomBytes(32),
+    },
+    {
+      personaId: PERSONA_A,
+      domain: 'subjective',
+      keyPointer: KEY_A3,
       key: randomBytes(32),
     },
     {
@@ -181,7 +188,7 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
       personaId: PERSONA_A,
       nodeId: NODE_A,
       ordinal: 0,
-      content: { text: `${CANARY}_fragment`, keyPointer: KEY_A1 },
+      content: { text: `${CANARY}_fragment`, keyPointer: KEY_A3 },
     });
     fx.service.createNode({
       id: NODE_B,
@@ -276,7 +283,7 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     expect(result.deletedEdges).toBe(1);
     expect(result.clearedActivationStates).toBe(1);
     expect(result.tombstonesWritten).toBe(2);
-    expect(result.invalidatedKeys).toBe(2);
+    expect(result.invalidatedKeys).toBe(3);
     expect(result.invalidatedDerivedIndexes).toBe(2);
 
     const after = fx.repos.personas.getById(PERSONA_A);

@@ -13,3 +13,21 @@ export {
   type MemoryDynamicsOptions,
   type MemoryDynamicsService,
 } from './service.js';
+export {
+  createKeyLedgerWorker,
+  createAftercareWorker,
+  runStartupReconciliation,
+  scheduleStartupReconciliation,
+  type AftercareHealth,
+  type AftercareHooks,
+  type AftercareWorker,
+  type AftercareWorkerOptions,
+  type AftercareWorkerReport,
+  type KeyLedgerHealth,
+  type KeyLedgerHealthAlert,
+  type KeyLedgerWorker,
+  type KeyLedgerWorkerOptions,
+  type KeyLedgerWorkerReport,
+  type MaintenanceLogFields,
+  type MemoryMaintenanceLogger,
+} from './maintenance.js';
