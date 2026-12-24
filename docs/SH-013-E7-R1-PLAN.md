@@ -1,6 +1,6 @@
-# SH-013 E7.R1 — Memory Dynamics 安全加固实施计划（R7 修订稿）
+# SH-013 E7.R1 — Memory Dynamics 安全加固实施计划（R8 修订稿）
 
-> 状态：**实施计划稿 R7（按 R6 独立复审两项阻断定点修订，等待独立审查）**。本文件只描述计划，不代表任何实现已获授权、已开始或已验收；不改变 E7 已合并代码，也不代表 P3 D1 生产级密钥工作已完成。
+> 状态：**实施计划稿 R8（按 R7 独立审查意见定点修订，等待 Owner 独立审查）**。本文件只描述计划，不代表任何实现已获授权、已开始或已验收；不改变 E7 已合并代码，也不代表 P3 D1 生产级密钥工作已完成。
 >
 > 结论标签约定：
 > - **【代码事实】**：已在当前 HEAD 代码/迁移/测试中核对确认。
@@ -21,6 +21,8 @@
 > **R5 → R6 修订摘要**（对应 R5 独立复审三项阻断，详见 §13.5）：**阻断 1（reclaiming → destroyed 终态不可达）**——新增 `destruction_origin` 字段区分两类销毁来源：内容密钥 `'content'`（`active → pending_destroy → destroying → destroyed`，保留内容 owner 溯源）与未绑定密钥 `'orphan'`（`staged/abandoned → reclaiming → destroyed`，不虚构内容 owner，保留原 `reservation_owner` 溯源）；`destroyed` CHECK 按来源分两支；明确终态保留的审计信息、不可重用检查 SQL 与终态记录不清理策略（§5.3.1/§5.3.2/§5.3.3/§7.4）。**阻断 2（staged → active 租约线性化语义）**——激活事务取得 `BEGIN IMMEDIATE` 写锁后，在事务内完成资格与租约检查，**该检查时刻即激活的线性化点**：检查时有效则激活成功（提交前时钟经过过期点不改变结果），检查时已过期则拒绝；激活与 reclaiming 竞争同一账本行仅一方成功；删除"事务期间过期必然拒绝"的旧断言并统一测试（§5.3.2/§5.3.3/§5.4/§7.4）。**阻断 3（aftercare 退避持久化）**——`memory_forget_aftercare` 新增 `next_attempt_at`、`last_error_code`、`last_failed_at`（含 DDL 约束）；首次领取与过期接管统一条件 `(claimed_by IS NULL OR claimed_at < now - lease_duration) AND (next_attempt_at IS NULL OR next_attempt_at <= now)`；失败释放同事务写 attempts/错误码/下一次重试时间并保留步骤位；成功清位不增加失败次数；重启不重置退避状态（§5.3.1/§5.3.11/§6.3/§5.4/§7.4）。另重写 §7.4 为可验证 SQL/约束逐项清单（12 项），更新 OD-5/OD-14/OD-16 状态（§10.3）。
 >
 > **R6 → R7 修订摘要**（对应 R6 独立复审两项阻断，详见 §13.6）：**R7-1（激活租约时间采样）**——废除 R6「事务入口取 `now` 随事务传入」；改为**取得 `BEGIN IMMEDIATE` 写锁之后、在事务内采样本次资格检查使用的时间**（`withWrite` 回调在写锁内执行，【代码事实】[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)；时钟读取为内存操作非 IO），再在同一事务内完成 owner 资格检查、租约检查与 CAS；时间采样点与线性化点关系明确化（采样在锁后、检查前；线性化点 = 锁内检查完成时刻），激活与回收使用同一规则（各自事务锁后采样、同一时钟源），**禁止使用等待写锁之前取得的旧时间判断租约有效性**（§5.3.2/§5.3.3/§7.2/§7.4）。**R7-2（aftercare 最后一步完成）**——`steps_pending` CHECK 禁止空值：仍有步骤 → `claim_generation + claimed_by` CAS 更新为非空剩余步骤；**最后一步 → 同一事务内直接 `claim_generation + claimed_by` CAS `DELETE` 任务行，禁止先 UPDATE 为空集合再 DELETE**；删除 0 行即 CAS 失败安全放弃；删除事务失败回滚后行原样保留可安全重试；旧 generation 不能删除新 worker 的任务（§5.3.1/§5.3.11/§5.4/§7.4）。另补充锁等待期间租约过期、最后一步并发完成/真实 SQLite CHECK 测试，更新 OD-5/OD-14/OD-16 为「R7 已关闭 R6 复审阻断、待独立复审」。
+>
+> **R7 → R8 修订摘要**（对应 R7 独立审查意见，详见 §13.7）：**修改一（时间采样顺序与线性化点统一）**——R7 写「取锁后先采样 `now` 再读账本/做资格检查，线性化点=检查完成时刻」，两者口径不一致；R8 统一为严格顺序：**取写锁 → 锁内读取账本记录 → 完成全部非时间资格检查（记录存在/状态/`reservation_owner`/其余非时间条件）→ 立即调用注入同步时钟取得唯一 `now` → 用该 `now` 判租约（`>= now` 允许、`< now` 拒绝）→ 用同一 `now` 执行 CAS → 同事务提交**；**线性化点 = 持写锁且完成全部非时间资格检查后取得 `now` 的时刻**（不再表述为"检查完成时"或"CAS 成功时"）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 之间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步/等待；补充时钟函数契约与验收测试 **T-R8-1 至 T-R8-4**（§5.3.3/§5.3.2/§5.4/§7.2/§7.4）。**修改二**——§7.4 第 11 项由「与 R6 修订一致」更新为与 R8 当前状态一致并引用 R7/R8 修订记录（§13.6/§13.7）；保留 §13.5 等 R6 历史章节不改（§7.4）。OD-5/OD-14/OD-16 更新为「R8 已关闭 R7 复审阻断、待独立复审」（§10.3）；R7 的 aftercare 最后一步直接 CAS DELETE 协议保持原样未改。
 ---
 
 ## 0. 计划摘要
@@ -48,8 +50,8 @@ E7 代码已在 `main` 合并，但完整审查确认其安全目标尚未闭合
 | 当前 HEAD | `6d3c8063a5e4c48fc90066a8b51b98f2d2a93fc2`（E7 文档冻结提交，父 `5f0449be283dba58a77df0afb558fa47e0a56d0c`） |
 | 本地 `main` | `66b9791023be6479dfae76e564fbc36834ae6919` |
 | `main` 是否包含 E7 实现 | 是（`66b9791` 为 PR !44 合并提交） |
-| R1 计划稿 | `docs/SH-013-E7-R1-PLAN.md`：R1 blob `971f8fb403fc499295581b2c74f64cef4c311579` → R2 blob `19d31c79f72ac7368dca0c183e47228932956e6e` → R3 blob `34cd8ea4aac22c58ab64b52a47a31b7a51b41297` → R4 blob `6146881267408f431d7fc1482f4a52f0a6642d53` → R5 blob `0ae2ce0260945b540475016194d4a97d2e776bec`（均未跟踪；R6 在 R5 上修订） |
-| 工作区状态 | 无已跟踪文件修改；未跟踪文件：`docs/SH-013-E3-PLAN.md`、`docs/adr/ADR-MEM-CONSOLIDATION-002.md`、`soul-harness-backup.bundle`、本计划文档 |
+| R1 计划稿 | `docs/SH-013-E7-R1-PLAN.md`：R1 blob `971f8fb403fc499295581b2c74f64cef4c311579` → R2 blob `19d31c79f72ac7368dca0c183e47228932956e6e` → R3 blob `34cd8ea4aac22c58ab64b52a47a31b7a51b41297` → R4 blob `6146881267408f431d7fc1482f4a52f0a6642d53` → R5 blob `0ae2ce0260945b540475016194d4a97d2e776bec` → R6 blob `49fd0217f5f225b04b1fdf9a0cae858795765820` → R7 blob `c256b39e63ab836f2b1ec6bd5203494edcb1477e`（R6 起纳入 Git 版本管理，R8 在 R7 上修订） |
+| 工作区状态 | 无已跟踪文件修改；未跟踪文件：`docs/SH-013-E3-PLAN.md`、`docs/adr/ADR-MEM-CONSOLIDATION-002.md`、`soul-harness-backup.bundle`（本计划文档自 R6 起已跟踪） |
 | 当前 Migration | `0001`–`0012`（最新 `0012_erasure_tombstones.sql`） |
 | 验收记录 | `docs/reviews` 有 E3/E5/E6；**无 `SH-013-E7-ACCEPTANCE.md`** |
 
@@ -220,18 +222,18 @@ ALTER TABLE events ADD COLUMN accepted_epoch INTEGER;
 
 ### 5.2 R1-B1 安全不变量（新增，响应审查阻断项 1）
 
-> 以下为 R1-B1 必须成立的安全不变量；实现方式按本节设计，最终以 OD-5(R7) 批准为准。
+> 以下为 R1-B1 必须成立的安全不变量；实现方式按本节设计，最终以 OD-5(R8) 批准为准。
 
 - **I-K1（keyId 永久不可重用）**：keyId 一旦进入销毁流程（账本中出现 `pending_destroy` 及之后状态），即**永久不可再分配或注册给任何新内容**——包括 E3 create、E5 编码、`replaceNodeContent` 新 payload、直接仓储写入。检查点在**持久化边界**（内容写入事务内查询账本），不依赖内容表唯一索引（内容行删除后索引占用消失，账本行不随内容删除而消失）。
 - **I-K2（staged 分配登记）**：任何“先注入密钥、后写内容”的路径（E5 编码为典型），必须在注入前把 keyId 以 `staged` 状态登记进账本（独立小事务）；批量写事务把 staged 转 `active` 并与内容行同事务提交；创建失败/回滚后 staged 行保留，作为孤儿密钥补偿清理的可靠线索（响应审查阻断项 2）。
 - **I-K3（invalidate 幂等）**：`keyProvider.invalidate` 对不存在/已失效 key 返回“absent”而非错误；销毁任务重试允许重复执行 invalidate 而不产生副作用；配合 I-K1，重试绝不误伤新内容（pending 期间 keyId 不可能被新内容占用）。
 - **I-K4（账本即占用权威）**：K-A 阶段，keyId 可分配性的权威判定 = 内容表唯一索引 ＋ 账本状态双重检查；账本为数据库持久状态。**账本不等于生产级密钥权威**：数据库备份恢复会回退账本状态，生产级销毁状态必须外置（D1，§5.3.7、§11）。
-- **I-K5（staged reservation：身份/租约/存活判定与 reclaiming 独占回收权）**：`staged` 行必须携带登记者身份（`reservation_owner`）与租约到期时间（`reservation_expires_at`）；只有**同一 reservation_owner** 能把该行条件升级为 `active` 或显式标记 `abandoned`。回收**必须先经条件事务原子取得独占回收权**（`staged → reclaiming`，与 owner 的 `staged → active` 互斥；R4 修正 R3 的"先 invalidate 后 CAS"顺序缺陷——该顺序下回收者 invalidate 后 owner 仍可升级成功，内容提交但密钥已销毁）：只有持有当前 generation 的 `reclaiming` worker 才能 invalidate；owner 即使在租约过期后恢复，也无法升级已进入 `reclaiming` 的 reservation（其 CAS 条件 `state='staged'` 必然失败）。owner 存活/失效判定必须基于**持久状态事实来源**（§5.3.3：租约为准——E5 同步调用链租约/E3 操作上下文租约，无独立批次生命周期表），不得以"检查活跃批次"等不可审计的内存依据代替；无法确认失效时保留 staged 并按 §5.3.9 暴露，绝不销毁（响应复审阻断项 1 与 R3 复审意见）。**R5 补充（阻断项 4）**：`staged → active` 激活路径同样必须在**同一写事务内**校验 owner 存活与资格——E5 为同步调用链租约有效，E3 为操作上下文租约有效；owner 已失效、租约已过期或状态不符时禁止激活；激活与 `staged → reclaiming` 回收在同一账本行上原子 CAS 竞争，只有一方成功（§5.3.2/§5.3.3/§5.3.4）。**R6 补充（线性化）**：激活事务取得 `BEGIN IMMEDIATE` 写锁后，在事务内完成资格与租约检查，**该检查时刻即激活操作的线性化点**——检查时有效则激活成功（提交前时钟经过过期点不改变结果），检查时已过期则必须拒绝；不依赖事务外预读的旧状态（§5.3.3）。**R7 补充（时间采样）**：`now` 在取得写锁之后、事务内采样，再用于同一事务的资格与租约检查及 CAS；**禁止使用等待写锁之前取得的旧时间**判断租约有效性（§5.3.3）。
+- **I-K5（staged reservation：身份/租约/存活判定与 reclaiming 独占回收权）**：`staged` 行必须携带登记者身份（`reservation_owner`）与租约到期时间（`reservation_expires_at`）；只有**同一 reservation_owner** 能把该行条件升级为 `active` 或显式标记 `abandoned`。回收**必须先经条件事务原子取得独占回收权**（`staged → reclaiming`，与 owner 的 `staged → active` 互斥；R4 修正 R3 的"先 invalidate 后 CAS"顺序缺陷——该顺序下回收者 invalidate 后 owner 仍可升级成功，内容提交但密钥已销毁）：只有持有当前 generation 的 `reclaiming` worker 才能 invalidate；owner 即使在租约过期后恢复，也无法升级已进入 `reclaiming` 的 reservation（其 CAS 条件 `state='staged'` 必然失败）。owner 存活/失效判定必须基于**持久状态事实来源**（§5.3.3：租约为准——E5 同步调用链租约/E3 操作上下文租约，无独立批次生命周期表），不得以"检查活跃批次"等不可审计的内存依据代替；无法确认失效时保留 staged 并按 §5.3.9 暴露，绝不销毁（响应复审阻断项 1 与 R3 复审意见）。**R5 补充（阻断项 4）**：`staged → active` 激活路径同样必须在**同一写事务内**校验 owner 存活与资格——E5 为同步调用链租约有效，E3 为操作上下文租约有效；owner 已失效、租约已过期或状态不符时禁止激活；激活与 `staged → reclaiming` 回收在同一账本行上原子 CAS 竞争，只有一方成功（§5.3.2/§5.3.3/§5.3.4）。**R6 补充（线性化）→ R8 统一**：激活事务取得 `BEGIN IMMEDIATE` 写锁后，在事务内完成读取与非时间资格检查，随后采样 `now`；**线性化点 = 持写锁并完成全部非时间资格检查后取得 `now` 的时刻**——该时刻租约有效则激活成功（CAS/提交前时钟经过过期点不改变结果），该时刻已过期则必须拒绝；不依赖事务外预读的旧状态（§5.3.3）。**R7/R8 补充（时间采样）**：`now` 在取得写锁之后、**完成锁内读取与非时间资格检查之后**在事务内采样一次，用于同一事务的租约判断及 CAS（含时间字段写入）；**禁止使用等待写锁之前、读取账本之前或非时间资格检查完成之前取得的旧时间**判断租约有效性；线性化点即该采样时刻（§5.3.3）。
 - **I-K6（销毁租约 fencing token，全覆盖）**：持有独占处理权的状态（`destroying`、`reclaiming`）都携带行级单调递增 `claim_generation`（每次 claim 事务内 +1）；**所有**销毁侧状态写入口——claim、attempt/last_error 更新、回退（`destroying → pending_destroy`、`reclaiming` 失败保留）、完成（`→ destroyed`）、异常处理——都必须带 `claim_generation = <本代>` CAS 条件，**不允许存在任何绕过 fencing 的写路径**（响应 R3 复审"覆盖证明"要求）。旧 worker 在被取代后仍可能执行幂等外部 invalidate（无害，I-K3），但**账本状态只能由当前 generation 修改**。`abandoned` 回收路径（owner 已明确放弃，无租约竞争）与 `staged` 回收路径（涉及租约回收竞争，附加持久事实核查与升级互斥）在转移条件上区分（§5.3.2），但都经 `reclaiming` 取得独占权与 fencing，不共用未经防护的流程。
 - **I-K7（A 类缓存失效失败的读取安全闭环）**：A 类易失缓存的 invalidate 失败**不得以"重启后消失"或"下一次 forget"作为进程存活期的安全依据**（响应 R3 复审问题 A）：失效失败时必须立即把该 persona 的缓存置为**隔离状态**——强制清除该 persona 全部缓存条目并标记禁用（进程内标志，随缓存生命周期）；读取路径对被隔离 persona **绕过缓存、仅以权威库为准**重建/返回（forget 已提交后库中无被遗忘内容，权威库读取不可能返回旧内容）；隔离仅在成功全量重建后解除；隔离事件计数并进入健康暴露（§5.3.9）。
 - **I-K8（KeyProvider 命名空间 Persona 隔离，R5 新增，阻断项 3）**：keyPointer 命名空间按 **persona 隔离**——【代码事实】`createMemoryKeyProvider` 全部接口（`injectKey`/`resolveKey`/`invalidate`/`invalidateDomain`）以三元组复合键 `personaId + domain + pointer` 定位密钥（[key-provider.ts L142-L249](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/src/crypto/key-provider.ts#L142-L249)），`resolveKey` 对"pointer 存在但归属其他 persona"显式返回 `memory_key_scope_mismatch` 而非当作共享密钥（[L158-L191](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/src/crypto/key-provider.ts#L158-L191)）；`invalidate`/`invalidateDomain` 严格按 persona 前缀作用域，不触碰其他 persona 同名 pointer。唯一索引维持 `(persona_id, domain, key_pointer)`；跨 persona 同 pointer 为合法隔离命名空间，迁移审计不得判为共享密钥（§5.3.10、§8.2、OD-17）。
 
-### 5.3 密钥账本 `memory_key_ledger` 设计（【设计建议】，待 OD-5(R7) 批准）
+### 5.3 密钥账本 `memory_key_ledger` 设计（【设计建议】，待 OD-5(R8) 批准）
 
 > R1 稿的 `memory_cleanup_tasks` 表结构被审查判定不足以构成可靠恢复协议（阻断项 3）；R2 以**密钥账本**替代：一张表同时承载 keyId 生命周期状态与销毁任务语义，避免“pending 任务行”与“keyId 不可重用状态”两套状态不一致。
 
@@ -401,9 +403,9 @@ CREATE TABLE memory_forget_aftercare (         -- 候选；R6 补持久退避字
 | 转移 | 触发事务 | 条件（全部为带状态条件的单行 UPDATE） | 语义 |
 | :--- | :--- | :--- | :--- |
 | → `staged` | 注入密钥前的独立小事务（创建路径逐点见 §5.3.4） | 唯一索引保证 pointer 未被任何状态占用 | 分配意图登记：携带 `reservation_owner` 与 `reservation_expires_at` 租约；此时 keyId 已不可被他人分配 |
-| `staged` → `active` | 内容写入事务（批量写/`createNode`/`createFragment`） | **取得 `BEGIN IMMEDIATE` 写锁后、事务内**：①**锁后采样 `now`**（R7：`withWrite` 回调内首步 `const now = clock()`，时钟读取为内存操作非 IO；不使用等待锁前取得的旧时间）②锁内读取账本行＋校验 `state='staged'`、`reservation_owner=<调用方身份>`、资格与租约 `reservation_expires_at >= now` ③ `WHERE state='staged' AND reservation_owner=<调用方身份> AND reservation_expires_at >= <锁后 now>`；填 `owner_kind/owner_id`、清空 reservation 字段 | **线性化点 = 写锁内完成资格与租约检查的时刻**（§5.3.3）：采样后检查时有效则激活成功（提交前时钟经过过期点不改变结果）；采样后检查时已过期一律拒绝（含等待写锁期间过期，R7）；**与 `staged → reclaiming` 原子互斥**——同一行同刻只能成功其一（写锁串行化） |
+| `staged` → `active` | 内容写入事务（批量写/`createNode`/`createFragment`） | **取得 `BEGIN IMMEDIATE` 写锁后、事务内严格顺序（R8）**：①锁内读取账本行 ②完成全部非时间资格检查（行存在、`state='staged'`、`reservation_owner=<调用方身份>`、其余非时间资格）③**上述完成后立即调用注入同步时钟取得唯一 `now`** ④用该 `now` 判租约：`reservation_expires_at >= now` 允许、`< now` 拒绝 ⑤用同一 `now` 执行 CAS：`UPDATE ... SET state='active', owner_kind=?, owner_id=?, reservation_owner=NULL, reservation_expires_at=NULL, updated_at=? WHERE id=? AND state='staged' AND reservation_owner=? AND reservation_expires_at >= ?`（后两个 `?` 均为第③步 `now`）；填 `owner_kind/owner_id`、清空 reservation 字段 ⑥同一事务提交 | **线性化点 = 持写锁并完成全部非时间资格检查后取得 `now` 的时刻**（§5.3.3）：该时刻租约有效则激活可继续（CAS/提交前现实时间越过到期点不改变结果）；该时刻已过期则拒绝（含等待写锁期间、读取/非时间检查期间过期）；**与 `staged → reclaiming` 原子互斥**——同一行同刻只能成功其一（写锁串行化） |
 | `staged` → `abandoned` | owner 自身失败处理（创建失败/回滚后，独立小事务） | `WHERE state='staged' AND reservation_owner = <调用方身份>` | 显式放弃：声明本钥绝不升级为内容 |
-| `staged` → `reclaiming` | 回收者取得独占回收权（**先取得回收权，再 invalidate**） | 同一写事务内：**锁后采样 `now`**（R7 同一规则）＋ 持久事实核查通过（§5.3.3）＋ `WHERE state='staged' AND reservation_expires_at < <锁后 now>`；写 `claimed_by/claimed_at`、`destruction_origin='orphan'`、`claim_generation+1`、清空 `reservation_expires_at`、**保留 `reservation_owner`** | 与 `staged → active` 原子互斥，且两者使用同一时钟源、同一谓词补集（`>= now` vs `< now`，各自锁后采样）；owner 恢复后升级 CAS 失败（状态已非 staged），内容不写入；invalidate 仅限本代 |
+| `staged` → `reclaiming` | 回收者取得独占回收权（**先取得回收权，再 invalidate**） | 同一写事务内严格同序（R8）：①锁内读取账本行 ②完成非时间资格与持久事实核查（§5.3.3）③**上述完成后立即调用注入同步时钟取得唯一 `now`** ④用该 `now` 判租约过期：`reservation_expires_at < now` ⑤用同一 `now` 执行 CAS：`UPDATE ... SET state='reclaiming', destruction_origin='orphan', claimed_by=?, claimed_at=?, claim_generation=claim_generation+1, updated_at=? WHERE id=? AND state='staged' AND reservation_expires_at < ?`（`<` 比较值与 `claimed_at/updated_at` 均为第③步 `now`）；清空 `reservation_expires_at`、**保留 `reservation_owner`** | 与 `staged → active` 原子互斥；两者使用同一时钟源与相互一致的租约边界（`>= now` vs `< now`，各自锁内、非时间检查后采样）；owner 恢复后升级 CAS 失败（状态已非 staged），内容不写入；invalidate 仅限本代 |
 | `abandoned` → `reclaiming` | 回收者 | `WHERE state='abandoned'`；写 claim 字段、`destruction_origin='orphan'`、`claim_generation+1`、清空 `reservation_expires_at`、保留 `reservation_owner` | owner 已放弃，无租约等待；同样独占＋fencing（不与 staged 共用模糊流程） |
 | `reclaiming` → `reclaiming` | 重新 claim（恢复/重试） | `WHERE state='reclaiming' AND claimed_at < <now> - 租约阈值`；`claim_generation+1` | 旧 reclaim 写权作废（I-K6）；失败保留 reclaiming 可恢复重试；`destruction_origin`/`reservation_owner` 不变 |
 | `reclaiming` → `destroyed` | invalidate 成功后的单写事务 | `WHERE state='reclaiming' AND claim_generation = <本代> AND destruction_origin='orphan'`（I-K6 fencing）；**清空 claim 字段**（责任终结）；保留 `reservation_owner` | 终态（`destruction_origin='orphan'`：owner 为空、reservation_owner 保留），永久不可重用 |
@@ -421,29 +423,67 @@ CREATE TABLE memory_forget_aftercare (         -- 候选；R6 补持久退避字
 - **并发执行防护**：K-A 单 daemon 进程＋SQLite 单写者；`claim_generation` fencing 使"旧 worker 暂停后恢复覆盖新处理者状态"不可能（阻断项 2）；多进程/多 worker 的生产化租约仲裁归 D1（§11）。
 - **长期失败暴露**：`attempt_count` 超阈值（如 ≥5）或 `pending_destroy/abandoned/staged/reclaiming` 滞留超时限 → 结构化日志 `warn/error`（仅 persona/pointer/错误码元数据）＋ daemon 内部健康状态暴露（§5.3.9）；**绝不静默忽略**。
 
-#### 5.3.3 崩溃窗口与恢复（R7 修订：锁后时间采样＋激活线性化语义＋双销毁来源终态恢复）
+#### 5.3.3 崩溃窗口与恢复（R8 修订：读后/非时间检查后采样 `now`＋线性化点统一定义＋双销毁来源终态恢复）
 
-R3/R4 的回收方向保留：回收权必须先经 `staged/abandoned → reclaiming` 原子取得，invalidate 在取得回收权**之后**执行。R5 修正 R4 事实错误：R4 曾写"以 `memory_encode_batches` 持久行状态为准"判定 E5 owner 存活，【代码事实】**该持久批次行不存在**：E5 批量编码是单次 `withWrite` 事务内直接插入 nodes/fragments/edges（[memory-encode-batches.ts L288-L337](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/memory-encode-batches.ts#L288-L337)），无独立批次生命周期表。R6 统一 `staged → active` 激活与 `staged → reclaiming` 回收的**线性化语义**，且两类销毁来源各有合法终态恢复路径（`destruction_origin`，§5.3.1/§5.3.2）。**R7 修正时间采样**：R6 写「`now` 在进入事务前取得并传入」——若在等待写锁期间租约过期，锁内仍用等待前旧时间会误判有效；R7 改为**取得 `BEGIN IMMEDIATE` 写锁之后在事务内采样 `now`**（【代码事实】`withWrite` 先执行 `BEGIN IMMEDIATE` 再调用回调，[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)；时钟读取是内存操作，非 IO/模型调用，不违反事务内约束），再于同一事务完成 owner 资格检查、租约检查与 CAS。
+R3/R4 的回收方向保留：回收权必须先经 `staged/abandoned → reclaiming` 原子取得，invalidate 在取得回收权**之后**执行。R5 修正 R4 事实错误：R4 曾写"以 `memory_encode_batches` 持久行状态为准"判定 E5 owner 存活，【代码事实】**该持久批次行不存在**：E5 批量编码是单次 `withWrite` 事务内直接插入 nodes/fragments/edges（[memory-encode-batches.ts L288-L337](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/memory-encode-batches.ts#L288-L337)），无独立批次生命周期表。R6 统一 `staged → active` 激活与 `staged → reclaiming` 回收的**线性化语义**，且两类销毁来源各有合法终态恢复路径（`destruction_origin`，§5.3.1/§5.3.2）。**R7 修正时间采样**：R6 写「`now` 在进入事务前取得并传入」——若在等待写锁期间租约过期，锁内仍用等待前旧时间会误判有效；R7 改为**取得 `BEGIN IMMEDIATE` 写锁之后在事务内采样 `now`**（【代码事实】`withWrite` 先执行 `BEGIN IMMEDIATE` 再调用回调，[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)；时钟读取是内存操作，非 IO/模型调用，不违反事务内约束），再于同一事务完成 owner 资格检查、租约检查与 CAS。**R8 统一采样顺序与线性化点**：R7 写「取锁后先采样 `now` 再读账本/做资格检查，线性化点=检查完成时刻」——两处口径不一致；R8 统一为严格顺序「**取写锁 → 锁内读账本 → 完成全部非时间资格检查 → 立即采样唯一 `now` → 租约判断 → 同一 `now` 执行 CAS → 同事务提交**」，并规定**线性化点 = 持写锁且完成全部非时间资格检查后取得 `now` 的时刻**（不再表述为「完成租约检查时」或「CAS 成功时」）。
 
-**owner 存活/失效判定事实来源（R7 修订版）**：
+**owner 存活/失效判定事实来源（R8 修订版）**：
 
-1. **E5 编码 owner**：staged 登记与内容写事务发生在**同一次 `submitProposal` 同步调用链内**（【代码事实】[submitter.ts](file:///f:/6/Soul_Harness_2.0/packages/runtime/src/memory/submitter.ts)：buildAndEncrypt → 登记小事务 → 批量写事务，中间无跨请求队列等待）。存活判定 = **租约**：租约覆盖该同步链最坏时延＋余量（实施前经测试校准）；激活在写锁内校验 `reservation_expires_at >= now`（**R7：`now` 在取得写锁后于事务内采样**，检查时刻即线性化点，见下），检查时已过期即拒绝激活（含等待写锁期间过期的情形；进程崩溃或调度异常一律保守视为失效）。**不实现 E5 跨请求续租**；若未来引入异步等待，必须在等待前续租并在激活前复查——续租与激活均以 `state='staged' AND reservation_owner=<自身>` 条件 CAS 串行化（`BEGIN IMMEDIATE`），无撕裂窗口。
-2. **E3 操作上下文 owner**：create 为同步请求内调用；以租约为准（覆盖请求最坏在途时间＋余量，实施前经测试校准）；激活在写锁内校验 `reservation_expires_at >= now`（同一锁后采样与线性化点语义）；单次调用链内无续租需求，续租（如未来需要）与激活的并发语义同上（CAS 串行化）。
-3. **owner 已失效/租约已过期/状态不符 → 禁止激活**——以线性化点（写锁内、锁后采样 `now` 的检查时刻）的租约状态为准：该时刻已过期或 owner 资格不符，激活 CAS 失败，staged 保留、内容未写入；owner 失败处理路径显式 `abandoned`；owner 已死 → 启动对账经 reclaiming 回收（清理责任见下方窗口表）。
-4. **回收侧核查与 `staged/abandoned → reclaiming` 在同一写事务内完成**；核查依据限于上述租约事实（`reservation_expires_at` 为持久行字段）与内容表点查，不得使用内存状态等不可审计依据。
+1. **E5 编码 owner**：staged 登记与内容写事务发生在**同一次 `submitProposal` 同步调用链内**（【代码事实】[submitter.ts](file:///f:/6/Soul_Harness_2.0/packages/runtime/src/memory/submitter.ts)：buildAndEncrypt → 登记小事务 → 批量写事务，中间无跨请求队列等待）。存活判定 = **租约**：租约覆盖该同步链最坏时延＋余量（实施前经测试校准）；激活在写锁内、完成读取与非时间资格检查后采样 `now` 并校验 `reservation_expires_at >= now`（**R8：采样时刻即线性化点**，见下），采样时已过期即拒绝激活（含等待写锁期间、读取/非时间检查期间过期的情形；进程崩溃或调度异常一律保守视为失效）。**不实现 E5 跨请求续租**；若未来引入异步等待，必须在等待前续租并在激活前复查——续租与激活均以 `state='staged' AND reservation_owner=<自身>` 条件 CAS 串行化（`BEGIN IMMEDIATE`），无撕裂窗口。
+2. **E3 操作上下文 owner**：create 为同步请求内调用；以租约为准（覆盖请求最坏在途时间＋余量，实施前经测试校准）；激活在写锁内、非时间资格检查完成后采样 `now` 并校验 `reservation_expires_at >= now`（同一 R8 顺序与线性化点语义）；单次调用链内无续租需求，续租（如未来需要）与激活的并发语义同上（CAS 串行化）。
+3. **owner 已失效/租约已过期/状态不符 → 禁止激活**——以线性化点（持写锁且完成全部非时间资格检查后取得 `now` 的时刻）的租约状态为准：该时刻已过期或 owner 资格不符，激活 CAS 失败，staged 保留、内容未写入；owner 失败处理路径显式 `abandoned`；owner 已死 → 启动对账经 reclaiming 回收（清理责任见下方窗口表）。
+4. **回收侧核查与 `staged/abandoned → reclaiming` 在同一写事务内完成**；核查依据限于上述租约事实（`reservation_expires_at` 为持久行字段）与内容表点查，不得使用内存状态等不可审计依据；回收同样在完成读取与非时间核查后才采样 `now`。
 
-**激活线性化点与并发语义（R7 修订，响应 R6 复审阻断 R7-1）**：
+**激活线性化点与并发语义（R8 修订：唯一严格顺序＋线性化点=采样时刻）**：
 
-1. 激活事务以 `BEGIN IMMEDIATE` 开启并取得 SQLite 写锁（【代码事实】`withWrite` 先 `BEGIN IMMEDIATE` 再调用回调，[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)）；写锁可能因其他写者而等待（busy_timeout）。
-2. **取得写锁之后、在事务回调内采样本次检查使用的时间** `now = clock()`（`withWrite(store, (tx) => { const now = clock(); ... })` 的首步；时钟读取为内存操作，非 IO/模型调用）。**禁止**使用等待写锁之前取得的旧时间判断租约有效性。
-3. 同一事务、同一锁内读取账本当前行，依次校验：`state='staged'` → `reservation_owner = <调用方身份>` → owner 资格（适用时 E3 操作上下文在有效调用链内）→ 租约 `reservation_expires_at >= now`（使用第 2 步采样值）。
-4. 同一锁内执行带状态、reservation 身份、租约条件的 CAS：`UPDATE ... SET state='active', owner_kind=?, owner_id=?, reservation_owner=NULL, reservation_expires_at=NULL WHERE id=? AND state='staged' AND reservation_owner=? AND reservation_expires_at >= ?`（第 4 个参数 = 第 2 步采样值）。
-5. **线性化点 = 写锁内完成资格与租约检查的时刻**（使用锁后采样时间）：该时刻租约有效且 CAS 成功即激活成立；**提交前时钟经过过期点不改变结果**（提交前不重新采样/不重读时钟）；该时刻已过期（含因等待写锁而在此期间过期）则必须拒绝。
-6. 回收方 `staged/abandoned → reclaiming` 同样以 `BEGIN IMMEDIATE` 写锁串行化，并在**各自取得写锁后于事务内采样 `now`**（同一时钟源、同一规则）：`UPDATE ... SET state='reclaiming', destruction_origin='orphan', claimed_by=?, claimed_at=?, claim_generation=claim_generation+1 WHERE id=? AND state='staged' AND reservation_expires_at < ?`（参数 = 本事务锁后采样值）。激活与回收竞争同一账本行，**只有一方成功**（写锁串行化保证）。
-7. 回收方取得 reclaiming 并提交后，旧 owner 的激活 CAS 因 `state != 'staged'` 失败，**不能绕过 reclaiming 重新激活**。
-8. 激活事务回滚 → staged 行与租约保持原状（可被合法 owner 再次激活，或到期后回收）；回收事务回滚 → 行保持原状态（可被合法 owner 激活或再次回收）。
-9. **时间采样点与线性化点关系（R7 明确）**：采样（取得写锁后、读取账本前）→ 资格与租约检查 → CAS 提交；三者同属该事务持锁期间，**线性化点 = 锁内完成检查的时刻**；采样值在该次事务内为唯一时间基准（租约比较、`claimed_at` 等工作时间均用它）。等待写锁期间租约到期 → 锁后采样看到的已是过期时间 → 激活被拒（0 行命中）。互斥不依赖时钟精度：等待锁期间若回收方先提交，激活 CAS 因状态不符失败。
-10. 限制核对：【代码事实】`withWrite` 回调在 `BEGIN IMMEDIATE` 成功后执行（[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)），且现有代码在写事务内已有 `Date.now()` 调用（[migrator.ts L94](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/migrations/migrator.ts#L94)），故「锁后采样时间」不违反现有事务约束，无需重设计线性化语义。
+**严格顺序（唯一协议）**：在 `withWrite` 对应的 `BEGIN IMMEDIATE` 已成功取得 SQLite 写锁之后，**严格按以下顺序**执行：
+
+1. **取得写锁**（`BEGIN IMMEDIATE`；【代码事实】`withWrite` 先 `BEGIN IMMEDIATE` 再调用回调，[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)；写锁可能因其他写者而等待 busy_timeout）；
+2. **在事务内读取目标 key ledger 记录**；
+3. **完成所有不依赖当前时间的状态检查**：ledger 记录存在；当前状态符合 `staged` 激活前置条件；`reservation_owner` 与本次激活请求的 owner 一致；其他已定义的非时间资格条件（内容表唯一索引占用检查等，见 §5.3.4）；
+4. **完成上述读取和非时间资格检查后，立即调用注入的同步时钟函数取得唯一的 `now`**（`const now = clock()`；调用点位于第 2/3 步之后，中间不得插入其他操作）；
+5. **使用该 `now` 检查 reservation 租约是否有效**：`reservation_expires_at >= now` 允许继续；`reservation_expires_at < now` 拒绝激活（边界为 `>=`，等于允许，不得改为严格大于）；
+6. **使用同一个 `now` 执行激活所需的 CAS 更新**（含协议要求写入的时间字段，现有为 `updated_at`，不新增字段）：`UPDATE ... SET state='active', owner_kind=?, owner_id=?, reservation_owner=NULL, reservation_expires_at=NULL, updated_at=? WHERE id=? AND state='staged' AND reservation_owner=? AND reservation_expires_at >= ?`（租约比较与 `updated_at` 均绑定第 4 步 `now`）；
+7. **在同一事务内完成提交**。
+
+**禁止事项（R8 明确）**：
+
+- 不得在取得写锁之前采样 `now`；
+- 不得在读取 ledger 之前采样 `now`；
+- 不得在非时间资格检查完成之前采样 `now`；
+- 不得在租约判断与 CAS 之间重新采样时钟；
+- 不得用多个不同时间值分别判断租约、记录激活时间或执行回收；
+- 不得在取得 `now` 之后插入网络访问、异步等待、外部 I/O 或其他不必要操作；
+- 激活与回收必须继续使用**同一时钟来源**和**相互一致的租约边界定义**（`>= now` 允许 vs `< now` 过期）。
+
+**线性化点（R8 统一定义）**：
+
+- **线性化点 = 持有 SQLite 写锁、完成所有非时间资格检查后，取得 `now` 的那个时刻**；
+- 线性化点采样时租约仍有效（`reservation_expires_at >= now`）→ 本次激活可以继续，即使 CAS 执行或事务提交前现实时间已越过租约到期时刻；
+- 线性化点采样时租约已过期（`reservation_expires_at < now`）→ 本次激活必须拒绝；
+- 由于写锁已持有，其他写事务不能在此期间改变该 ledger 记录的状态；因此租约判断与后续 CAS 使用的是同一事务内受保护的记录状态；
+- **不得**再将线性化点表述为「完成租约检查时」或「CAS 成功时」；统一采用上述采样时刻定义。
+
+**回收方同序（R8）**：`staged/abandoned → reclaiming` 同样以 `BEGIN IMMEDIATE` 写锁串行化，并严格按「取写锁 → 锁内读行 → 完成非时间资格与持久事实核查 → 采样唯一 `now` → 用该 `now` 判租约过期（`reservation_expires_at < now` 才允许回收）→ 同一 `now` 执行 CAS 并写入 `claimed_at` 等时间字段 → 提交」：
+
+`UPDATE ... SET state='reclaiming', destruction_origin='orphan', claimed_by=?, claimed_at=?, claim_generation=claim_generation+1, updated_at=? WHERE id=? AND state='staged' AND reservation_expires_at < ?`
+
+（`claimed_at`/`updated_at`/`<` 比较值均为本事务第 4 步采样的同一 `now`）。激活与回收竞争同一账本行，**只有一方成功**（写锁串行化保证）；同一时钟源、一致边界（同一 `now` 下 `>=` 与 `<` 互补）。
+
+**其余并发语义（沿用）**：
+
+- 回收方取得 reclaiming 并提交后，旧 owner 的激活 CAS 因 `state != 'staged'` 失败，**不能绕过 reclaiming 重新激活**；
+- 激活事务回滚 → staged 行与租约保持原状（可被合法 owner 再次激活，或到期后回收）；回收事务回滚 → 行保持原状态（可被合法 owner 激活或再次回收）；
+- 互斥不依赖时钟精度：等待锁期间若回收方先提交，激活 CAS 因状态不符失败。
+
+**时钟函数契约（R8 补充）**：
+
+- `clock()` 必须是**同步、确定性可测试**的时间来源（测试可注入受控推进时钟）；
+- 调用时**不得**执行网络访问、磁盘访问、异步操作或其他外部 I/O；
+- **一次激活事务只采样一次**，并将该值用于本次全部时间相关判断与写入（租约比较、`claimed_at`/`updated_at` 等）；
+- 不得通过缓存事务开始前的时间值规避锁后采样。
+
+**限制核对**：【代码事实】`withWrite` 回调在 `BEGIN IMMEDIATE` 成功后执行（[coordinator.ts L288-L296](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L288-L296)），且现有代码在写事务内已有 `Date.now()` 调用（[migrator.ts L94](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/migrations/migrator.ts#L94)），故「非时间检查后锁内采样一次」不违反现有事务约束，无需重设计线性化语义或事务协调器。
 
 **staged/abandoned 回收前置条件（全部满足才允许进入 reclaiming）**：
 
@@ -455,7 +495,7 @@ R3/R4 的回收方向保留：回收权必须先经 `staged/abandoned → reclai
 | 窗口 | 后果 | 恢复协议 |
 | :--- | :--- | :--- |
 | staged 提交后、内容事务前崩溃 | 密钥可能已注入 provider，无内容行 | **不按超龄销毁**：租约过期＋持久事实核查 → CAS 取 reclaiming → invalidate（幂等）→ CAS destroyed；核查不通过保留并暴露 |
-| owner 崩溃且未显式放弃 | staged 行带租约残留 | 同第一行；**owner 在 reclaiming 取得后恢复**：`staged → active` CAS 失败（状态已非 staged，线性化点 5/6），内容不写入，密钥由 reclaiming 流程安全处置（终态 `destruction_origin='orphan'`，保留原 `reservation_owner` 溯源） |
+| owner 崩溃且未显式放弃 | staged 行带租约残留 | 同第一行；**owner 在 reclaiming 取得后恢复**：`staged → active` CAS 失败（状态已非 staged，§5.3.3 严格顺序第 3 步非时间资格检查不通过），内容不写入，密钥由 reclaiming 流程安全处置（终态 `destruction_origin='orphan'`，保留原 `reservation_owner` 溯源） |
 | 内容事务回滚（含 COMMIT 失败） | staged→active 一并回滚，staged 行保留 | owner 失败处理路径显式 `staged → abandoned` → 回收；`invalidateInjected` 保留为尽力而为第一层，账本为可靠第二层 |
 | reclaiming worker 在 invalidate 前崩溃/失败 | 行停留 reclaiming | 新 claim（generation+1）续跑；旧 reclaim 写权作废（I-K6）；成功后 `reclaiming('orphan') → destroyed('orphan')`，保留原登记者溯源 |
 | reclaiming invalidate 成功、标 destroyed 前崩溃 | 密钥已失效，行停留 reclaiming | 重试 invalidate（I-K3 幂等，absent 非错误）→ CAS 本代标 destroyed；因 I-K1 不可重用，重试不会误伤新内容 |
@@ -464,9 +504,11 @@ R3/R4 的回收方向保留：回收权必须先经 `staged/abandoned → reclai
 | 旧 worker 暂停后恢复（逻辑"崩溃"） | 旧 worker 持过期 generation | 其一切销毁侧状态写入 CAS（`claim_generation = 本代`）失败被拒；不得覆盖新处理者状态（I-K6） |
 | 标 destroyed 失败 | attempt_count+1 | 重试收敛；长期失败按 §5.3.2/§5.3.9 暴露 |
 | forget 提交后、checkpoint/derived 后置步骤前崩溃 | 数据/epoch 已提交；aftercare 残留（§5.3.6） | 启动对账按 **D3 顺序**续跑 aftercare（§6.3）；与密钥销毁续跑互不阻塞 |
-| 激活等待写锁期间租约过期（R7） | 锁后采样看到 `reservation_expires_at < now` → 激活 CAS 被拒（0 行命中），staged 保留、内容未写入 | **不使用等待前的旧时间**；owner 失败处理路径显式 `abandoned` → 回收；owner 已死 → 启动对账经 reclaiming 回收；清理失败 `attempt_count+1`/告警（§5.3.9） |
-| 激活锁后采样检查时租约已过期/owner 失效（R7 线性化点） | 激活 CAS 被拒（0 行命中），staged 保留、内容未写入 | 同上 |
-| 激活锁后采样检查通过、提交前时钟经过过期点（R7 线性化点） | **不拒绝**：激活已在线性化点成立，正常提交（§5.3.3 第 5 点） | 无特殊恢复；若事务随后回滚见下一行 |
+| 激活等待写锁期间租约过期（R8 / T-R8-1） | 取得写锁并完成读取/非时间资格检查后采样，看到 `reservation_expires_at < now` → 激活 CAS 被拒（0 行命中），staged 保留、内容未写入 | **不使用等待前的旧时间**；owner 失败处理路径显式 `abandoned` → 回收；owner 已死 → 启动对账经 reclaiming 回收；清理失败 `attempt_count+1`/告警（§5.3.9） |
+| 取得写锁时租约有效、读取 ledger / 非时间资格检查期间租约过期（R8 / T-R8-2） | 非时间检查完成后采样，看到 `reservation_expires_at < now` → 激活 CAS 被拒（0 行命中），staged 保留、内容未写入 | **采样必须在读取与非时间资格检查之后**（不得提前缓存或预采样）；owner 失败路径同上 |
+| 取得写锁、读取与非时间检查完成后采样时租约已过期/owner 失效（R8 线性化点） | 激活 CAS 被拒（0 行命中），staged 保留、内容未写入 | 同上 |
+| 采样时租约有效、CAS/提交前现实时间越过到期点（R8 / T-R8-3） | **不拒绝**：线性化点采样时租约有效，激活成立并正常提交 | 无特殊恢复；若事务随后回滚见下一行 |
+| 采样时 `reservation_expires_at === now`（R8 / T-R8-4） | 按 `>=` 边界**允许**激活 | 边界不得改为严格大于；其余同上 |
 | 激活事务回滚 / 回收事务回滚（R6） | staged 行与租约（或 reclaiming 行）保持事务前状态 | 激活回滚 → staged 可被合法 owner 在租约内再次激活，或到期后经 reclaiming 回收；回收回滚 → staged/abandoned 保持原状，可再次回收或被激活 |
 | 数据库备份恢复回退账本 | 账本状态可能回到 destroy 前 | **K-A 已知限制**：生产级销毁状态必须外置于 D1 外部密钥状态并做恢复对账（§5.3.7、§11）；K-A 文档如实声明 |
 
@@ -477,7 +519,7 @@ R3/R4 的回收方向保留：回收权必须先经 `staged/abandoned → reclai
 | # | 路径 | 协议要点 |
 | :--- | :--- | :--- |
 | 1 | E5 编码器（submitter → 批量写） | 生成 pointer → 独立小事务写 staged（`reservation_owner`=批次 id，租约覆盖同步调用链最坏时延＋余量；【代码事实】登记与批量写在同一次 `submitProposal` 调用链内，无跨请求队列等待，无需中途续租）→ 注入/加密 → 批量写事务（内容行插入＋staged→active 含 owner 存活校验：租约有效，§5.3.3＋仅限本 owner＋内容表唯一索引校验）→ 提交。批量写失败/回滚 → staged 保留，owner 显式 abandoned → 回收 |
-| 2 | E3 `createNode`（payload 密钥） | 注入前 staged 登记（`reservation_owner`=操作上下文 id，租约覆盖同步请求最坏在途时间）；写事务内升级 active：写锁内校验 owner 与租约（`reservation_expires_at >= now`，线性化点见 §5.3.3）；校验账本无该 pointer 的 pending_destroy/destroyed/他者占用且两内容表无同 persona 同 pointer |
+| 2 | E3 `createNode`（payload 密钥） | 注入前 staged 登记（`reservation_owner`=操作上下文 id，租约覆盖同步请求最坏在途时间）；写事务内升级 active 按 §5.3.3 R8 严格顺序：取写锁 → 读行 → 非时间资格检查（含 owner 与占用校验）→ 采样唯一 `now` → `reservation_expires_at >= now` 判租约 → 同一 `now` 执行 CAS；校验账本无该 pointer 的 pending_destroy/destroyed/他者占用且两内容表无同 persona 同 pointer |
 | 3 | E3 `createFragment`（fragment 密钥） | 同 #2，`owner_kind='fragment'` |
 | 4 | `replaceNodeContent` 新 payload key | 新 key 走 staged→active（OD-4 强制新旧不同）；旧 key 更新同事务转 pending_destroy；新旧相同拒绝 |
 | 5 | `updateNode` 新 payload key | 同 #4（若涉及新 key）；复用旧 keyId 拒绝（§5b.1）；旧 key 清空/替换同事务转 pending_destroy |
@@ -568,7 +610,7 @@ R4 中"唯一索引 vs 跨 persona 审计"的矛盾就此消除：索引与审�
 
 #### 5.3.11 aftercare 完整租约与持久退避协议（R7 修订：锁后采样＋最后一步直接 DELETE）
 
-`memory_forget_aftercare` 的**全部写入口（无一例外）**均携带 generation CAS；**时间基准 `now` 在各自事务取得写锁之后采样**（R7，与 §5.3.3 同一规则：禁止使用等待写锁前的旧时间）；时间单位与全表 `now` 注入来源统一（实施时核对现有存储时间单位并全表一致，不混用秒/毫秒）；租约长度 `lease_duration`（候选 60s）、退避参数（`base` 候选 30s、`max` 候选 5min）、告警阈值（候选 `attempts >= 5`）均为配置常量，实施前经测试校准。
+`memory_forget_aftercare` 的**全部写入口（无一例外）**均携带 generation CAS；**时间基准 `now` 在各自事务取得写锁之后采样一次**（R8，与 §5.3.3 同一时钟源与一致租约边界：禁止使用等待写锁前取得的旧时间；aftercare 的领取/续租/失败释放为单条条件 UPDATE，不存在分步资格读取，采样在其执行前于锁内完成且只采样一次）；时间单位与全表 `now` 注入来源统一（实施时核对现有存储时间单位并全表一致，不混用秒/毫秒）；租约长度 `lease_duration`（候选 60s）、退避参数（`base` 候选 30s、`max` 候选 5min）、告警阈值（候选 `attempts >= 5`）均为配置常量，实施前经测试校准。
 
 **退避字段语义（R6 新增，持久化）**：
 
@@ -614,10 +656,10 @@ AND (next_attempt_at IS NULL OR next_attempt_at <= now)
 
 | 类型 | 内容 |
 | :--- | :--- |
-| Migration（候选 `0014`） | 账本表 ＋ `memory_forget_aftercare` ＋ 2 个内容表 partial unique index（编号待 OD-5(R7)/OD-1 批准） |
+| Migration（候选 `0014`） | 账本表 ＋ `memory_forget_aftercare` ＋ 2 个内容表 partial unique index（编号待 OD-5(R8)/OD-1 批准） |
 | Persistence | `expected-schema.ts`；新账本仓储（登记/状态转移/claim/扫描/补偿查询）；`memory-nodes.ts`/`memory-fragments.ts`/`memory-encode-batches.ts` 写入路径接入账本与唯一性校验 |
 | memory-graph | `key-provider` 保持；`memory-graph-service.ts` 的 create/replace 接入 staged/active/pending 协议（本批仅协议落地，全面接入在 R1-B2 逐路径完成并回归） |
-| 测试 | 账本状态机全转移（含 staged→abandoned、staged→reclaiming、CHECK 七状态负例＋owner/claim 成对约束负例）、**reclaiming 竞态核心测试**（staged→reclaiming 与 staged→active 原子互斥两种顺序；未取得 reclaiming 先 invalidate 被拒——时序铁律负例；owner 在 reclaiming 后恢复升级失败且内容未写入）、**staged→active 激活竞态七场景（R6 修订，阻断项 2）**：①owner 正常提交激活成功；②owner 终止后回收成功；③激活与回收同时发生仅一方成功；④**取得写锁后采样时 lease 有效→激活成功（即使提交前时钟经过过期点）**；④b **锁等待期间 lease 过期→锁后采样见过期→激活被拒（0 行命中；R7 反例：若误用等待前旧时间则会错误通过）**；④c 锁后采样时已过期→拒绝；⑤回收取得 reclaiming 后 owner 旧调用激活失败；⑥回收 worker 崩溃后恢复续跑；⑦owner 恢复后不能绕过 reclaiming 重新激活；另含 激活事务回滚→staged 可再次被合法 owner 激活或回收、回收事务回滚→staged 可被激活或再次回收、owner 存活判定（E5 同步链租约/E3 操作上下文租约）、并发 claim 与 `claim_generation` fencing（旧代写入被拒，覆盖 attempt/回退/完成/异常全部写入口）、staged 孤儿补偿（含失败注入/重启）、崩溃窗口矩阵（§5.3.3 每行，含 reclaiming、激活失败、激活回滚、回收回滚窗口）、**两类销毁来源终态（R6，阻断项 1）**：①内容密钥 `active → pending_destroy → destroying → destroyed('content')` 真实 SQLite DDL CHECK 通过；②孤儿密钥 `staged → reclaiming → destroyed('orphan')` 通过；③`abandoned → reclaiming → destroyed('orphan')` 通过；④销毁来源与 owner 字段不匹配的组合被 CHECK 拒绝（如 `destroyed` + `origin='orphan'` + owner 非空、`destroyed` + `origin='content'` + owner 为空、`reclaiming` + `origin='content'`）；⑤`destroyed` 行不能被重新激活或重新分配（账本无 `destroying/destroyed → active` 路径，唯一索引拒绝同 pointer 新 INSERT）；⑥终态溯源字段（origin/owner/reservation_owner）不能被旧 worker 清除或覆盖；⑦账本无 DELETE 清理入口；aftercare 持久标记与启动续跑（D3 顺序断言）＋**aftercare 退避与租约全入口（R6，阻断项 3）**：①首次任务立即可领取；②主动失败后同事务写入 attempts/last_error_code/last_failed_at/next_attempt_at 且保留 steps_pending；③退避未到期时运行期 worker 不能领取；④退避未到期时启动对账不能领取；⑤到期后可重新领取；⑥worker 崩溃后租约到期可以接管；⑦崩溃接管仍尊重 next_attempt_at；⑧旧 generation 不能修改 last_error_code/next_attempt_at/attempts 或清位删行；⑨连续失败达阈值后任务保留且告警（不静默删除）；⑩重启后 attempts/错误码/失败时间/退避时间/claim_generation 保持；⑪成功完成一步不被计为失败（attempts 与 next_attempt_at 不变）；**aftercare 最后一步完成与锁后采样（R7，阻断 R7-1/R7-2）**：①仍有剩余步骤→CAS 本代+claimed_by UPDATE 为非空剩余集合；②最后一步→同一事务直接 CAS DELETE 删行（无 UPDATE 空集合）；③真实 SQLite：尝试 UPDATE steps_pending 为空集合被 CHECK 拒绝；④旧 generation DELETE 0 行，不删除新 worker 任务；⑤最后一步完成与接管/重领取并发→写锁串行化仅一方成功、无重复删行；⑥DELETE 事务抛错回滚→任务行与 steps_pending 原样保留，重试成功；⑦领取/续租/失败释放的 `now` 为锁后采样（构造等待写锁期间越过租约/退避边界的场景，断言不基于旧时间误领取）；另含 A 类隔离闭环（失效失败→读取不返回旧内容→重建解除）、**跨 persona 同 pointer 隔离（R5，阻断项 3）**：persona A invalidate 后 B 同 pointer 正常解密、invalidateDomain 不越界、唯一索引/同表跨表占用、I-K1 防重用（pending/destroyed keyId 再分配被拒）、未登记 key_id 写入被拒、重复遗忘语义（§5.3.8）、账本/Provider 不一致 fail-closed、旧数据同 persona 重复审计与回填、金丝雀 |
+| 测试 | 账本状态机全转移（含 staged→abandoned、staged→reclaiming、CHECK 七状态负例＋owner/claim 成对约束负例）、**reclaiming 竞态核心测试**（staged→reclaiming 与 staged→active 原子互斥两种顺序；未取得 reclaiming 先 invalidate 被拒——时序铁律负例；owner 在 reclaiming 后恢复升级失败且内容未写入）、**staged→active 激活竞态与时间线性化（R8 修订，T-R8-1 至 T-R8-4 为必测验收项）**：①owner 正常提交激活成功；②owner 终止后回收成功；③激活与回收同时发生仅一方成功；**T-R8-1 等待写锁期间租约过期**：激活事务开始等待写锁时租约仍有效、等待期间租约过期，获锁后才完成读取/非时间检查再采样 `now` → **激活拒绝**（不得使用等待前旧时间激活）；**T-R8-2 读取 ledger / 非时间资格检查期间租约过期**：取得写锁时租约仍有效，测试时钟在读取 ledger 或完成非时间资格检查期间推进到租约过期之后，完成非时间资格检查后才采样 `now` → **激活拒绝**（该测试必须证明时钟采样发生在 ledger 读取和非时间资格检查之后，而非只验证最终返回值）；**T-R8-3 采样有效、CAS/提交前过期**：完成非时间资格检查后采样 `now` 时租约有效，随后在 CAS 或提交前推进测试时钟越过到期时刻 → **本次激活仍成功**（线性化点已在有效租约期间通过）；**T-R8-4 采样时恰好等于到期时间**：`reservation_expires_at === now` → 按现有 `>=` 边界**允许激活**（不得擅自改成严格大于）；④c 采样时已过期→拒绝；⑤回收取得 reclaiming 后 owner 旧调用激活失败；⑥回收 worker 崩溃后恢复续跑；⑦owner 恢复后不能绕过 reclaiming 重新激活；另含 激活事务回滚→staged 可再次被合法 owner 激活或回收、回收事务回滚→staged 可被激活或再次回收、owner 存活判定（E5 同步链租约/E3 操作上下文租约）、并发 claim 与 `claim_generation` fencing（旧代写入被拒，覆盖 attempt/回退/完成/异常全部写入口）、staged 孤儿补偿（含失败注入/重启）、崩溃窗口矩阵（§5.3.3 每行，含 reclaiming、激活失败、激活回滚、回收回滚窗口）、**两类销毁来源终态（R6，阻断项 1）**：①内容密钥 `active → pending_destroy → destroying → destroyed('content')` 真实 SQLite DDL CHECK 通过；②孤儿密钥 `staged → reclaiming → destroyed('orphan')` 通过；③`abandoned → reclaiming → destroyed('orphan')` 通过；④销毁来源与 owner 字段不匹配的组合被 CHECK 拒绝（如 `destroyed` + `origin='orphan'` + owner 非空、`destroyed` + `origin='content'` + owner 为空、`reclaiming` + `origin='content'`）；⑤`destroyed` 行不能被重新激活或重新分配（账本无 `destroying/destroyed → active` 路径，唯一索引拒绝同 pointer 新 INSERT）；⑥终态溯源字段（origin/owner/reservation_owner）不能被旧 worker 清除或覆盖；⑦账本无 DELETE 清理入口；aftercare 持久标记与启动续跑（D3 顺序断言）＋**aftercare 退避与租约全入口（R6，阻断项 3）**：①首次任务立即可领取；②主动失败后同事务写入 attempts/last_error_code/last_failed_at/next_attempt_at 且保留 steps_pending；③退避未到期时运行期 worker 不能领取；④退避未到期时启动对账不能领取；⑤到期后可重新领取；⑥worker 崩溃后租约到期可以接管；⑦崩溃接管仍尊重 next_attempt_at；⑧旧 generation 不能修改 last_error_code/next_attempt_at/attempts 或清位删行；⑨连续失败达阈值后任务保留且告警（不静默删除）；⑩重启后 attempts/错误码/失败时间/退避时间/claim_generation 保持；⑪成功完成一步不被计为失败（attempts 与 next_attempt_at 不变）；**aftercare 最后一步完成与锁后采样（R7，阻断 R7-1/R7-2）**：①仍有剩余步骤→CAS 本代+claimed_by UPDATE 为非空剩余集合；②最后一步→同一事务直接 CAS DELETE 删行（无 UPDATE 空集合）；③真实 SQLite：尝试 UPDATE steps_pending 为空集合被 CHECK 拒绝；④旧 generation DELETE 0 行，不删除新 worker 任务；⑤最后一步完成与接管/重领取并发→写锁串行化仅一方成功、无重复删行；⑥DELETE 事务抛错回滚→任务行与 steps_pending 原样保留，重试成功；⑦领取/续租/失败释放的 `now` 为锁后采样（构造等待写锁期间越过租约/退避边界的场景，断言不基于旧时间误领取）；另含 A 类隔离闭环（失效失败→读取不返回旧内容→重建解除）、**跨 persona 同 pointer 隔离（R5，阻断项 3）**：persona A invalidate 后 B 同 pointer 正常解密、invalidateDomain 不越界、唯一索引/同表跨表占用、I-K1 防重用（pending/destroyed keyId 再分配被拒）、未登记 key_id 写入被拒、重复遗忘语义（§5.3.8）、账本/Provider 不一致 fail-closed、旧数据同 persona 重复审计与回填、金丝雀 |
 | 验收关口 | **R1-B1 独立审查通过后，R1-B2 才可开工**（对应审查“审查关口”要求） |
 
 ---
@@ -738,32 +780,32 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 ### 7.2 并发与锁语义
 
 - 全部写事务 `BEGIN IMMEDIATE`（[coordinator.ts L273-L317](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/tx/coordinator.ts#L273-L317)）；禁嵌套；并发测试用独立连接/可控同步点证明真实写锁串行化。
-- **激活/回收线性化（R7）**：`staged → active` 与 `staged → reclaiming` 竞争同一账本行、同一写锁串行化；**`now` 在各自事务取得 `BEGIN IMMEDIATE` 写锁后于 `withWrite` 回调内采样**（R7：`withWrite` 先取锁再执行回调，时钟读取为内存操作），再于锁内完成资格与租约检查及 CAS；激活线性化点 = 写锁内完成检查的时刻（§5.3.3），检查后提交前时钟经过过期点不改变结果；**禁止使用等待写锁之前取得的旧时间判断租约有效性**；回收方先提交 reclaiming 后，旧 owner 激活 CAS 因 `state != 'staged'` 失败。
-- 事务内禁止 IO/模型调用（E5 约定）；账本登记为本地 SQLite 写，属允许范围；时间基准 `now` 在取得写锁后于事务内由注入时钟采样（内存读取，非 IO；§5.3.3 第 2/9 点）。
+- **激活/回收线性化（R8）**：`staged → active` 与 `staged → reclaiming` 竞争同一账本行、同一写锁串行化；严格顺序：**取 `BEGIN IMMEDIATE` 写锁 → 锁内读取账本 → 完成全部非时间资格检查 → 立即调用注入同步时钟采样唯一 `now` → 租约判断 → 同一 `now` 执行 CAS → 提交**（§5.3.3）；**线性化点 = 持写锁且完成全部非时间资格检查后取得 `now` 的时刻**（不是「完成租约检查时」也不是「CAS 成功时」）；采样时租约有效则 CAS/提交前现实时间越过到期点不改变结果，采样时已过期则拒绝（含等待写锁期间、读取/非时间检查期间过期）；**禁止使用等待写锁前、读取账本前或非时间资格检查完成前取得的旧时间**；回收方先提交 reclaiming 后，旧 owner 激活 CAS 因 `state != 'staged'` 失败。
+- 事务内禁止 IO/模型调用（E5 约定）；账本登记为本地 SQLite 写，属允许范围；时间基准 `now` 在取得写锁后、非时间资格检查完成后由注入同步时钟采样一次（内存读取，非 IO；采样后不得插入网络/异步等待/外部 IO；§5.3.3 严格顺序与时钟契约）。
 - 故障注入覆盖：事务 COMMIT 前（回滚）、COMMIT 后、invalidate 前/后、derived 前/后、checkpoint 前/后、启动对账中；激活事务回滚/回收事务回滚（R6）。
 
 ### 7.3 错误协议边界
 
 - 既有公开信封码（【代码事实】：`conflict` 409、`internal_error`、`unavailable`、`invalid_request`、`not_found`、`rate_limited` 等，[errors.ts](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/errors.ts#L17-L45)）；R1-A 拒绝复用 `conflict`；R1-B/B2/C 对外仅用既有码映射；内部错误码新增（如 key 所有权冲突、pending 不可重用拒绝）受 OD-12 约束：**可新增内部码，不得新增公开 API 错误码或信封字段**。
 
-### 7.4 R7 全局一致性复核清单（逐项可验证 SQL / 约束）
+### 7.4 R8 全局一致性复核清单（逐项可验证 SQL / 约束）
 
 | # | 复核项 | 可验证条件 / 结论 | 依据 |
 | :--- | :--- | :--- | :--- |
 | 1 | DDL CHECK 与七状态 owner 语义表一致 | 成对约束：`CHECK ((owner_kind IS NULL)=(owner_id IS NULL))`、`CHECK ((claimed_by IS NULL)=(claimed_at IS NULL))`；逐状态条件：`staged/abandoned`: `destruction_origin IS NULL ∧ owner NULL ∧ reservation_owner NOT NULL ∧ reservation_expires_at NOT NULL ∧ claim NULL`；`reclaiming`: `origin='orphan' ∧ owner NULL ∧ reservation_owner NOT NULL ∧ reservation_expires_at NULL ∧ claim NOT NULL`；`active`: `origin IS NULL ∧ owner NOT NULL ∧ reservation NULL ∧ claim NULL`；`pending_destroy`: `origin='content' ∧ owner NOT NULL ∧ reservation NULL ∧ claim NULL`；`destroying`: `origin='content' ∧ owner NOT NULL ∧ reservation NULL ∧ claim NOT NULL`；`destroyed`: `(origin='content' ∧ owner NOT NULL ∧ reservation NULL ∧ claim NULL) ∨ (origin='orphan' ∧ owner NULL ∧ reservation_owner NOT NULL ∧ reservation_expires_at NULL ∧ claim NULL)` ——与语义表逐字段一致 | §5.3.1 |
 | 2 | 两类 destroyed 路径都能合法完成 | content：`active → pending_destroy(origin='content', owner 保留) → destroying → destroyed(origin='content', owner 保留)` 每步行 CHECK 合法；orphan：`staged/abandoned → reclaiming(origin='orphan', owner NULL, reservation_owner 保留) → destroyed(origin='orphan', owner NULL, reservation_owner 保留)` 每步行 CHECK 合法；两条路径均不虚构 owner | §5.3.1/§5.3.2 |
 | 3 | 两类销毁来源均保留不可重用证据 | 可分配性判定 `SELECT 1 FROM memory_key_ledger WHERE persona_id=? AND domain=? AND key_pointer=?`——行存在（含 destroyed 两支）即不可分配；`ux_ledger_persona_pointer` 唯一索引拒绝同 pointer 新行；账本无 `DELETE`、禁止 `INSERT OR REPLACE`/UPSERT；destroyed 两支均保留 `destruction_origin` 溯源 | §5.3.1/§5.3.2 |
-| 4 | 所有状态转换都有合法入边、CAS 和恢复路径 | 转移 CAS 逐条：→active `WHERE state='staged' AND reservation_owner=? AND reservation_expires_at>=?`；→reclaiming `WHERE state='staged' AND reservation_expires_at<?` 或 `WHERE state='abandoned'`；reclaiming 重 claim `WHERE state='reclaiming' AND claimed_at<?-lease`；reclaiming→destroyed `WHERE state='reclaiming' AND claim_generation=? AND destruction_origin='orphan'`；active→pending_destroy `WHERE state='active' AND owner_id=?`；claim `WHERE state='pending_destroy' OR (state='destroying' AND claimed_at<?-lease)`；destroying→destroyed/→pending_destroy `WHERE state='destroying' AND claim_generation=?`；destroyed 无出边。入边：staged(INSERT)、abandoned(←staged)、reclaiming(←staged/abandoned/自)、active(←staged)、pending_destroy(←active/destroying)、destroying(←pending_destroy/自)、destroyed(←reclaiming/destroying)；上列出现 `?` 或 `<now>` 的比较值均为**本事务取得写锁后采样的 `now`**（R7） | §5.3.2 |
-| 5 | 激活与回收的线性化点唯一且一致（R7 时间采样） | 两者均在 `withWrite` 回调内执行：`BEGIN IMMEDIATE` 成功 → `const now = clock()`（**锁后采样**，内存读取非 IO）→ 读行校验 → CAS；互斥谓词：激活 `reservation_expires_at >= ?` 与回收 `reservation_expires_at < ?`，`?` 均为各自锁后采样值、同一时钟源，同一行不可能同时满足；等待锁期间过期的租约在锁后采样下必然 `< now` 被拒（不存在用等待前旧时间判断的路径）；回收提交后激活 CAS 因 `state!='staged'` 0 行命中 | §5.3.2/§5.3.3/§7.2 |
-| 6 | lease 过期、事务回滚和 worker 崩溃的处理没有矛盾 | 等待写锁期间过期 → 锁后采样 `reservation_expires_at < now` → CAS 0 行、staged 保留；锁后采样时有效 → 成功且提交前不重采样/不重读时钟；激活回滚 → staged 原状；回收回滚 → 原状；worker 崩溃 → 租约过期且满足 `next_attempt_at` 条件即可接管 | §5.3.3 窗口表/§5.3.11 |
+| 4 | 所有状态转换都有合法入边、CAS 和恢复路径 | 转移 CAS 逐条：→active `WHERE state='staged' AND reservation_owner=? AND reservation_expires_at>=?`；→reclaiming `WHERE state='staged' AND reservation_expires_at<?` 或 `WHERE state='abandoned'`；reclaiming 重 claim `WHERE state='reclaiming' AND claimed_at<?-lease`；reclaiming→destroyed `WHERE state='reclaiming' AND claim_generation=? AND destruction_origin='orphan'`；active→pending_destroy `WHERE state='active' AND owner_id=?`；claim `WHERE state='pending_destroy' OR (state='destroying' AND claimed_at<?-lease)`；destroying→destroyed/→pending_destroy `WHERE state='destroying' AND claim_generation=?`；destroyed 无出边。入边：staged(INSERT)、abandoned(←staged)、reclaiming(←staged/abandoned/自)、active(←staged)、pending_destroy(←active/destroying)、destroying(←pending_destroy/自)、destroyed(←reclaiming/destroying)；上列出现 `?` 或 `<now>` 的比较值均为**本事务取得写锁、完成锁内读取与非时间资格检查后采样的 `now`**（R8） | §5.3.2 |
+| 5 | 激活与回收的线性化点唯一且一致（R8 时间采样顺序） | 两者均在 `withWrite` 回调内执行严格顺序：`BEGIN IMMEDIATE` 成功 → **读行 → 完成全部非时间资格检查 → `const now = clock()`**（采样一次，内存读取非 IO）→ 租约判断 → 同一 `now` 执行 CAS（`updated_at`/`claimed_at` 同值）；**线性化点 = 该采样时刻**；互斥谓词：激活 `reservation_expires_at >= ?` 与回收 `reservation_expires_at < ?`，`?` 均为各自采样值、同一时钟源，同一行不可能同时满足；等待锁期间、读取/非时间检查期间过期的租约在采样时必然 `< now` 被拒（不存在采样早于读取/资格检查的路径）；回收提交后激活 CAS 因 `state!='staged'` 0 行命中 | §5.3.2/§5.3.3/§7.2 |
+| 6 | lease 过期、事务回滚和 worker 崩溃的处理没有矛盾 | 等待写锁期间过期 → 完成读取/非时间检查后采样 `reservation_expires_at < now` → CAS 0 行、staged 保留；读取/非时间检查期间过期 → 同被拒（T-R8-2）；采样时有效 → 成功且 CAS/提交前不重采样/不重读时钟（T-R8-3）；`=== now` → `>=` 允许（T-R8-4）；激活回滚 → staged 原状；回收回滚 → 原状；worker 崩溃 → 租约过期且满足 `next_attempt_at` 条件即可接管 | §5.3.3 窗口表/§5.3.11 |
 | 7 | aftercare claim、接管、续租、成功、失败释放均使用 generation CAS | 领取/接管：`WHERE (claimed_by IS NULL OR claimed_at<? - lease_duration) AND (next_attempt_at IS NULL OR next_attempt_at<=?)` + `claim_generation=claim_generation+1`；续租/清位/删行/失败释放：`WHERE claim_generation=? AND claimed_by=?`；attempt/错误/退避字段仅经失败释放同 CAS 写入 | §5.3.11 |
 | 8 | 退避状态跨重启保留 | `next_attempt_at`/`last_error_code`/`last_failed_at`/`attempts`/`claim_generation` 为持久列；启动对账不执行任何重置语句；领取谓词始终含 `(next_attempt_at IS NULL OR next_attempt_at <= ?)`；DDL `CHECK (claimed_by IS NULL OR next_attempt_at IS NULL)`、`CHECK (last_error_code IS NULL OR (attempts > 0 AND last_failed_at IS NOT NULL))` 兜底 | §5.3.1/§5.3.11/§6.3 |
 | 9 | 运行期与启动对账共用同一领取条件 | 统一谓词由同一仓储函数/单处 SQL 提供，运行期后处理与启动对账复用；不存在两套领取条件 | §5.3.11/§6.3 |
 | 10 | D3 顺序仍为 key invalidation → derived invalidation → WAL checkpoint | §6.2 映射与 §6.3 职责 3 同序：key → derived → checkpoint（checkpoint 在 derived 之后、事务外 TRUNCATE）；R6 未改动该顺序 | §6.2/§6.3 |
-| 11 | OD-1 至 OD-17 状态与 R6 修订一致 | §10.3 逐项：OD-5/OD-14/OD-16 更新为"R6 已关闭阻断、待独立复审"；OD-1–OD-4/OD-7/OD-15/OD-17 状态不变；OD-6/OD-8/OD-13 保持待审计/待验证；OD-9 仍需单独批准 | §10.3 |
+| 11 | OD-1 至 OD-17 状态与 R8 修订一致 | §10.3 逐项：OD-5/OD-14/OD-16 更新为「R8 已关闭 R7 复审阻断、待独立复审」（R7 修订结果见 §13.6，R8 见 §13.7）；OD-1–OD-4/OD-7/OD-15/OD-17 状态不变；OD-6/OD-8/OD-13 保持待审计/待验证；OD-9 仍需单独批准；OD-17 维持需批准 | §10.3/§13.6/§13.7 |
 | 12 | P3 冻结的生产级真实遗忘边界没有变化 | 账本/aftercare 声明为 K-A 非生产权威（§5.3.7）；D1 外部密钥状态/恢复对账/生产化范围未变（§11）；未修改 P3 或其他冻结文档 | §5.3.7/§11 |
 | 13 | aftercare 最后一步完成原子语义（R7） | 仍有剩余步骤：`UPDATE ... SET steps_pending=<非空剩余> WHERE persona_id=? AND erase_epoch=? AND claim_generation=? AND claimed_by=?`；最后一步：**同一事务直接** `DELETE FROM memory_forget_aftercare WHERE persona_id=? AND erase_epoch=? AND claim_generation=? AND claimed_by=?`，无空集合 UPDATE（DDL `CHECK (steps_pending IN ('derived','checkpoint','derived,checkpoint'))` 拒绝空值）；DELETE 0 行 = CAS 失败安全放弃；DELETE 事务抛错回滚后行与步骤位原样保留可重试；旧代 0 行命中 | §5.3.1/§5.3.11/§5.4 |
-| 14 | 全系统 `now` 采样点一致（R7） | 账本激活/回收（§5.3.2/§5.3.3）与 aftercare 领取/续租/失败释放（§5.3.11）的 `now` 均来自事务取得 `BEGIN IMMEDIATE` 写锁后 `withWrite` 回调内的 `clock()`；不存在使用等待锁前旧时间判断租约/退避的路径 | §5.3.3/§5.3.11/§7.2 |
+| 14 | 全系统 `now` 采样点一致（R8） | 账本激活/回收的 `now` 在取得 `BEGIN IMMEDIATE` 写锁、完成锁内读取与非时间资格检查后立即采样一次（§5.3.3 严格顺序第 4 步），租约判断与 CAS（含 `updated_at`/`claimed_at`）使用同一值；aftercare 领取/续租/失败释放的 `now` 在取得写锁后、执行条件 UPDATE 前采样一次（§5.3.11）；全部来自同一注入同步时钟源；不存在使用等待锁前、读取前或资格检查前旧时间的路径；不存在租约判断与 CAS 之间重新采样 | §5.3.3/§5.3.11/§7.2 |
 
 ---
 
@@ -813,6 +855,7 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 6. 完整 CI 证据：不得沿用历史失败运行 #51346433699 当作通过；每批提供对应提交全绿证据或如实报告；
 7. 文档事实同步（`P3-MEMORY-PLAN.md`、`SH-013-E7-PLAN.md`、相关 README）；冻结文本修订仅按 OD-9 批准执行；
 8. 单元通过 ≠ 生产级真实遗忘通过。
+9. **R8 时间线性化必测验收项（§5.3.3/§5.4）**：**T-R8-1** 等待写锁期间租约过期 → 获锁后采样 → 激活拒绝（不得用等待前旧时间）；**T-R8-2** 取得写锁时有效、读取 ledger / 完成非时间资格检查期间租约过期 → 完成非时间检查后采样 → 激活拒绝，且测试须证明采样发生在 ledger 读取与非时间检查之后（非仅断言返回值）；**T-R8-3** 完成非时间检查后采样有效、CAS/提交前现实时间越过到期时刻 → 激活仍成功；**T-R8-4** `reservation_expires_at === now` → 按 `>=` 边界允许激活（不得改为严格大于）。
 
 各批测试矩阵：R1-A §4.7（A-01–A-17）；R1-B1 §5.4；R1-B2 §5b.2；R1-C §6.5。
 
@@ -833,15 +876,15 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 
 - 0013 NULL fail-closed 的升级行为需文档说明；0014 迁移前重复审计，失败完整回滚；E3 契约破坏经 OD-4 批准并同步测试；账本仅存指针/元数据；K-A 重启丢钥不得作为生产级销毁证明；后处理失败时数据已提交、错误返回不回滚、清理可续跑；forward-only migration，不写回滚 SQL、不改已应用 migration。
 
-### 10.3 Owner Decision 清单（R7 按 R6 独立复审阻断项更新状态）
+### 10.3 Owner Decision 清单（R8 按 R7 独立审查意见更新状态）
 
-| 编号 | 事项 | 当前状态（R7） |
+| 编号 | 事项 | 当前状态（R8） |
 | :--- | :--- | :--- |
 | **OD-1** | R1-A：`accepted_epoch`＋0013＋NULL fail-closed | **原则批准（R3 复审意见）**：R1-A 仍须独立验收 |
 | **OD-2** | Event/forget 并发语义 | **原则批准（R3 复审意见）**：采用 admission 捕获 epoch＋提交事务内二次确认、不一致即拒绝（§4.3）；明确接受语义为“同代际跨越”，不再以 SQLite 语义默认线性化升级 |
 | **OD-3** | 密钥所有权粒度 A | **原则批准（R3 复审意见）**：最终依赖销毁协议（R1-B1/R4）闭合验收 |
 | **OD-4** | 收紧 E3 共享 pointer；替换必须新 key | **原则批准（R3 复审意见）**：最终依赖销毁协议闭合；同步旧数据审计与兼容契约修订 |
-| **OD-5** | 新增 cleanup 任务表 | **暂不批准（R3 复审）；R6 已关闭 R5 复审阻断**：R6 新增 `destruction_origin` 双销毁来源（`content`/`orphan`）使 `reclaiming → destroyed` 终态可达且不虚构 owner（§5.3.1/§5.3.2）、租约线性化语义（§5.3.3）、aftercare 持久退避字段（§5.3.1/§5.3.11）；终态记录 K-A 不清理（保留不可重用证据，清理归 D1，§5.3.1/§11）；**R7 已关闭 R6 复审阻断**：激活/回收 `now` 改为取得写锁后采样（§5.3.3）、aftercare 最后一步直接 CAS DELETE（§5.3.11）；待独立复审确认后随账本方案（`memory_key_ledger`＋`memory_forget_aftercare`＋I-K1–I-K8，§5.3）一并批准 |
+| **OD-5** | 新增 cleanup 任务表 | **暂不批准（R3 复审）；R6 已关闭 R5 复审阻断**：R6 新增 `destruction_origin` 双销毁来源（`content`/`orphan`）使 `reclaiming → destroyed` 终态可达且不虚构 owner（§5.3.1/§5.3.2）、租约线性化语义（§5.3.3）、aftercare 持久退避字段（§5.3.1/§5.3.11）；终态记录 K-A 不清理（保留不可重用证据，清理归 D1，§5.3.1/§11）；**R7 已关闭 R6 复审阻断**：激活/回收 `now` 改为取得写锁后采样（§5.3.3）、aftercare 最后一步直接 CAS DELETE（§5.3.11）；**R8 已关闭 R7 审查意见**：采样顺序统一为「取锁 → 读行 → 非时间资格检查 → 采样唯一 `now` → 租约判断 → CAS」（§5.3.3）、§7.4 第 11 项同步更新（§7.4）；待独立复审确认后随账本方案（`memory_key_ledger`＋`memory_forget_aftercare`＋I-K1–I-K8，§5.3）一并批准 |
 | **OD-6** | `updateNode`/`deleteNode` 生命周期 | **保持待审计（R3 复审意见）**：统一生命周期；`deleteNode` 遇 fragments **拒绝**；`updateNode` 必须先完成 contentEpoch/缓存一致性审计（§5b.3），不提前改变 E3 语义 |
 | **OD-7** | R1-C 独立尝试与失败汇总 | **原则批准（R3 复审意见）**：D3 既定顺序（key→derived→checkpoint）＋既有错误协议（§6.2 映射表）；**启动恢复流程必须遵守相同 D3 顺序**（R4 §6.2/§6.3 已统一） |
 | **OD-8** | daemon 派生索引失效 | **保持待验证（R3 复审意见）**：先审计真实读取路径（§6.4、§5b.3），再决定实际 invalidator 接入方式 |
@@ -850,9 +893,9 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | **OD-11** | 批次验收流程 | **可批准**：A/B1/B2/C 分批、分提交、分审查、分验收；安全相关 CI 不允许跳过 |
 | **OD-12** | 内部错误码 | **可批准**：可新增内部错误码；不得新增公开 API 错误码或错误信封字段 |
 | **OD-13（新增）** | `updateNode` contentEpoch 与缓存一致性（若 §5b.3 审计发现不一致） | **保持待审计（R3 复审意见）**：是否 bump contentEpoch 或改造缓存键待审计后裁决；不提前改变 E3 R1 语义 |
-| **OD-14（R7 更新）** | staged reservation：身份/租约/存活判定＋`reclaiming` 独占回收权＋激活锁内线性化＋锁后时间采样（I-K5） | **暂不批准（R3 复审）；R7 已关闭 R6 复审阻断**：R7 修正时间采样——`now` 在取得 `BEGIN IMMEDIATE` 写锁之后于事务内采样（禁止使用等待锁前旧时间），再在同一事务完成 owner 资格、租约检查与 CAS；采样点与线性化点关系明确（采样→检查→CAS 同持锁；线性化点=锁内检查时刻）；激活与回收使用同一规则同一时钟源；补充等待写锁期间租约过期的并发测试（§5.3.2/§5.3.3/§5.4/§7.2/§7.4）；待独立复审 |
+| **OD-14（R8 更新）** | staged reservation：身份/租约/存活判定＋`reclaiming` 独占回收权＋激活锁内线性化＋严格顺序时间采样（I-K5） | **暂不批准（R3 复审）；R8 已关闭 R7 审查意见**：严格顺序「取写锁 → 锁内读 ledger → 完成全部非时间资格检查 → 立即采样唯一 `now` → 用该 `now` 判租约（`>=` 允许/`<` 拒绝）→ 同一 `now` 执行 CAS → 同事务提交」；**线性化点 = 持写锁且完成非时间检查后取得 `now` 的时刻**（不再写成检查完成时/CAS 成功时）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步；时钟契约与 T-R8-1–T-R8-4 验收测试入计划（§5.3.2/§5.3.3/§5.4/§7.2/§7.4/§9）；待独立复审 |
 | **OD-15（R4 修订）** | 销毁租约 fencing：`claim_generation` 单调递增＋销毁侧全部状态写入 CAS（I-K6） | **原则批准（R3 复审意见）**：claim_generation 方案保留；R4 补齐全状态写入口覆盖证明（attempt/错误/回退/完成/异常全带本代 CAS）与 abandoned/staged 回收路径区分（§5.3.2） |
-| **OD-16（R7 更新）** | `memory_forget_aftercare` 完整租约与持久退避协议＋最后一步原子 DELETE＋锁后采样＋A 类隔离闭环（I-K7）＋D3 顺序统一 | **暂不批准（R3 复审）；R7 已关闭 R6 复审阻断**：R7 明确最后一步完成语义——仍有步骤→本代+claimed_by CAS 更新为非空剩余集合；最后一步→同一事务直接 CAS DELETE 删行（禁止先 UPDATE 空集合再 DELETE，DDL CHECK 拒绝空值）；删除失败安全重试、旧代 0 行命中；领取/续租/失败释放 `now` 均为锁后采样；补真实 SQLite CHECK 与最后一步并发完成测试（§5.3.1/§5.3.11/§6.3/§5.4/§7.4）；待独立复审 |
+| **OD-16（R8 更新）** | `memory_forget_aftercare` 完整租约与持久退避协议＋最后一步原子 DELETE＋锁后采样＋A 类隔离闭环（I-K7）＋D3 顺序统一 | **暂不批准（R3 复审）；R8 已关闭 R7 审查意见**：R7 的最后一步直接 CAS DELETE 协议保持原样未改；R8 仅同步 aftercare 的 `now` 采样口径为「取得写锁后、执行条件 UPDATE 前采样一次」（与 §5.3.3 同一时钟源/一致边界；§5.3.11/§7.4 第 7/8/14 项）；待独立复审 |
 | **OD-17（新增，R5）** | KeyProvider keyPointer 命名空间：**Persona 隔离（方案 B）**；唯一索引维持 `(persona_id, domain, key_pointer)`；迁移审计删除"跨 persona 即共享"口径 | **需批准**：【代码事实】provider 复合键三元组＋`memory_key_scope_mismatch`＋invalidate/invalidateDomain persona 前缀作用域（§5.3.10）；附跨 persona 隔离测试证明要求；批准后方可按 §8.2 审计口径执行 |
 
 ### 10.4 P3 §4.3 与 E3 契约的正式修订方案（响应审查意见 10，【设计建议】，需 OD-9 批准后随实施批次提交）
@@ -885,10 +928,10 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 - CI #51346433699 Studio E2E 失败根因未调查，R1 批次需独立复跑证据；
 - 所有测试矩阵/并发/故障注入场景均为计划设计，尚未新增或运行；
 - 租约与阈值参数（staged 租约时长、续期间隔、保守核查窗口、claim 租约阈值、aftercare `lease_duration`/退避 `base`/`max`、告警阈值）为计划值，实施前需经测试校准（§5.3.3/§5.3.9/§5.3.11）；
-- 时间单位与时钟来源：`now` 由统一注入提供，`claimed_at`/`next_attempt_at`/`last_failed_at` 与账本时间列同单位（实施时核对现有存储约定，全表一致、不混用秒/毫秒）；**`now` 在事务取得 `BEGIN IMMEDIATE` 写锁之后于 `withWrite` 回调内采样**（内存时钟读取非 IO；§5.3.3 第 2/9/10 点），不使用等待锁前旧时间；
+- 时间单位与时钟来源：`now` 由统一注入提供，`claimed_at`/`next_attempt_at`/`last_failed_at` 与账本时间列同单位（实施时核对现有存储约定，全表一致、不混用秒/毫秒）；**`now` 在事务取得 `BEGIN IMMEDIATE` 写锁、完成锁内读取与非时间资格检查后立即采样一次**（同步确定性注入时钟，内存读取非 IO；§5.3.3 严格顺序第 4 步与时钟函数契约），不使用等待锁前/读取前/非时间检查前的旧时间；
 - `memory_forget_aftercare` 的粒度（persona×erase_epoch 单行、步骤位字符串）与清理语义需 OD-16 批准；
 - 回填规则假定 0012 库内容表 `key_id` 均为主观域 fragment/payload 指针；跨域或异常 key_id 归入"无法归属"类，由 Owner 逐案处置（§8.2）；
-- 本任务（R7 修订）仅修改本计划文档；不改源码、Migration、Schema、测试、配置或其他文档；按版本管理规则在 `feature/sh013-e7-memory-dynamics` 对本文件创建普通 commit；不 push、不建 PR、不 merge、不开始 R1-A/B1/B2/C 实施。
+- 本任务（R8 修订）仅修改本计划文档；不改源码、Migration、Schema、测试、配置或其他文档；按版本管理规则在 `feature/sh013-e7-memory-dynamics` 对本文件创建普通 commit；不 push、不建 PR、不 merge、不开始 R1-A/B1/B2/C 实施。
 
 ---
 
@@ -964,3 +1007,11 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | R7-2：aftercare 最后一步完成（`steps_pending` CHECK 不允许空值） | §5.3.1（`steps_pending` CHECK 注释明确：最后一步直接 CAS DELETE，不存在 UPDATE 空集合路径）、§5.3.11 写入口表（拆为「清除步骤位（仍有剩余步骤）→ CAS 更新非空剩余集合」与「最后一步完成→同一事务直接 `DELETE ... WHERE claim_generation=<本代> AND claimed_by=<自身>`」；DELETE 0 行=CAS 失败安全放弃；抛错回滚后原样保留可重试；旧代不能删新 worker 任务）＋新增「最后一步完成的原子语义」4 点、§6.3 职责 3 与 aftercare 条目、§5.4（新增最后一步 6 项测试：非空剩余更新/直接 CAS DELETE/真实 SQLite CHECK 拒绝空集合/旧代 0 行/并发仅一方成功/DELETE 回滚可重试）、§7.4（新增第 13 项最后一步 CAS DELETE 验证） |
 | 全局一致性复核 | §7.4 扩展为 14 项（新增 13 最后一步完成、14 全局 `now` 采样一致），第 4/5/6 项按 R7 更新；D3 顺序未变；P3 冻结边界未触碰 |
 | OD 状态更新 | §10.3（标题/表头更新为 R7；OD-5/OD-14/OD-16 更新为「R7 已关闭 R6 复审阻断、待独立复审」；其余 OD 状态不变） |
+
+### 13.7 R7 → R8（本次修订，响应 R7 独立审查意见）
+
+| 审查意见 | R8 落实位置 |
+| :--- | :--- |
+| 修改一：彻底统一 staged 激活的时间采样与线性化语义 | §5.3.3（重写「激活线性化点与并发语义（R8 修订：唯一严格顺序＋线性化点=采样时刻）」：严格顺序 1–7「取写锁 → 锁内读 ledger → 完成全部非时间资格检查 → 立即采样唯一 `now` → 用该 `now` 判租约 `>= now` 允许/`< now` 拒绝 → 同一 `now` 执行 CAS（含 `updated_at`）→ 同事务提交」；禁止事项 7 条（锁前/读前/非时间检查前采样、租约判断与 CAS 间重新采样、多时间值混用、采样后插入网络/异步/外部 IO/不必要操作）；线性化点统一定义=持写锁且完成全部非时间资格检查后取得 `now` 的时刻（不再写成检查完成时/CAS 成功时）；回收方同序；时钟函数契约 4 条）、§5.3.2（→active/→reclaiming 条件改为 R8 严格顺序）、§5.3.3 窗口表（新增/更新 T-R8-1–T-R8-4 对应行）、§5.3.4 路径 #2、§5.3.11（同步 `now` 采样口径）、§5.2 I-K5（R7/R8 补充）、§5.4（新增 T-R8-1–T-R8-4 必测验收项并标注测试证明要求）、§7.2（线性化条目重写）、§7.4（第 4/5/6/14 项按 R8 更新）、§9 第 9 条、§12 时钟假设更新 |
+| 修改二：§7.4 第 11 项 R6 陈旧表述 | §7.4 第 11 项（更新为「OD-1 至 OD-17 状态与 R8 修订一致」，引用 R7 修订结果 §13.6 与 R8 §13.7，OD-5/OD-14/OD-16 描述与 §10.3 R8 记录一致）；§13.5 等 R6 历史章节原样保留未改写 |
+| OD 状态更新 | §10.3（标题/表头更新为 R8；OD-5/OD-14/OD-16 更新为「R8 已关闭 R7 审查意见、待独立复审」；其余 OD 状态不变；aftercare 最后一步直接 CAS DELETE 协议保持原样未改） |
