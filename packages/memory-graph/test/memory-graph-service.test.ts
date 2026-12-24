@@ -21,6 +21,7 @@ import {
   KEY_1,
   KEY_2,
   KEY_3,
+  KEY_4,
   KEY_B1,
   NODE_1,
   NODE_2,
@@ -155,9 +156,17 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
   it('uses a fresh random nonce so identical plaintext yields different ciphertext', () => {
     const text = 'same plaintext twice';
     fx.service.createNode(baseNodeInput({ id: NODE_1, payload: { text, keyPointer: KEY_1 } }));
-    fx.service.createNode(baseNodeInput({ id: NODE_2, payload: { text, keyPointer: KEY_1 } }));
+    // The same pointer key bytes under PERSONA_B is an isolated namespace (OD-17);
+    // identical plaintext still yields a fresh nonce/ciphertext.
+    fx.service.createNode(
+      baseNodeInput({
+        id: NODE_2,
+        personaId: PERSONA_B,
+        payload: { text, keyPointer: KEY_1 },
+      }),
+    );
     const row1 = fx.repos.memoryNodes.getById(PERSONA_A, NODE_1);
-    const row2 = fx.repos.memoryNodes.getById(PERSONA_A, NODE_2);
+    const row2 = fx.repos.memoryNodes.getById(PERSONA_B, NODE_2);
     expect(row1?.payloadEnc).not.toBeNull();
     expect(row2?.payloadEnc).not.toBeNull();
     const blob1 = Buffer.from(row1?.payloadEnc ?? new Uint8Array());
@@ -165,7 +174,7 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
     expect(blob1.equals(blob2)).toBe(false);
     expect(blob1.subarray(1, 13).equals(blob2.subarray(1, 13))).toBe(false);
     expect(takePayload(fx.service.getNode(PERSONA_A, NODE_1))).toBe(text);
-    expect(takePayload(fx.service.getNode(PERSONA_A, NODE_2))).toBe(text);
+    expect(takePayload(fx.service.getNode(PERSONA_B, NODE_2))).toBe(text);
   });
 
   it('supports nodes without payload and empty-string plaintext', () => {
@@ -220,7 +229,7 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
       personaId: PERSONA_A,
       id: NODE_1,
       expectedStateVersion: 0 as StateVersion,
-      changes: { payload: { text: 'stale write', keyPointer: KEY_1 } },
+      changes: { payload: { text: 'stale write', keyPointer: KEY_4 } },
     });
     expect(stale).toBeNull();
     expect(takePayload(fx.service.getNode(PERSONA_A, NODE_1))).toBe('second version');
@@ -382,7 +391,7 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
       personaId: PERSONA_A,
       nodeId: NODE_1,
       ordinal: 1,
-      content: { text: '', keyPointer: KEY_2 },
+      content: { text: '', keyPointer: KEY_3 },
     });
     fx.service.createFragment({
       id: FRAG_3,
@@ -419,7 +428,7 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
         personaId: PERSONA_A,
         nodeId: NODE_1,
         ordinal: 0,
-        content: { text: 'dup', keyPointer: KEY_2 },
+        content: { text: 'dup', keyPointer: KEY_4 },
       }),
     );
     expect(duplicate.code).toBe('memory_invalid_argument');
@@ -568,7 +577,7 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
       baseNodeInput({
         id: NODE_3,
         personaId: PERSONA_A,
-        payload: { text: canaryB2, keyPointer: KEY_1 },
+        payload: { text: canaryB2, keyPointer: KEY_2 },
       }),
     );
     const rowB = fx.repos.memoryNodes.getById(PERSONA_B, NODE_2);

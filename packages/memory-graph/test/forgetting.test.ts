@@ -11,6 +11,7 @@ import {
   KEY_1,
   KEY_2,
   KEY_3,
+  KEY_4,
   KEY_B1,
   NODE_1,
   NODE_2,
@@ -111,7 +112,7 @@ describe('fragment-level forgetting primitives', () => {
       personaId: PERSONA_B,
       nodeId: NODE_3,
       ordinal: 0,
-      content: { text: 'b-fragment', keyPointer: KEY_1 },
+      content: { text: 'b-fragment', keyPointer: KEY_B1 },
     });
 
     const result = fx.service.forgetFragment(PERSONA_A, fragB);
@@ -167,7 +168,7 @@ describe('fragment-level forgetting primitives', () => {
       personaId: PERSONA_A,
       nodeId: NODE_2,
       ordinal: 0,
-      content: { text: 'other-node', keyPointer: KEY_3 },
+      content: { text: 'other-node', keyPointer: KEY_4 },
     });
 
     const result = fx.service.forgetNodeFragments(PERSONA_A, NODE_1);
@@ -200,19 +201,29 @@ describe('fragment-level forgetting primitives', () => {
     });
   });
 
-  it('forgetNodeFragments dedupes a key pointer shared by multiple fragments', () => {
+  it('rejects reusing a key pointer for a second fragment (ledger ownership)', () => {
     fx.service.createNode(baseNodeInput({ id: NODE_1 }));
-    for (const [index, fragmentId] of [FRAG_1, FRAG_2].entries()) {
-      fx.service.createFragment({
-        id: fragmentId,
-        personaId: PERSONA_A,
-        nodeId: NODE_1,
-        ordinal: index,
-        content: { text: `shared-${String(index)}`, keyPointer: KEY_1 },
-      });
-    }
+    fx.service.createFragment({
+      id: FRAG_1,
+      personaId: PERSONA_A,
+      nodeId: NODE_1,
+      ordinal: 0,
+      content: { text: 'first', keyPointer: KEY_1 },
+    });
+    expect(
+      errorOf(() =>
+        fx.service.createFragment({
+          id: FRAG_2,
+          personaId: PERSONA_A,
+          nodeId: NODE_1,
+          ordinal: 1,
+          content: { text: 'second', keyPointer: KEY_1 },
+        }),
+      ).code,
+    ).toBe('memory_key_already_owned');
+    expect(fx.service.getFragment(PERSONA_A, FRAG_1)?.text?.take()).toBe('first');
     const result = fx.service.forgetNodeFragments(PERSONA_A, NODE_1);
-    expect(result.deletedFragments).toBe(2);
+    expect(result.deletedFragments).toBe(1);
     expect(result.invalidatedKeyPointers).toEqual([KEY_1]);
   });
 

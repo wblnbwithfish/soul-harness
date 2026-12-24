@@ -16,6 +16,7 @@ import {
   FRAG_3,
   KEY_1,
   KEY_2,
+  KEY_3,
   NODE_1,
   NODE_2,
   PERSONA_A,
@@ -49,7 +50,7 @@ beforeEach(() => {
     personaId: PERSONA_A,
     nodeId: NODE_2,
     ordinal: 0,
-    content: { text: 'delta Epsilon', keyPointer: KEY_1 },
+    content: { text: 'delta Epsilon', keyPointer: KEY_3 },
   });
 });
 
@@ -203,6 +204,8 @@ describe('temporary lexical index session (Plan A)', () => {
     const versions = withRead(fx.store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     ) as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(versions.map((row) => row.version)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    ]);
   });
 });

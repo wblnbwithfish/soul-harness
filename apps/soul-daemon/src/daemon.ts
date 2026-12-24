@@ -491,7 +491,23 @@ export class SoulDaemon {
 
       // 7/8. migrations + schema verification
       this.#enter('MIGRATING');
-      const migration = migrate(store);
+      const migration = migrate(store, {
+        // B1 pre-0014 audit: legacy key pointers must exist in the configured
+        // (persona-isolated) KeyProvider before any migration runs.
+        legacyKeyProbe: (personaId, keyPointer) => {
+          try {
+            const key = this.#keyProvider.resolveKey({
+              personaId: personaId as never,
+              domain: 'subjective',
+              keyPointer: keyPointer as never,
+            });
+            key.fill(0);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      });
       verifySchema(store);
       this.#logger.info('step_ok', {
         step: 'migrations',

@@ -22,7 +22,7 @@
  * No plaintext is logged, returned in errors, or placed in task payloads.
  */
 
-import { randomBytes as cryptoRandomBytes } from 'node:crypto';
+import { randomBytes as cryptoRandomBytes, randomUUID } from 'node:crypto';
 
 import {
   MEMORY_KIND_SEEDS,
@@ -259,8 +259,12 @@ function checkStructureAndBudgets(proposal: MemoryEncodeProposal): void {
 
 export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEncodeSubmitter {
   assertOptions(options);
-  const repos: Repositories = createRepositories(options.store);
   const clock = options.now ?? Date.now;
+  const repos: Repositories = createRepositories(
+    options.store,
+    {},
+    { now: () => readClock(clock) },
+  );
   const keyRandomBytes = options.keyRandomBytes ?? cryptoRandomBytes;
   const timers = options.waitTimers ?? defaultTimers();
   const kinds = options.registry?.kinds ?? MEMORY_KIND_SEEDS;
@@ -382,6 +386,8 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
     proposal: MemoryEncodeProposal,
     now: number,
     contentEpoch: ContentEpoch,
+    reservationOwner: string,
+    staged: KeyPointer[],
   ): {
     readonly nodes: readonly InsertMemoryNodeInput[];
     readonly fragments: readonly InsertMemoryFragmentInput[];
@@ -441,6 +447,13 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
         }
         const key = Buffer.from(produced);
         try {
+          // I-K2: the staged reservation exists before key injection/encryption.
+          repos.memoryKeyLedger.stage({
+            personaId: proposal.personaId,
+            keyPointer,
+            reservationOwner,
+          });
+          staged.push(keyPointer);
           options.keyProvider.injectKey({
             personaId: proposal.personaId,
             domain: 'subjective',
@@ -462,6 +475,7 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
             ordinal: 0,
             contentEnc,
             keyId: keyPointer,
+            keyReservationOwner: reservationOwner,
           });
         } finally {
           key.fill(0);
@@ -518,6 +532,24 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
     }
 
     return { nodes, fragments, edges, injected };
+  }
+
+  function abandonStaged(
+    personaId: PersonaId,
+    staged: readonly KeyPointer[],
+    reservationOwner: string,
+  ): void {
+    for (const keyPointer of staged) {
+      try {
+        repos.memoryKeyLedger.abandon({
+          personaId,
+          keyPointer,
+          reservationOwner,
+        });
+      } catch {
+        // Best-effort release; staged rows remain reclaimable after lease expiry.
+      }
+    }
   }
 
   function invalidateInjected(
@@ -577,6 +609,8 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
     let personaId: PersonaId | null = null;
     let sourceEventId: EventId | null = null;
     let injected: readonly { readonly keyPointer: KeyPointer }[] = [];
+    let staged: KeyPointer[] = [];
+    let reservationOwner: string | null = null;
 
     try {
       const proposal = validateMemoryEncodeProposal(input.proposal);
@@ -633,7 +667,9 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
         };
       }
 
-      const built = buildAndEncrypt(proposal, now, guard.contentEpoch);
+      const owner = `e5:${randomUUID()}`;
+      reservationOwner = owner;
+      const built = buildAndEncrypt(proposal, now, guard.contentEpoch, owner, staged);
       injected = built.injected;
 
       const written = repos.memoryEncodes.write({
@@ -649,10 +685,14 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
       });
 
       if (written.status === 'stale') {
+        abandonStaged(proposal.personaId, staged, owner);
+        staged = [];
         invalidateInjected(proposal.personaId, injected);
         throw new MemorySubmitError('memory_proposal_stale');
       }
       if (written.status === 'duplicate') {
+        abandonStaged(proposal.personaId, staged, owner);
+        staged = [];
         invalidateInjected(proposal.personaId, injected);
         settleWaiters(proposal.personaId, proposal.sourceEventId, 'settled');
         return {
@@ -685,6 +725,9 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
         fragmentIds: written.fragmentIds,
       };
     } catch (error) {
+      if (staged.length > 0 && personaId !== null && reservationOwner !== null) {
+        abandonStaged(personaId, staged, reservationOwner);
+      }
       if (injected.length > 0 && personaId !== null) {
         invalidateInjected(personaId, injected);
       }

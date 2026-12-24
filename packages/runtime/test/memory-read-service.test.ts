@@ -48,6 +48,7 @@ const EDGE_1 = `edg_${BODY}E001` as MemoryEdgeId;
 const EDGE_2 = `edg_${BODY}E002` as MemoryEdgeId;
 const KEY_1 = 'subjective:key-00000001';
 const KEY_2 = 'subjective:key-00000002';
+const KEY_3 = 'subjective:key-00000003';
 const CANARY_1 = 'CANARYREADSERVICEONE';
 const CANARY_2 = 'CANARYREADSERVICETWO';
 const CANARY_3 = 'CANARYREADSERVICETHREE';
@@ -97,6 +98,7 @@ function createFixture(options: { maxResponseBytes?: number } = {}): Fixture {
   const keyProvider = createMemoryKeyProvider([
     { personaId: PERSONA, domain: 'subjective', keyPointer: KEY_1, key: randomBytes(32) },
     { personaId: PERSONA, domain: 'subjective', keyPointer: KEY_2, key: randomBytes(32) },
+    { personaId: PERSONA, domain: 'subjective', keyPointer: KEY_3, key: randomBytes(32) },
     { personaId: OTHER_PERSONA, domain: 'subjective', keyPointer: KEY_1, key: randomBytes(32) },
   ]);
   const service = createMemoryGraphService({ store, keyProvider, now: () => now });
@@ -132,7 +134,7 @@ function createFixture(options: { maxResponseBytes?: number } = {}): Fixture {
     personaId: PERSONA,
     nodeId: NODE_3,
     ordinal: 0,
-    content: { text: `gamma ${CANARY_3}`, keyPointer: KEY_1 },
+    content: { text: `gamma ${CANARY_3}`, keyPointer: KEY_3 },
   });
   service.createEdge({
     id: EDGE_1,
@@ -569,11 +571,13 @@ describe('SH-013 E6 runtime read service', () => {
       boundPersonaId: PERSONA,
     });
     expect(validateResponse(response)).toBe(true);
-    // NODE_1 and NODE_3 use KEY_1 (invalidated); only FRAG_2 with KEY_2 decrypts.
-    expect(response.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([FRAG_2]);
+    // FRAG_1 uses KEY_1 (invalidated); FRAG_2/FRAG_3 (KEY_2/KEY_3) still decrypt.
+    expect(response.activeSet.fragments.map((fragment) => fragment.fragmentId)).toEqual([
+      FRAG_2,
+      FRAG_3,
+    ]);
     expect(response.activeSet.nodes.map((node) => node.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
     expect(JSON.stringify(response)).not.toContain(CANARY_1);
-    expect(JSON.stringify(response)).not.toContain(CANARY_3);
     const skipped = fx.logs.filter((entry) => entry.event === 'memory_read_fragment_skipped');
     expect(skipped.length).toBeGreaterThan(0);
     expect(JSON.stringify(fx.logs)).not.toContain(CANARY_2);

@@ -36,6 +36,9 @@ export const PERSONA_B = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABD' as PersonaId;
 export const KEY_1 = 'subjective:key-00000001';
 export const KEY_2 = 'subjective:key-00000002';
 export const KEY_3 = 'subjective:key-00000003';
+export const KEY_4 = 'subjective:key-00000004';
+export const KEY_5 = 'subjective:key-00000005';
+export const KEY_6 = 'subjective:key-00000006';
 export const KEY_B1 = 'subjective:key-00000011';
 export const FACTUAL_KEY = 'factual:key-00000001';
 
@@ -85,6 +88,9 @@ export interface Fixture {
     readonly keyCommon: Uint8Array;
     readonly keyA2: Uint8Array;
     readonly keyA3: Uint8Array;
+    readonly keyA4: Uint8Array;
+    readonly keyA5: Uint8Array;
+    readonly keyA6: Uint8Array;
     readonly keyB1: Uint8Array;
   };
   readonly setNow: (value: number) => void;
@@ -122,12 +128,18 @@ export function createFixture(): Fixture {
   const keyCommon = randomBytes(32);
   const keyA2 = randomBytes(32);
   const keyA3 = randomBytes(32);
+  const keyA4 = randomBytes(32);
+  const keyA5 = randomBytes(32);
+  const keyA6 = randomBytes(32);
   const keyB1 = randomBytes(32);
 
   const seeds: KeySeed[] = [
     { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_1, key: keyCommon },
     { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_2, key: keyA2 },
     { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_3, key: keyA3 },
+    { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_4, key: keyA4 },
+    { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_5, key: keyA5 },
+    { personaId: PERSONA_A, domain: 'subjective', keyPointer: KEY_6, key: keyA6 },
     { personaId: PERSONA_B, domain: 'subjective', keyPointer: KEY_1, key: keyCommon },
     { personaId: PERSONA_B, domain: 'subjective', keyPointer: KEY_B1, key: keyB1 },
     { personaId: PERSONA_A, domain: 'factual', keyPointer: FACTUAL_KEY, key: randomBytes(32) },
@@ -146,7 +158,7 @@ export function createFixture(): Fixture {
     repos,
     service,
     keyProvider,
-    keys: { keyCommon, keyA2, keyA3, keyB1 },
+    keys: { keyCommon, keyA2, keyA3, keyA4, keyA5, keyA6, keyB1 },
     setNow: (value: number) => {
       currentNow = value;
     },
