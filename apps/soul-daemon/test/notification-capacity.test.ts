@@ -250,6 +250,7 @@ describe('G1 capacity rollback at the daemon-owned store', () => {
         adapterEventRef: 'capacity-1',
         receivedAt: 1,
         updatedAt: 1,
+        admissionEpoch: 1,
         outcome: { status: 'accepted' },
       }),
     ).not.toThrow();
@@ -264,6 +265,7 @@ describe('G1 capacity rollback at the daemon-owned store', () => {
         adapterEventRef: 'capacity-2',
         receivedAt: 2,
         updatedAt: 2,
+        admissionEpoch: 1,
         outcome: { status: 'accepted' },
       });
     } catch (error) {

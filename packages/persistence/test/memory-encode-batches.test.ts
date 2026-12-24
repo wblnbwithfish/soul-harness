@@ -64,6 +64,7 @@ function seedAcceptedEvent(
     adapterEventRef: input.ref,
     receivedAt: input.receivedAt ?? NOW,
     updatedAt: input.receivedAt ?? NOW,
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }

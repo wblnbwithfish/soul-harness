@@ -81,6 +81,7 @@ export const P1_TABLE_COLUMNS = {
     'archive_disposition',
     'archive_state',
     'status_reason',
+    'accepted_epoch',
   ],
   tasks: [
     'id',
@@ -291,7 +292,7 @@ export const P1_SCHEMA_SQL = {
   ix_adapter_registry_status:
     'CREATE INDEX ix_adapter_registry_status ON adapter_registry (status)',
   events:
-    "CREATE TABLE events ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), session_id TEXT REFERENCES sessions(id), source TEXT NOT NULL, adapter_id TEXT NOT NULL, adapter_event_ref TEXT NOT NULL CHECK (length(adapter_event_ref) BETWEEN 1 AND 64), status TEXT NOT NULL CHECK (status IN ('received','accepted','noticed','understood', 'response_committed','acted','rejected','expired')), attention_outcome TEXT CHECK (attention_outcome IN ('not_evaluated','ignored','queued','partially_aware','fully_aware','forced_control')), salience REAL NOT NULL DEFAULT 0, summary TEXT, archive_ref TEXT, received_at INTEGER NOT NULL, occurred_at INTEGER, updated_at INTEGER NOT NULL, archive_disposition TEXT CHECK (archive_disposition IN ('required','excluded')), archive_state TEXT NOT NULL DEFAULT 'none' CHECK (archive_state IN ('none','pending','archived','failed','excluded')), status_reason TEXT, CHECK ( (status IN ('expired','rejected') AND status_reason IS NOT NULL) OR (status NOT IN ('expired','rejected') AND status_reason IS NULL) ), CHECK ( status_reason IS NULL OR (status = 'expired' AND status_reason IN ('buffer_lost','ttl_expired','queue_overflow')) OR (status = 'rejected' AND status_reason IN ('auth_failed','untrusted_source','schema_invalid','rate_limited', 'archive_unavailable','archive_conflict','processing_failed')) ) )",
+    "CREATE TABLE events ( id TEXT PRIMARY KEY, persona_id TEXT NOT NULL REFERENCES personas(id), session_id TEXT REFERENCES sessions(id), source TEXT NOT NULL, adapter_id TEXT NOT NULL, adapter_event_ref TEXT NOT NULL CHECK (length(adapter_event_ref) BETWEEN 1 AND 64), status TEXT NOT NULL CHECK (status IN ('received','accepted','noticed','understood', 'response_committed','acted','rejected','expired')), attention_outcome TEXT CHECK (attention_outcome IN ('not_evaluated','ignored','queued','partially_aware','fully_aware','forced_control')), salience REAL NOT NULL DEFAULT 0, summary TEXT, archive_ref TEXT, received_at INTEGER NOT NULL, occurred_at INTEGER, updated_at INTEGER NOT NULL, archive_disposition TEXT CHECK (archive_disposition IN ('required','excluded')), archive_state TEXT NOT NULL DEFAULT 'none' CHECK (archive_state IN ('none','pending','archived','failed','excluded')), status_reason TEXT, accepted_epoch INTEGER, CHECK ( (status IN ('expired','rejected') AND status_reason IS NOT NULL) OR (status NOT IN ('expired','rejected') AND status_reason IS NULL) ), CHECK ( status_reason IS NULL OR (status = 'expired' AND status_reason IN ('buffer_lost','ttl_expired','queue_overflow')) OR (status = 'rejected' AND status_reason IN ('auth_failed','untrusted_source','schema_invalid','rate_limited', 'archive_unavailable','archive_conflict','processing_failed')) ) )",
   ix_events_persona_status:
     'CREATE INDEX ix_events_persona_status ON events (persona_id, status, received_at)',
   ix_events_session: 'CREATE INDEX ix_events_session ON events (session_id, received_at)',

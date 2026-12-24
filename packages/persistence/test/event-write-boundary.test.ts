@@ -85,6 +85,7 @@ function commit(store: Store, id: EventId = EVENT, personaId: PersonaId = PERSON
     adapterEventRef: `ref-${id}`,
     receivedAt: NOW,
     updatedAt: NOW,
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }
@@ -140,6 +141,7 @@ describe('event repository surface', () => {
       adapterEventRef: 'ref-overflow',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'expired', reason: 'queue_overflow' },
     });
 
@@ -166,6 +168,7 @@ describe('event repository surface', () => {
             adapterEventRef: 'ref-bad',
             receivedAt: NOW,
             updatedAt: NOW,
+            admissionEpoch: 1,
             outcome: outcome as never,
           }),
         ),

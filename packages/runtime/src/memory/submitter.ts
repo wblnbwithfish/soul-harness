@@ -360,6 +360,8 @@ export function createMemorySubmitter(options: MemorySubmitterOptions): MemoryEn
       event === null ||
       event.status !== 'accepted' ||
       event.archiveState !== 'none' ||
+      event.acceptedEpoch === null ||
+      event.acceptedEpoch !== persona.epoch ||
       !isEncodeAttentionOutcome(event.attentionOutcome) ||
       now >= event.receivedAt + options.bufferTtlMs
     ) {

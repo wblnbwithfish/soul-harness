@@ -44,6 +44,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
   `KeyProvider` 实现模式切换/闸门服务编排；生产文件主密钥/包裹/轮换归 E7/Daemon（DP2 A 注入式，
   E4 不交付生产密钥文件）；遗忘事务编排归 E7。恢复 Runtime 对象、认知状态重建与生命周期编排属后续阶段。
   **SH-013 E7 存储增补（additive）**：0012 `erasure_tombstones`（`persona_id, node_id, erase_epoch, erased_at, reason_code`，`PK(persona_id,node_id)`，无 FK 以保留删除后墓碑）；`repos.erasureTombstones` 仓储；`forgetPersonaRecordsInTx(tx, input)` 事务内删除 persona 的 edges/fragments/nodes + 清 activation_states + 墓碑 + epoch/version 递增原语（编排/checkpoint/密钥/派生索引在 `memory-dynamics`）。0001–0011 与既有仓储/方法不改。
+  **SH-013 E7.R1-A 存储增补（additive）**：0013 `events.accepted_epoch`（旧行保持 `NULL`，永不回填）；`events.commitP1Envelope` 必填 `admissionEpoch`，在写事务内重读 persona epoch 并仅在一致时写入 `accepted_epoch`，不一致抛 `epoch_conflict` 且不落行；`memoryEncodes.write` 事务内复核 `event.accepted_epoch === persona.epoch`（`NULL`/不等判 stale `event_epoch_mismatch`）；过期/拒绝/attention 等生命周期更新不触碰 `accepted_epoch`。
   **SH-013 E5 存储增补（Owner S1 = P-B / S2）**：仅 additive，不改既有方法与行为、不加 migration/index——
   `events.setAttentionOutcome`（仅 `accepted` 且 `archive_state='none'` 条件写，不写通知）与
   `createMemoryEncodeBatchRepository` / `repos.memoryEncodes.write`（单 `withWrite` 内复核 persona
@@ -63,7 +64,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | 连接与生命周期 | `openStore()` / `Store.close()`；自动创建父目录；不自动执行迁移 |
 | 连接不变量 | `journal_mode=WAL`、`foreign_keys=ON`、`secure_delete=ON`、`busy_timeout`；打开后**读回断言** |
 | Migration | 目录或数组来源统一校验、版本唯一、升序、checksum、逐文件事务 |
-| 结构校验 | `verifySchema()` 对照 0001–0012 全部表/索引/列顺序与 schema 指纹 |
+| 结构校验 | `verifySchema()` 对照 0001–0013 全部表/索引/列顺序与 schema 指纹 |
 | 事务 | `withWrite` / `withRead`；单写者、同步回调、嵌套拒绝、句柄失效保护 |
 | 字段映射 | snake↔camel 纯机械转换；JSON 列带 schema 标识；布尔 0/1 |
 | Repository | 六张 P1 表的基础 CRUD；错误分类；分页上限 |
@@ -72,6 +73,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | E4 存储增补（SH-013 E4） | 0010 `persona_security_mode_audits`（切换审计，不自动裁剪）、0011 `adapter_registry.scopes_json`、`personas.compareAndSetSecurityMode`（模式+version CAS）、adapter scopes 校验与单 persona 绑定（业务编排在 `factual-record`） |
 | E5 存储增补（SH-013 E5，additive） | `events.setAttentionOutcome`（仅 accepted 条件写）；`memoryEncodes.write` 单事务批写 nodes/fragments/edges（事务内重核 persona/event/attention/TTL 与逻辑幂等键；stale/duplicate 不写；失败整批回滚）。不改既有仓储方法、不加 migration/index |
 | E7 存储增补（SH-013 E7，additive） | 0012 `erasure_tombstones`；`repos.erasureTombstones`；`forgetPersonaRecordsInTx(tx, input)`（单写事务内删边/片段/节点、清 activation_states、写墓碑、epoch/version+1；缺失 persona 返回 null）；不改既有仓储方法/0001–0011 |
+| E7.R1-A 存储增补（SH-013 E7.R1-A，additive） | 0013 `events.accepted_epoch`；`commitP1Envelope` 必填 `admissionEpoch`、写事务内复核 persona epoch（不一致 `epoch_conflict` 拒绝且不落行）；`memoryEncodes.write` 事务内校验 `event.accepted_epoch === persona.epoch`（NULL/不等 stale）；生命周期更新不改写 `accepted_epoch`；不改既有迁移/公开错误面 |
 | 检查点 | 版本化 envelope 的保存/读取；epoch 校验；损坏与不支持版本的明确判定 |
 
 ## 2. 不负责什么
@@ -98,6 +100,7 @@ packages/persistence/
 ├─ migrations/0010_security_mode_audits.sql # persona_security_mode_audits（E4）
 ├─ migrations/0011_adapter_registry_scopes.sql # adapter_registry.scopes_json（E4）
 ├─ migrations/0012_erasure_tombstones.sql # erasure_tombstones（E7，无 FK，保留删除后墓碑）
+├─ migrations/0013_events_accepted_epoch.sql # events.accepted_epoch（E7.R1-A，旧行 NULL fail-closed）
 ├─ src/
 │  ├─ index.ts                     # 唯一公共入口
 │  ├─ errors.ts                    # PersistenceError + 受控错误码
@@ -411,7 +414,7 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
 ## 9. 已知限制
 
 1. **事务回调必须同步**（见 §5）；异步调用方需要在事务外完成 IO。
-2. `verifySchema()` 覆盖 0001–0012 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
+2. `verifySchema()` 覆盖 0001–0013 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
 3. 行类型里的 ID 使用 contracts 品牌类型，但**读取不再校验格式**：数据库是存储，不是鉴权边界。
 4. `PersonaState` / `TaskState` 目前定义在本包（contracts 未提供）；迁入 contracts 属后续契约变更。
 5. **WAL checkpoint**：E2 已提供 `walCheckpointTruncate(store)` 显式原语（事务外），但**遗忘事务编排不在 E2**

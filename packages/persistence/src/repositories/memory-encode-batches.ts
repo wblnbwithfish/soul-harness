@@ -66,6 +66,7 @@ export type MemoryEncodeStaleReason =
   | 'persona_epoch_mismatch'
   | 'event_not_found'
   | 'event_not_accepted'
+  | 'event_epoch_mismatch'
   | 'event_attention_ineligible'
   | 'event_ttl_expired'
   | 'event_archive_state';
@@ -213,6 +214,7 @@ interface EventGuardRow {
   attention_outcome: string | null;
   archive_state: string;
   received_at: number;
+  accepted_epoch: number | null;
 }
 
 function selectExistingNodeIds(
@@ -254,7 +256,7 @@ export function createMemoryEncodeBatchRepository(store: Store) {
 
         const event = oneRow<EventGuardRow>(
           tx.prepare(
-            `SELECT status, attention_outcome, archive_state, received_at
+            `SELECT status, attention_outcome, archive_state, received_at, accepted_epoch
                FROM events WHERE persona_id = ? AND id = ?`,
           ),
           input.personaId,
@@ -265,6 +267,9 @@ export function createMemoryEncodeBatchRepository(store: Store) {
         }
         if (event.status !== 'accepted') {
           return { status: 'stale', reason: 'event_not_accepted' };
+        }
+        if (event.accepted_epoch === null || event.accepted_epoch !== persona.epoch) {
+          return { status: 'stale', reason: 'event_epoch_mismatch' };
         }
         if (event.archive_state !== 'none') {
           return { status: 'stale', reason: 'event_archive_state' };

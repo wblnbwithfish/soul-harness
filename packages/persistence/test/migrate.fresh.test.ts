@@ -38,9 +38,9 @@ describe('migrate on an empty database', () => {
     const store = freshStore();
     const result = migrate(store);
 
-    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(result.alreadyApplied).toStrictEqual([]);
-    expect(result.currentVersion).toBe(12);
+    expect(result.currentVersion).toBe(13);
   });
 
   it('creates exactly the expected tables and indexes', () => {

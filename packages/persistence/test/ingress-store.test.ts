@@ -254,6 +254,7 @@ describe('events.commitP1Envelope', () => {
       receivedAt: NOW + 50,
       occurredAt: NOW,
       updatedAt: NOW + 50,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
       // Sneaked fields must not be written. The parameter list does not name them.
       ...({ summary: 'CANARY', archiveRef: 'secret', archiveState: 'pending' } as object),
@@ -291,6 +292,7 @@ describe('events.commitP1Envelope', () => {
       receivedAt: 8_000,
       occurredAt: 10,
       updatedAt: 8_000,
+      admissionEpoch: 1,
       outcome: { status: 'expired', reason: 'queue_overflow' },
     });
 
@@ -320,6 +322,7 @@ describe('events.commitP1Envelope', () => {
       adapterEventRef: 'mc-same',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
 
@@ -333,6 +336,7 @@ describe('events.commitP1Envelope', () => {
           adapterEventRef: 'mc-same',
           receivedAt: NOW + 1,
           updatedAt: NOW + 1,
+          admissionEpoch: 1,
           outcome: { status: 'accepted' },
         }),
       ),
@@ -362,6 +366,7 @@ describe('events.commitP1Envelope', () => {
           adapterEventRef: 'has space',
           receivedAt: NOW,
           updatedAt: NOW,
+          admissionEpoch: 1,
           outcome: { status: 'accepted' },
         }),
       ),

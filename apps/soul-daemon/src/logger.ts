@@ -63,6 +63,7 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, err
 const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'acceptsInput',
   'activeClaims',
+  'admissionEpoch',
   'adapterEventRef',
   'adapterId',
   'applied',
@@ -75,6 +76,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<string> = new Set([
   'bootId',
   'cleanupFailures',
   'code',
+  'commitEpoch',
   'currentVersion',
   'candidate',
   'configuredMaxRows',
@@ -207,6 +209,7 @@ const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   'ingress.buffer_failed',
   'ingress.buffer_rearm_failed',
   'ingress.dedupe_unverifiable',
+  'ingress.epoch_conflict',
   'ingress.post_commit_failed',
   'ingress.processing_failed',
   'ingress.queue_overflow',

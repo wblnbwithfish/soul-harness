@@ -77,6 +77,7 @@ const COLUMNS = [
   'archive_disposition',
   'archive_state',
   'status_reason',
+  'accepted_epoch',
 ].join(', ');
 
 /** Persona-scoped event identity (IDENTITY-PROTOCOL §1.5). */
@@ -120,6 +121,11 @@ export interface CommitP1EventInput {
   readonly occurredAt?: number | null;
   readonly updatedAt: number;
   readonly outcome: P1CommitOutcome;
+  /**
+   * Persona epoch observed during admission. Re-read and confirmed inside the
+   * commit transaction; never persisted without matching the committed row.
+   */
+  readonly admissionEpoch: number;
 }
 
 /**
@@ -224,6 +230,13 @@ function assertCommitInput(input: CommitP1EventInput): {
   if (input.occurredAt !== undefined && input.occurredAt !== null) {
     assertTimestamp(input.occurredAt, 'occurredAt');
   }
+  if (!Number.isSafeInteger(input.admissionEpoch) || input.admissionEpoch < 1) {
+    throw new PersistenceError(
+      'invalid_argument',
+      'admissionEpoch must be a positive safe integer',
+      { details: { field: 'admissionEpoch' } },
+    );
+  }
   if (input.outcome.status === 'accepted') {
     return { status: 'accepted', reason: null };
   }
@@ -315,6 +328,7 @@ function mapEvent(raw: Readonly<Record<string, unknown>>): EventRow {
     archiveDisposition: (row['archiveDisposition'] as ArchiveDisposition | null) ?? null,
     archiveState: row['archiveState'] as ArchiveState,
     statusReason: (row['statusReason'] as StatusReason | null) ?? null,
+    acceptedEpoch: row['acceptedEpoch'] === null ? null : Number(row['acceptedEpoch']),
   };
 }
 
@@ -527,11 +541,29 @@ export function createEventRepository(store: Store, options: EventNotificationOp
 
       return withWrite(store, (tx) => {
         assertSessionOwnedByPersona(tx, input.sessionId, input.personaId);
+        const persona = oneRow<{ epoch: number }>(
+          tx.prepare('SELECT epoch FROM personas WHERE id = ?'),
+          input.personaId,
+        );
+        if (persona === undefined) {
+          throw new PersistenceError('foreign_key_violation', 'event persona does not exist', {
+            details: { column: 'persona_id' },
+          });
+        }
+        const commitEpoch = Number(persona.epoch);
+        if (input.admissionEpoch !== commitEpoch) {
+          throw new PersistenceError(
+            'epoch_conflict',
+            'persona epoch changed before event commit',
+            { details: { admissionEpoch: input.admissionEpoch, commitEpoch } },
+          );
+        }
         tx.prepare(
           `INSERT INTO events
              (id, persona_id, session_id, source, adapter_id, adapter_event_ref, status,
-              attention_outcome, salience, summary, received_at, occurred_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'received', NULL, 0, NULL, ?, ?, ?)`,
+              attention_outcome, salience, summary, received_at, occurred_at, updated_at,
+              accepted_epoch)
+           VALUES (?, ?, ?, ?, ?, ?, 'received', NULL, 0, NULL, ?, ?, ?, ?)`,
         ).run(
           input.id,
           input.personaId,
@@ -542,6 +574,7 @@ export function createEventRepository(store: Store, options: EventNotificationOp
           input.receivedAt,
           input.occurredAt ?? null,
           input.updatedAt,
+          commitEpoch,
         );
 
         const changes = tx

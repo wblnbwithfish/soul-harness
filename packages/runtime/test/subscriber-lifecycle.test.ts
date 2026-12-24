@@ -65,6 +65,7 @@ function commit(store: Store): void {
     adapterEventRef: 'ref-e4a',
     receivedAt: NOW,
     updatedAt: NOW,
+    admissionEpoch: 1,
     outcome: { status: 'accepted' },
   });
 }

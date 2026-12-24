@@ -79,9 +79,11 @@ function mapIngressError(error: unknown): never {
         ? 'invalid_request'
         : error.code === 'not_found'
           ? 'not_found'
-          : error.code === 'closed'
-            ? 'unavailable'
-            : 'internal_error';
+          : error.code === 'version_conflict'
+            ? 'conflict'
+            : error.code === 'closed'
+              ? 'unavailable'
+              : 'internal_error';
     throw new ApiError(code, { cause: error });
   }
   if (isPersistenceError(error)) {

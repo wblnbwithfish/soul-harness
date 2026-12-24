@@ -392,6 +392,12 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 9. **单写入者／SQLite 同步**：短事务以 `withWrite` 单写者保证；无跨进程分布式锁语义。
 10. **降级边界**：等待器超时抛出由 Scheduler 重试；外部适配器模型失败/超时不会阻塞 `/v1/stimuli`，事件保持 `accepted`；TTL 到期后重试自动停止。
 
+### SH-013 E7.R1-A Event 遗忘代际绑定（runtime 侧）
+
+- Ingress admission 在只读事务读取 persona 并捕获 `epoch`（`admissionEpoch`），提交事务内由 persistence 重读 persona epoch 复核；不一致拒绝（内部 `version_conflict`，Daemon 映射既有 `conflict` 409），不落有效 Event，并记录结构化日志 `ingress.epoch_conflict`（仅 `personaId`/`admissionEpoch`/`commitEpoch`，无正文）。
+- 提交器外层守卫与批写事务内守卫均校验 `event.acceptedEpoch === persona.epoch`；`NULL`（旧 Event）或不等按既有 `memory_proposal_stale` 处理，不写入任何记忆行。
+- 过期、拒绝、attention 更新、重复投递、TTL 与重启恢复均不刷新 `accepted_epoch`；旧 Event 不会因重放、迟到或并发提交复活已遗忘记忆。
+
 ## 10. SH-013 E6 只读主观记忆召回服务（runtime 侧）
 
 **状态口径：activation 数值引擎＋只读主观召回 API 已落地；不表示"记忆功能/认知循环/遗忘已完成"，也不表示 P4 或自动召回策略已实现。**

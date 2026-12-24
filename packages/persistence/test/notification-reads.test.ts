@@ -75,6 +75,7 @@ describe('management subscriber reads', () => {
       adapterEventRef: 'ref-reads',
       receivedAt: NOW,
       updatedAt: NOW,
+      admissionEpoch: 1,
       outcome: { status: 'accepted' },
     });
     const claim = repos.notifications.claimNext({

@@ -705,6 +705,7 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
     stimulus: StimulusV1,
     sessionId: SessionId | null,
     outcome: 'accepted' | 'queue_overflow',
+    admissionEpoch: number,
   ): Promise<
     | { readonly kind: 'created'; readonly row: EventRow }
     | { readonly kind: 'duplicate'; readonly row: EventRow }
@@ -742,6 +743,7 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
           updatedAt: stimulus.receivedAt,
           ...(sessionId === null ? {} : { sessionId }),
           ...(stimulus.occurredAt === undefined ? {} : { occurredAt: stimulus.occurredAt }),
+          admissionEpoch,
           outcome:
             outcome === 'accepted'
               ? { status: 'accepted' }
@@ -760,6 +762,19 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
             return { kind: 'duplicate', row: existing };
           }
           continue;
+        }
+        if (isPersistenceError(error) && error.code === 'epoch_conflict') {
+          const admissionEpoch = error.details?.['admissionEpoch'];
+          const commitEpoch = error.details?.['commitEpoch'];
+          safeLog('warn', 'ingress.epoch_conflict', {
+            personaId: stimulus.personaId,
+            admissionEpoch: typeof admissionEpoch === 'number' ? admissionEpoch : 0,
+            commitEpoch: typeof commitEpoch === 'number' ? commitEpoch : 0,
+          });
+          throw new RuntimeError('version_conflict', 'persona epoch changed before event commit', {
+            cause: error,
+            details: { operation: 'acceptStimulus' },
+          });
         }
         if (isPersistenceError(error) && error.code === 'foreign_key_violation') {
           throw new RuntimeError('not_found', 'persona does not exist', {
@@ -880,6 +895,7 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
         details: { operation: 'acceptStimulus' },
       });
     }
+    const admissionEpoch = admission.persona.epoch;
     if (admission.existing !== null) {
       return duplicateOf(admission.existing);
     }
@@ -903,7 +919,7 @@ export function createStimulusIngress(options: StimulusIngressOptions): Stimulus
             externalSessionRef,
             stimulus.receivedAt,
           );
-    const written = await commitEnvelope(stimulus, sessionId, outcome);
+    const written = await commitEnvelope(stimulus, sessionId, outcome, admissionEpoch);
     if (written.kind === 'duplicate') {
       return duplicateOf(written.row);
     }
