@@ -134,11 +134,14 @@ describe('R1-B2 — memoryNodes.updateCas retires the previous key', () => {
       keyReservationOwner: 'r2',
       updatedAt: T + 1,
     });
-    expect(updated?.keyId).toBe(KEY_2);
+    expect(updated?.updated.keyId).toBe(KEY_2);
+    expect(updated?.updated.stateVersion).toBe(1 as StateVersion);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.ownerKind).toBe('node_payload');
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.ownerId).toBe(NODE_A);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('active');
+    // R1-B2.R2: the retired pointer is reported from the same transaction.
+    expect(updated?.retiredKeyPointer).toBe(KEY_1);
   });
 
   it('clearing the key retires it; keeping the same pointer does not', () => {
@@ -158,7 +161,8 @@ describe('R1-B2 — memoryNodes.updateCas retires the previous key', () => {
       changes: { payloadEnc: new Uint8Array([8]) },
       updatedAt: T + 1,
     });
-    expect(refreshed?.keyId).toBe(KEY_1);
+    expect(refreshed?.updated.keyId).toBe(KEY_1);
+    expect(refreshed?.retiredKeyPointer).toBeNull();
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('active');
 
     // Clear: retirement in the same transaction.
@@ -169,7 +173,8 @@ describe('R1-B2 — memoryNodes.updateCas retires the previous key', () => {
       changes: { payloadEnc: null, keyId: null },
       updatedAt: T + 2,
     });
-    expect(cleared?.keyId).toBeNull();
+    expect(cleared?.updated.keyId).toBeNull();
+    expect(cleared?.retiredKeyPointer).toBe(KEY_1);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
   });
 
@@ -494,8 +499,9 @@ describe('R1-B2.R1 fix A — CAS miss never activates a key without a content ro
       updatedAt: T + 1,
     });
 
-    expect(updated?.keyId).toBe(KEY_2);
-    expect(updated?.stateVersion).toBe(1 as StateVersion);
+    expect(updated?.updated.keyId).toBe(KEY_2);
+    expect(updated?.updated.stateVersion).toBe(1 as StateVersion);
+    expect(updated?.retiredKeyPointer).toBe(KEY_1);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.ownerId).toBe(NODE_A);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('active');
@@ -533,7 +539,7 @@ describe('R1-B2.R1 fix A — CAS miss never activates a key without a content ro
         keyReservationOwner: 'conn-b',
         updatedAt: T + 1,
       });
-      expect(replaced?.keyId).toBe(KEY_2);
+      expect(replaced?.updated.keyId).toBe(KEY_2);
 
       // Connection A stages its own key and replays the stale CAS.
       fx.ledger.stage({ personaId: PERSONA_A, keyPointer: KEY_3, reservationOwner: 'conn-a' });

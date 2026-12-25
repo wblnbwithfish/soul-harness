@@ -88,7 +88,7 @@ createVolatileVectorIndexCache(): VolatileVectorIndexCache
 ### 4.4 片段级遗忘结构原语
 
 - **每个加密内容行独占一个密钥指针（SH-013 E7.R1-B2 / OD-9=A）**：`memory_nodes.key_id`、`memory_fragments.key_id` 与 factual `enc_key_id` 的同一指针不得被同 Persona 下多个内容行引用（跨 Persona 同名字符串按隔离命名空间仍合法）。占用由 R1-B1 key ledger（`staged`/`active`/`pending_destroy`/`destroyed` 等状态持有指针，**一经占用永久不可重用**）、0014/0015 唯一索引与仓储/服务校验共同强制；`replaceNodeContent` 与 `updateNode` payload 变更强制使用新指针（同指针复用拒绝）。
-- **内容生命周期与账本同事务（OD-6=A）**：内容替换/清空/删除/片段遗忘在同一条 `BEGIN IMMEDIATE` 事务内把旧指针转入 `pending_destroy`（`retireContentKeyInTx` fail-closed：ledger 行缺失/非 `active`/owner 不匹配即整体回滚，错误码 `memory_key_scope_mismatch`）；`forgetNodeFragments` 为单事务批量原子（任一行不一致整体回滚，无部分删除）；`updateCas` 的 CAS 前置校验先于任何账本迁移——CAS miss 不激活新 key，绝不留下无内容引用的 active 孤儿（R1-B2.R1）。提交后的 Provider `invalidate` 仅是即时卫生措施，不是账本销毁的替代，且 `deleteNode` 的失效目标由仓储删除事务实际退役的指针（`deleteById` 返回 `retiredKeyPointer`）决定，而非删除前的旧快照（R1-B2.R1）；账本终态推进由持久账本 worker 接手（装配归 R1-C/D1）。
+- **内容生命周期与账本同事务（OD-6=A）**：内容替换/清空/删除/片段遗忘在同一条 `BEGIN IMMEDIATE` 事务内把旧指针转入 `pending_destroy`（`retireContentKeyInTx` fail-closed：ledger 行缺失/非 `active`/owner 不匹配即整体回滚，错误码 `memory_key_scope_mismatch`）；`forgetNodeFragments` 为单事务批量原子（任一行不一致整体回滚，无部分删除）；`updateCas` 的 CAS 前置校验先于任何账本迁移——CAS miss 不激活新 key，绝不留下无内容引用的 active 孤儿（R1-B2.R1）。提交后的 Provider `invalidate` 仅是即时卫生措施，不是账本销毁的替代；其目标一律取自仓储事务返回的**实际退役指针**（`deleteById` 返回 `retiredKeyPointer`、`updateCas` 成功返回 `{ updated, retiredKeyPointer }`，R1-B2.R1/R2），而非 Service 事务外旧快照；账本终态推进由持久账本 worker 接手（装配归 R1-C/D1）。
 - `deleteNode` 保留既有边界：节点仍有 fragments 或 edges 时经既有外键拒绝（`memory_invalid_argument`），无级联、无部分删除。
 - **Persona 级遗忘（E7 `forgetPersonaRecordsInTx`）在本包范围之外**：该路径直接删除内容行，本批不为其接入账本迁移（R1-C 范围）；ledger 残留 `active` 行为已知边界（SH-013-E7-R1-PLAN §10.5）。
 

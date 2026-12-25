@@ -794,7 +794,7 @@ describe('R1-B2.R1 fix B — deleteNode invalidates the key the delete transacti
         keyReservationOwner: 'conn-b',
         updatedAt: CLOCK + 1,
       });
-      expect(replaced?.keyId).toBe(KEY_2);
+      expect(replaced?.updated.keyId).toBe(KEY_2);
 
       // Connection A deletes through its service. The repository reports the
       // key identity its delete transaction actually retired (B), and the
@@ -843,3 +843,187 @@ describe('R1-B2.R1 fix B — deleteNode invalidates the key the delete transacti
     expect(keyResolvable(PERSONA_A, KEY_2)).toBe(true);
   });
 });
+
+describe('R1-B2.R2 — replacement paths invalidate the key the CAS transaction actually retired', () => {
+  function spyService(): {
+    service: ReturnType<typeof createMemoryGraphService>;
+    invalidated: string[];
+  } {
+    const invalidated: string[] = [];
+    const spyingProvider: MemoryKeyProvider = {
+      ...fx.keyProvider,
+      invalidate(input) {
+        invalidated.push(input.keyPointer);
+        return fx.keyProvider.invalidate(input);
+      },
+    };
+    const service = createMemoryGraphService({
+      store: fx.store,
+      keyProvider: spyingProvider,
+      now: () => CLOCK,
+    });
+    return { service, invalidated };
+  }
+
+  /** Another connection replaces the node content key `from` -> `to`. */
+  function concurrentReplace(
+    fromVersion: StateVersion,
+    fromContentEpoch: ContentEpoch,
+    to: string,
+  ): void {
+    const storeB = openStore({ file: `${fx.dir}/soul.db` });
+    try {
+      const reposB = createRepositories(storeB, {}, { now: () => CLOCK });
+      reposB.memoryKeyLedger.stage({
+        personaId: PERSONA_A,
+        keyPointer: to,
+        reservationOwner: 'conn-b',
+      });
+      const replaced = reposB.memoryNodes.updateCas({
+        personaId: PERSONA_A,
+        id: NODE_1,
+        expectedStateVersion: fromVersion,
+        expectedContentEpoch: fromContentEpoch,
+        changes: { payloadEnc: new Uint8Array([9]), keyId: to },
+        keyReservationOwner: 'conn-b',
+        updatedAt: CLOCK + 1,
+      });
+      expect(replaced?.updated.keyId).toBe(to);
+      expect(replaced?.retiredKeyPointer).not.toBeNull();
+    } finally {
+      storeB.close();
+    }
+  }
+
+  it('A: updateNode succeeding on fresh CAS conditions invalidates the concurrent-replacement key, not the old snapshot', () => {
+    const { service: serviceA, invalidated } = spyService();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+    // An earlier snapshot references the old key A.
+    const staleSnapshot = fx.repos.memoryNodes.getById(PERSONA_A, NODE_1);
+    expect(staleSnapshot?.keyId).toBe(KEY_1);
+
+    // Another connection replaces A -> B and commits.
+    concurrentReplace(0 as StateVersion, 1 as ContentEpoch, KEY_2);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('pending_destroy');
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('active');
+
+    // Connection A's updateNode proceeds with valid, latest CAS conditions and
+    // its own new pointer C. The repository transaction retires B — the key
+    // the row actually held when the CAS landed.
+    const updated = serviceA.updateNode({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 1 as StateVersion,
+      changes: { payload: { text: 'third', keyPointer: KEY_3 } },
+    });
+    expect(updated?.stateVersion).toBe(2 as StateVersion);
+    expect(updated?.contentEpoch).toBe(1 as ContentEpoch);
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_3);
+    expect(invalidated).toEqual([KEY_2]);
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('pending_destroy');
+    expect(ledgerState(PERSONA_A, KEY_3)).toBe('active');
+    expect(keyResolvable(PERSONA_A, KEY_2)).toBe(false);
+    expect(keyResolvable(PERSONA_A, KEY_3)).toBe(true);
+    expect(fx.service.getNode(PERSONA_A, NODE_1)?.payload?.take()).toBe('third');
+  });
+
+  it('B: replaceNodeContent succeeding on fresh CAS conditions retires the concurrent-replacement key with correct contentEpoch', () => {
+    const { service: serviceA, invalidated } = spyService();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+    const staleSnapshot = fx.repos.memoryNodes.getById(PERSONA_A, NODE_1);
+    expect(staleSnapshot?.keyId).toBe(KEY_1);
+
+    concurrentReplace(0 as StateVersion, 1 as ContentEpoch, KEY_2);
+
+    const replaced = serviceA.replaceNodeContent({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 1 as StateVersion,
+      expectedContentEpoch: 1 as ContentEpoch,
+      payload: { text: 'third body', keyPointer: KEY_3 },
+    });
+    // OD-4/OD-13: content replacement bumps contentEpoch exactly +1.
+    expect(replaced?.contentEpoch).toBe(2 as ContentEpoch);
+    expect(replaced?.stateVersion).toBe(2 as StateVersion);
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_3);
+    expect(invalidated).toEqual([KEY_2]);
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('pending_destroy');
+    expect(ledgerState(PERSONA_A, KEY_3)).toBe('active');
+    expect(keyResolvable(PERSONA_A, KEY_2)).toBe(false);
+    expect(fx.service.getNode(PERSONA_A, NODE_1)?.payload?.take()).toBe('third body');
+  });
+
+  it('C: a CAS miss on either entry abandons the reservation and performs no invalidation', () => {
+    const { service, invalidated } = spyService();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+
+    const missedUpdate = service.updateNode({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 5 as StateVersion,
+      changes: { payload: { text: 'x', keyPointer: KEY_2 } },
+    });
+    expect(missedUpdate).toBeNull();
+    expect(invalidated).toEqual([]);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('active');
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('abandoned');
+    expect(activePointersFor(PERSONA_A)).toEqual([KEY_1]);
+
+    const missedReplace = service.replaceNodeContent({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 0 as StateVersion,
+      expectedContentEpoch: 9 as ContentEpoch,
+      payload: { text: 'y', keyPointer: KEY_3 },
+    });
+    expect(missedReplace).toBeNull();
+    expect(invalidated).toEqual([]);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('active');
+    expect(ledgerState(PERSONA_A, KEY_3)).toBe('abandoned');
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_1);
+    expect(keyResolvable(PERSONA_A, KEY_1)).toBe(true);
+  });
+
+  it('D: the normal no-race paths invalidate exactly the retired key', () => {
+    const { service, invalidated } = spyService();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+
+    const updated = service.updateNode({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 0 as StateVersion,
+      changes: { payload: { text: 'second', keyPointer: KEY_2 } },
+    });
+    expect(updated?.stateVersion).toBe(1 as StateVersion);
+    expect(invalidated).toEqual([KEY_1]);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('pending_destroy');
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('active');
+
+    const replaced = service.replaceNodeContent({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 1 as StateVersion,
+      expectedContentEpoch: 1 as ContentEpoch,
+      payload: { text: 'third', keyPointer: KEY_3 },
+    });
+    expect(replaced?.contentEpoch).toBe(2 as ContentEpoch);
+    expect(invalidated).toEqual([KEY_1, KEY_2]);
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('pending_destroy');
+    expect(ledgerState(PERSONA_A, KEY_3)).toBe('active');
+    expect(keyResolvable(PERSONA_A, KEY_2)).toBe(false);
+  });
+});
+
+function activePointersFor(personaId: string): string[] {
+  return withRead(fx.store, (tx) =>
+    (
+      tx
+        .prepare(
+          'SELECT key_pointer, state FROM memory_key_ledger WHERE persona_id = ? ORDER BY key_pointer',
+        )
+        .all(personaId) as Array<{ key_pointer: string; state: string }>
+    )
+      .filter((row) => row.state === 'active')
+      .map((row) => row.key_pointer),
+  );
+}

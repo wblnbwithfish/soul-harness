@@ -203,6 +203,7 @@ try {
     keyId: null,
     emotionJson: null,
   });
+  // R1-B2.R2: updateCas returns { updated, retiredKeyPointer } on success.
   const cas = repos.memoryNodes.updateCas({
     personaId: PERSONA,
     id: NODE_A,
@@ -211,8 +212,9 @@ try {
     changes: { vividness: 0.9, lifecycle: 'FADING', contentEpoch: 2 },
     updatedAt: NOW + 10,
   });
-  assert.equal(cas.stateVersion, 1);
-  assert.equal(cas.contentEpoch, 2);
+  assert.equal(cas.retiredKeyPointer, null);
+  assert.equal(cas.updated.stateVersion, 1);
+  assert.equal(cas.updated.contentEpoch, 2);
   assert.equal(
     repos.memoryNodes.updateCas({
       personaId: PERSONA,
