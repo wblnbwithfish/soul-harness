@@ -80,8 +80,8 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
 
     const result = migrate(store);
 
-    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-    expect(result.currentVersion).toBe(14);
+    expect(result.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(result.currentVersion).toBe(15);
     expect(() => verifySchema(store)).not.toThrow();
     expect(tableNames(store)).toStrictEqual([...Object.keys(P1_TABLE_COLUMNS)].sort());
     expect(indexNames(store)).toStrictEqual([...P1_INDEXES].sort());
@@ -114,9 +114,9 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
 
     const upgrade = migrate(store);
 
-    expect(upgrade.applied).toStrictEqual([7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(upgrade.applied).toStrictEqual([7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(upgrade.alreadyApplied).toStrictEqual([1, 2, 3, 4, 5, 6]);
-    expect(upgrade.currentVersion).toBe(14);
+    expect(upgrade.currentVersion).toBe(15);
     expect(() => verifySchema(store)).not.toThrow();
 
     const raw = allRows<{ security_mode: string; version: number; epoch: number }>(
@@ -136,7 +136,7 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
     const store = openStore({ file: dbPathIn(dir) });
     stores.push(store);
 
-    expect(migrate(store, { dir: migrationsDir }).currentVersion).toBe(14);
+    expect(migrate(store, { dir: migrationsDir }).currentVersion).toBe(15);
     appendFileSync(join(migrationsDir, '0008_memory_graph.sql'), '\n-- tampered\n', 'utf8');
 
     expect(errorCode(() => migrate(store, { dir: migrationsDir }))).toBe(
@@ -145,7 +145,7 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
     const count = allRows<{ n: number }>(
       databaseOf(store).prepare('SELECT count(*) AS n FROM schema_migrations'),
     )[0];
-    expect(count?.n).toBe(14);
+    expect(count?.n).toBe(15);
   });
 
   it('rejects a duplicate migration version', () => {
@@ -165,7 +165,7 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
     const without7 = all.filter((migration) => migration.version !== 7);
 
     expect(migrate(store, { migrations: without7 }).applied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15,
     ]);
     expect(errorCode(() => migrate(store))).toBe('migration_out_of_order');
   });
@@ -203,7 +203,7 @@ describe('SH-013 E2/E4/E7 migrations (0001→0013)', () => {
     stores.push(store);
 
     expect(migrate(store, { dir: migrationsDir }).applied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     ]);
     appendFileSync(join(migrationsDir, '0009_factual_records.sql'), '\n-- tampered\n', 'utf8');
 

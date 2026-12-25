@@ -335,6 +335,40 @@ describe('E5 memory submitter (real SQLite)', () => {
     }
   });
 
+  it('B2 (OD-9=A): every text fragment in a batch owns a distinct, exclusive key pointer', () => {
+    const fixture = openFixture();
+    seedPersona(fixture);
+    seedAcceptedEvent(fixture);
+    const submitter = submitterFor(fixture);
+    const multi = proposal();
+    const firstNode = multi['nodes'] as unknown as Array<Record<string, unknown>>;
+    multi['nodes'] = [
+      { ...firstNode[0], tempId: 'n1' },
+      { ...firstNode[0], tempId: 'n2', kind: 'Concept', vividness: 0.5 },
+    ];
+
+    const result = submitter.submitProposal({
+      proposal: multi as never,
+      boundPersonaId: PERSONA,
+    });
+    expect(result.status).toBe('committed');
+    expect(result.fragmentIds).toHaveLength(2);
+
+    const repos = createRepositories(fixture.store);
+    const pointers = result.fragmentIds.map(
+      (id) => repos.memoryFragments.getById(PERSONA, id)?.keyId ?? null,
+    );
+    // Per-row pointer format is unchanged and every row owns its own pointer.
+    expect(pointers[0]).toBe(`subjective:frg.${result.fragmentIds[0]}`);
+    expect(pointers[1]).toBe(`subjective:frg.${result.fragmentIds[1]}`);
+    expect(pointers[0]).not.toBe(pointers[1]);
+    for (const id of result.fragmentIds) {
+      expect(repos.memoryKeyLedger.getByPointer(PERSONA, `subjective:frg.${id}`)?.state).toBe(
+        'active',
+      );
+    }
+  });
+
   it('T1 idempotency: same event returns duplicate without new rows; same event another persona is independent', () => {
     const fixture = openFixture();
     const personaB = `psn_${BODY}0A20` as PersonaId;

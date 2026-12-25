@@ -598,20 +598,24 @@ describe('memory graph service — nodes and R1 one-shot plaintext', () => {
     expect(swapPersona.code).toBe('memory_decrypt_failed');
     expect(JSON.stringify(swapPersona)).not.toContain(canaryB);
 
-    // Restore NODE_1, then swap a same-persona sibling row's ciphertext in:
-    // only entityId AAD differs.
+    // Restore NODE_1 with a fresh pointer (B2: content replacement always
+    // rotates to a new key), then swap a same-persona sibling row's ciphertext
+    // in: only entityId AAD differs.
     const original = fx.repos.memoryNodes.getById(PERSONA_B, NODE_2);
     expect(original).not.toBeNull();
     fx.service.updateNode({
       personaId: PERSONA_A,
       id: NODE_1,
       expectedStateVersion: 0 as StateVersion,
-      changes: { payload: { text: 'a-node-restored', keyPointer: KEY_1 } },
+      changes: { payload: { text: 'a-node-restored', keyPointer: KEY_4 } },
     });
+    // After the restore NODE_1's own pointer is KEY_4 (KEY_1 was retired and
+    // invalidated by the replacement). Swap a same-persona sibling row's
+    // ciphertext in under the row's current pointer: only entityId AAD differs.
     withWrite(fx.store, (tx) => {
       tx.prepare('UPDATE memory_nodes SET payload_enc = ?, key_id = ? WHERE id = ?').run(
         rowB2?.payloadEnc ?? null,
-        KEY_1,
+        KEY_4,
         NODE_1,
       );
     });

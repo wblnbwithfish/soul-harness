@@ -270,8 +270,8 @@ describe('R1-A migration 0013 (legacy NULL fail-closed)', () => {
       .run(LEGACY_EVENT, PERSONA, SOURCE, ADAPTER, NOW, NOW);
 
     const upgraded = migrate(store);
-    expect(upgraded.applied).toStrictEqual([13, 14]);
-    expect(upgraded.currentVersion).toBe(14);
+    expect(upgraded.applied).toStrictEqual([13, 14, 15]);
+    expect(upgraded.currentVersion).toBe(15);
     expect(() => verifySchema(store)).not.toThrow();
     expect(migrate(store).applied).toStrictEqual([]);
 
