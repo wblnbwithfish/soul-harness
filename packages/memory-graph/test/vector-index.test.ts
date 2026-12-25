@@ -20,6 +20,7 @@ import {
   FRAG_3,
   KEY_1,
   KEY_2,
+  KEY_3,
   NODE_1,
   NODE_2,
   PERSONA_A,
@@ -53,7 +54,7 @@ beforeEach(() => {
     personaId: PERSONA_A,
     nodeId: NODE_2,
     ordinal: 0,
-    content: { text: 'delta Epsilon', keyPointer: KEY_1 },
+    content: { text: 'delta Epsilon', keyPointer: KEY_3 },
   });
 });
 

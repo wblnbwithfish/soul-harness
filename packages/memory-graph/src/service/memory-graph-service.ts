@@ -27,11 +27,14 @@ import type {
   StateVersion,
   SubjectiveTime,
 } from '@soul-harness/contracts';
+import { randomUUID } from 'node:crypto';
 import {
   MAX_LIST_LIMIT,
   createMemoryEdgeRepository,
   createMemoryFragmentRepository,
+  createMemoryKeyLedgerRepository,
   createMemoryNodeRepository,
+  isPersistenceError,
 } from '@soul-harness/persistence';
 import type {
   KeyPointer,
@@ -409,16 +412,56 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
   const aeadOptions: AeadOptions =
     options.randomBytes === undefined ? {} : { randomBytes: options.randomBytes };
 
-  const memoryNodes = createMemoryNodeRepository(options.store);
-  const memoryFragments = createMemoryFragmentRepository(options.store);
-  const memoryEdges = createMemoryEdgeRepository(options.store);
-
   function readNow(): number {
     const value = now();
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
       invalidArgument('now');
     }
     return value;
+  }
+
+  const ledgerOptions = { now: () => readNow() };
+  const memoryNodes = createMemoryNodeRepository(options.store, ledgerOptions);
+  const memoryFragments = createMemoryFragmentRepository(options.store, ledgerOptions);
+  const memoryEdges = createMemoryEdgeRepository(options.store);
+  const keyLedger = createMemoryKeyLedgerRepository(options.store, ledgerOptions);
+
+  function newReservationOwner(): string {
+    return `e3:${randomUUID()}`;
+  }
+
+  function stageKeyReservation(
+    personaId: PersonaId,
+    keyPointer: string,
+    reservationOwner: string,
+  ): void {
+    try {
+      keyLedger.stage({ personaId, keyPointer, reservationOwner });
+    } catch (error) {
+      if (isPersistenceError(error)) {
+        if (error.code === 'key_pointer_occupied') {
+          throw new MemoryGraphError('memory_key_already_owned', {
+            details: { field: 'keyPointer' },
+          });
+        }
+        translatePersistenceFailure(() => {
+          throw error;
+        });
+      }
+      throw error;
+    }
+  }
+
+  function abandonKeyReservation(
+    personaId: PersonaId,
+    keyPointer: string,
+    reservationOwner: string,
+  ): void {
+    try {
+      keyLedger.abandon({ personaId, keyPointer, reservationOwner });
+    } catch {
+      // Best-effort release: the staged row is reclaimable after lease expiry.
+    }
   }
 
   function withResolvedKey<T>(
@@ -562,45 +605,70 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
 
       let payloadEnc: Uint8Array | null = null;
       let keyId: string | null = null;
+      let reservationOwner: string | null = null;
       if (input.payload !== undefined && input.payload !== null) {
-        const encrypted = encryptPayload(
-          input.personaId,
-          'node',
-          input.id,
-          'payload_enc',
-          input.payload,
-        );
-        payloadEnc = encrypted.payloadEnc;
-        keyId = encrypted.keyId;
+        const payload = input.payload;
+        if (typeof payload !== 'object' || typeof payload.text !== 'string') {
+          invalidArgument('payload');
+        }
+        assertSubjectiveKeyPointer(payload.keyPointer);
+        reservationOwner = newReservationOwner();
+        stageKeyReservation(input.personaId, payload.keyPointer, reservationOwner);
+        try {
+          const encrypted = encryptPayload(
+            input.personaId,
+            'node',
+            input.id,
+            'payload_enc',
+            payload,
+          );
+          payloadEnc = encrypted.payloadEnc;
+          keyId = encrypted.keyId;
+        } catch (error) {
+          abandonKeyReservation(input.personaId, payload.keyPointer, reservationOwner);
+          reservationOwner = null;
+          throw error;
+        }
       }
 
       const timestamp = readNow();
-      const row = translatePersistenceFailure(() =>
-        memoryNodes.insert({
-          id: input.id,
-          personaId: input.personaId,
-          sourceEventId: input.sourceEventId ?? null,
-          kind: input.kind,
-          payloadEnc,
-          keyId,
-          vividness: input.vividness,
-          accessibility: input.accessibility,
-          stability: input.stability,
-          salience: input.salience,
-          subjectiveConfidence: input.subjectiveConfidence,
-          sourceImpression: input.sourceImpression ?? null,
-          sourceGroup,
-          causalRootId,
-          emotionJson: input.emotionJson ?? null,
-          subjectiveTime: input.subjectiveTime ?? null,
-          contentEpoch,
-          stateVersion,
-          lifecycle: input.lifecycle ?? 'ACTIVE',
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        }),
-      );
-      return toNodeView(row);
+      try {
+        const row = translatePersistenceFailure(() =>
+          memoryNodes.insert({
+            id: input.id,
+            personaId: input.personaId,
+            sourceEventId: input.sourceEventId ?? null,
+            kind: input.kind,
+            payloadEnc,
+            keyId,
+            ...(keyId !== null && reservationOwner !== null
+              ? { keyReservationOwner: reservationOwner }
+              : {}),
+            vividness: input.vividness,
+            accessibility: input.accessibility,
+            stability: input.stability,
+            salience: input.salience,
+            subjectiveConfidence: input.subjectiveConfidence,
+            sourceImpression: input.sourceImpression ?? null,
+            sourceGroup,
+            causalRootId,
+            emotionJson: input.emotionJson ?? null,
+            subjectiveTime: input.subjectiveTime ?? null,
+            contentEpoch,
+            stateVersion,
+            lifecycle: input.lifecycle ?? 'ACTIVE',
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          }),
+        );
+        reservationOwner = null;
+        return toNodeView(row);
+      } catch (error) {
+        if (keyId !== null && reservationOwner !== null) {
+          abandonKeyReservation(input.personaId, keyId, reservationOwner);
+        }
+        throw error;
+      }
     },
 
     getNode(personaId: PersonaId, nodeId: MemoryNodeId): GetMemoryNodeResult | null {
@@ -682,21 +750,48 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         }
       }
 
+      let reservationOwner: string | null = null;
+      let reservationPointer: string | null = null;
       if (Object.hasOwn(changes, 'payload') && changes['payload'] !== undefined) {
         const payload = changes['payload'];
         if (payload === null) {
           patch.payloadEnc = null;
           patch.keyId = null;
         } else {
-          const encrypted = encryptPayload(
-            input.personaId,
-            'node',
-            input.id,
-            'payload_enc',
-            payload as MemoryPayloadInput,
+          if (typeof payload !== 'object') invalidArgument('changes.payload');
+          const payloadInput = payload as MemoryPayloadInput;
+          if (typeof payloadInput.text !== 'string') invalidArgument('changes.payload');
+          assertSubjectiveKeyPointer(payloadInput.keyPointer);
+          const existing = translatePersistenceFailure(() =>
+            memoryNodes.getById(input.personaId, input.id),
           );
-          patch.payloadEnc = encrypted.payloadEnc;
-          patch.keyId = encrypted.keyId;
+          if (existing === null) {
+            return null;
+          }
+          if (existing.keyId !== payloadInput.keyPointer) {
+            reservationOwner = newReservationOwner();
+            reservationPointer = payloadInput.keyPointer;
+            stageKeyReservation(input.personaId, reservationPointer, reservationOwner);
+          }
+          patch.payloadEnc = null;
+          patch.keyId = null;
+          // Encryption runs after the staged reservation exists.
+          try {
+            const encrypted = encryptPayload(
+              input.personaId,
+              'node',
+              input.id,
+              'payload_enc',
+              payloadInput,
+            );
+            patch.payloadEnc = encrypted.payloadEnc;
+            patch.keyId = encrypted.keyId;
+          } catch (error) {
+            if (reservationOwner !== null && reservationPointer !== null) {
+              abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
+            }
+            throw error;
+          }
         }
       }
 
@@ -754,19 +849,30 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
       }
 
       const updatedAt = readNow();
-      const row = translatePersistenceFailure(() =>
-        memoryNodes.updateCas({
-          personaId: input.personaId,
-          id: input.id,
-          expectedStateVersion: input.expectedStateVersion,
-          ...(input.expectedContentEpoch === undefined
-            ? {}
-            : { expectedContentEpoch: input.expectedContentEpoch }),
-          changes: patch,
-          updatedAt,
-        }),
-      );
-      return row === null ? null : toNodeView(row);
+      try {
+        const row = translatePersistenceFailure(() =>
+          memoryNodes.updateCas({
+            personaId: input.personaId,
+            id: input.id,
+            expectedStateVersion: input.expectedStateVersion,
+            ...(input.expectedContentEpoch === undefined
+              ? {}
+              : { expectedContentEpoch: input.expectedContentEpoch }),
+            changes: patch,
+            ...(reservationOwner !== null ? { keyReservationOwner: reservationOwner } : {}),
+            updatedAt,
+          }),
+        );
+        if (row === null && reservationOwner !== null && reservationPointer !== null) {
+          abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
+        }
+        return row === null ? null : toNodeView(row);
+      } catch (error) {
+        if (reservationOwner !== null && reservationPointer !== null) {
+          abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
+        }
+        throw error;
+      }
     },
 
     replaceNodeContent(input: ReplaceNodeContentInput): MemoryNodeView | null {
@@ -781,35 +887,58 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         invalidArgument('expectedContentEpoch');
       }
 
+      if (typeof input.payload.text !== 'string') {
+        invalidArgument('payload');
+      }
+      assertSubjectiveKeyPointer(input.payload.keyPointer);
       const existing = translatePersistenceFailure(() =>
         memoryNodes.getById(input.personaId, input.id),
       );
       if (existing === null) {
         return null;
       }
-      const encrypted = encryptPayload(
-        input.personaId,
-        'node',
-        input.id,
-        'payload_enc',
-        input.payload,
-      );
+      let encrypted: { readonly payloadEnc: Uint8Array; readonly keyId: string };
+      let reservationOwner: string | null = null;
+      if (existing.keyId !== input.payload.keyPointer) {
+        reservationOwner = newReservationOwner();
+        stageKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
+      }
+      try {
+        encrypted = encryptPayload(input.personaId, 'node', input.id, 'payload_enc', input.payload);
+      } catch (error) {
+        if (reservationOwner !== null) {
+          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
+        }
+        throw error;
+      }
       const updatedAt = readNow();
-      const row = translatePersistenceFailure(() =>
-        memoryNodes.updateCas({
-          personaId: input.personaId,
-          id: input.id,
-          expectedStateVersion: input.expectedStateVersion,
-          expectedContentEpoch: input.expectedContentEpoch,
-          changes: {
-            payloadEnc: encrypted.payloadEnc,
-            keyId: encrypted.keyId,
-            contentEpoch: nextContentEpoch,
-          },
-          updatedAt,
-        }),
-      );
+      let row: MemoryNodeRow | null;
+      try {
+        row = translatePersistenceFailure(() =>
+          memoryNodes.updateCas({
+            personaId: input.personaId,
+            id: input.id,
+            expectedStateVersion: input.expectedStateVersion,
+            expectedContentEpoch: input.expectedContentEpoch,
+            changes: {
+              payloadEnc: encrypted.payloadEnc,
+              keyId: encrypted.keyId,
+              contentEpoch: nextContentEpoch,
+            },
+            ...(reservationOwner !== null ? { keyReservationOwner: reservationOwner } : {}),
+            updatedAt,
+          }),
+        );
+      } catch (error) {
+        if (reservationOwner !== null) {
+          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
+        }
+        throw error;
+      }
       if (row === null) {
+        if (reservationOwner !== null) {
+          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
+        }
         return null;
       }
       const oldKeyId = existing.keyId;
@@ -844,29 +973,54 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
 
       let contentEnc: Uint8Array | null = null;
       let keyId: string | null = null;
+      let reservationOwner: string | null = null;
       if (input.content !== undefined && input.content !== null) {
-        const encrypted = encryptPayload(
-          input.personaId,
-          'fragment',
-          input.id,
-          'content_enc',
-          input.content,
-        );
-        contentEnc = encrypted.payloadEnc;
-        keyId = encrypted.keyId;
+        const content = input.content;
+        if (typeof content !== 'object' || typeof content.text !== 'string') {
+          invalidArgument('content');
+        }
+        assertSubjectiveKeyPointer(content.keyPointer);
+        reservationOwner = newReservationOwner();
+        stageKeyReservation(input.personaId, content.keyPointer, reservationOwner);
+        try {
+          const encrypted = encryptPayload(
+            input.personaId,
+            'fragment',
+            input.id,
+            'content_enc',
+            content,
+          );
+          contentEnc = encrypted.payloadEnc;
+          keyId = encrypted.keyId;
+        } catch (error) {
+          abandonKeyReservation(input.personaId, content.keyPointer, reservationOwner);
+          reservationOwner = null;
+          throw error;
+        }
       }
 
-      const row = translatePersistenceFailure(() =>
-        memoryFragments.insert({
-          id: input.id,
-          personaId: input.personaId,
-          nodeId: input.nodeId,
-          ordinal: input.ordinal,
-          contentEnc,
-          keyId,
-        }),
-      );
-      return toFragmentView(row);
+      try {
+        const row = translatePersistenceFailure(() =>
+          memoryFragments.insert({
+            id: input.id,
+            personaId: input.personaId,
+            nodeId: input.nodeId,
+            ordinal: input.ordinal,
+            contentEnc,
+            keyId,
+            ...(keyId !== null && reservationOwner !== null
+              ? { keyReservationOwner: reservationOwner }
+              : {}),
+          }),
+        );
+        reservationOwner = null;
+        return toFragmentView(row);
+      } catch (error) {
+        if (keyId !== null && reservationOwner !== null) {
+          abandonKeyReservation(input.personaId, keyId, reservationOwner);
+        }
+        throw error;
+      }
     },
 
     getFragment(

@@ -36,6 +36,7 @@ const EDGE_1 = `edg_${BODY}0E11` as MemoryEdgeId;
 const ADAPTER = 'minecraft' as AdapterId;
 const SOURCE = 'minecraft.chat' as SourceId;
 const TTL = 60_000;
+const KEY_RESERVATION_OWNER = 'test-batch-owner';
 
 function open(): { store: Store; repos: Repositories } {
   const store = openMigratedStore();
@@ -114,6 +115,7 @@ function fragment(
     ordinal: 0,
     contentEnc: new Uint8Array([1, 2, 3]),
     keyId: `subjective:frg.${id}`,
+    keyReservationOwner: KEY_RESERVATION_OWNER,
     ...overrides,
   };
 }
@@ -162,6 +164,24 @@ function baseBatch(
     fragments: [fragment(FRAG_1, personaId, NODE_1)],
     edges: [edge(EDGE_1, personaId, NODE_1, NODE_2)],
   };
+}
+
+function ensureKeysStaged(
+  repos: Repositories,
+  batch: Parameters<Repositories['memoryEncodes']['write']>[0],
+): void {
+  for (const row of [...batch.nodes, ...batch.fragments]) {
+    if (row.keyId === undefined || row.keyId === null) continue;
+    const owner = row.keyReservationOwner;
+    if (owner === undefined) continue;
+    if (repos.memoryKeyLedger.getByPointer(batch.personaId, row.keyId) === null) {
+      repos.memoryKeyLedger.stage({
+        personaId: batch.personaId,
+        keyPointer: row.keyId,
+        reservationOwner: owner,
+      });
+    }
+  }
 }
 
 function codeOf(run: () => unknown): string {
@@ -252,7 +272,9 @@ describe('memoryEncodes.write (S1 batch entry)', () => {
       updatedAt: NOW + 5,
     });
 
-    const result = repos.memoryEncodes.write(baseBatch());
+    const batch = baseBatch();
+    ensureKeysStaged(repos, batch);
+    const result = repos.memoryEncodes.write(batch);
     expect(result).toEqual({
       status: 'committed',
       nodeIds: [NODE_1, NODE_2],
@@ -281,7 +303,9 @@ describe('memoryEncodes.write (S1 batch entry)', () => {
       outcome: 'fully_aware',
       updatedAt: NOW + 5,
     });
-    expect(repos.memoryEncodes.write(baseBatch()).status).toBe('committed');
+    const firstBatch = baseBatch();
+    ensureKeysStaged(repos, firstBatch);
+    expect(repos.memoryEncodes.write(firstBatch).status).toBe('committed');
 
     const duplicate = repos.memoryEncodes.write({
       ...baseBatch(),
@@ -300,7 +324,9 @@ describe('memoryEncodes.write (S1 batch entry)', () => {
     seedPersona(repos, PERSONA_A);
     seedAcceptedEvent(repos, { id: EVENT_A, personaId: PERSONA_A, ref: 'e1' });
 
-    expect(repos.memoryEncodes.write(baseBatch())).toEqual({
+    const staleBatch = baseBatch();
+    ensureKeysStaged(repos, staleBatch);
+    expect(repos.memoryEncodes.write(staleBatch)).toEqual({
       status: 'stale',
       reason: 'event_attention_ineligible',
     });
@@ -354,7 +380,9 @@ describe('memoryEncodes.write (S1 batch entry)', () => {
       node(NODE_2, PERSONA_A, null as unknown as EventId, { sourceEventId: null }),
     );
 
-    expect(codeOf(() => repos.memoryEncodes.write(baseBatch()))).toBe('unique_conflict');
+    const batch = baseBatch();
+    ensureKeysStaged(repos, batch);
+    expect(codeOf(() => repos.memoryEncodes.write(batch))).toBe('unique_conflict');
     expect(countRows(store, 'memory_nodes')).toBe(1);
     expect(countRows(store, 'memory_fragments')).toBe(0);
     expect(countRows(store, 'memory_edges')).toBe(0);

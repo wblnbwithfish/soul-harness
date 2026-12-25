@@ -30,6 +30,12 @@ import { createMemoryEdgeRepository } from './memory-edges.js';
 import { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 import { createMemoryFragmentRepository } from './memory-fragments.js';
 import { createMemoryNodeRepository } from './memory-nodes.js';
+import {
+  createMemoryKeyLedgerRepository,
+  type MemoryKeyLedgerOptions,
+} from './memory-key-ledger.js';
+import { createMemoryForgetAftercareRepository } from './memory-forget-aftercare.js';
+import { auditLegacyMemoryKeys } from './memory-key-audit.js';
 import { createPersonaSecurityModeAuditRepository } from './security-mode-audits.js';
 import {
   createErasureTombstoneRepository,
@@ -169,6 +175,64 @@ export type {
   UpdateMemoryEdgeCasInput,
 } from './memory-edges.js';
 
+export {
+  DEFAULT_KEY_CLAIM_LEASE_MS,
+  DEFAULT_STAGED_RESERVATION_LEASE_MS,
+  MEMORY_KEY_LEDGER_STATES,
+  activateStagedKeyInTx,
+  createMemoryKeyLedgerRepository,
+  markKeyPendingDestroyInTx,
+} from './memory-key-ledger.js';
+export type {
+  AbandonKeyReservationInput,
+  AcquireOrphanReclaimInput,
+  ActivateStagedKeyInput,
+  ClaimKeyWorkInput,
+  FailKeyWorkInput,
+  FencedKeyWriteInput,
+  KeyDestructionOrigin,
+  KeyLedgerTraceEvent,
+  KeyLedgerTraceInfo,
+  MarkPendingDestroyInput,
+  MemoryKeyLedgerOptions,
+  MemoryKeyLedgerRepository,
+  MemoryKeyLedgerRow,
+  MemoryKeyLedgerState,
+  MemoryKeyOwnerKind,
+  StageKeyReservationInput,
+} from './memory-key-ledger.js';
+
+export {
+  AFTERCARE_BACKOFF_BASE_MS,
+  AFTERCARE_BACKOFF_MAX_MS,
+  AFTERCARE_DEFAULT_LEASE_MS,
+  AFTERCARE_STEP_ORDER,
+  aftercareBackoffMs,
+  createMemoryForgetAftercareRepository,
+  enqueueAftercareInTx,
+} from './memory-forget-aftercare.js';
+export type {
+  AftercareOptions,
+  AftercareRow,
+  AftercareStep,
+  AftercareStepsPending,
+  ClaimAftercareInput,
+  ClearAftercareStepInput,
+  EnqueueAftercareInput,
+  FailAftercareInput,
+  MemoryForgetAftercareRepository,
+  RenewAftercareInput,
+} from './memory-forget-aftercare.js';
+
+export { auditLegacyMemoryKeys, summarizeLegacyKeyAudit } from './memory-key-audit.js';
+export type {
+  CrossTableDuplicateEvidence,
+  DuplicateKeyEvidence,
+  LegacyMemoryKeyAuditOptions,
+  LegacyMemoryKeyAuditReport,
+  RowKeyEvidence,
+} from './memory-key-audit.js';
+
 export { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 export type {
   MemoryEncodeBatchInput,
@@ -264,6 +328,7 @@ export { DEFAULT_LIST_LIMIT, JSON_SCHEMA_IDS, MAX_LIST_LIMIT } from './shared.js
 export function createRepositories(
   store: Store,
   eventNotificationOptions: EventNotificationOptions = {},
+  maintenanceOptions: MemoryKeyLedgerOptions = {},
 ) {
   return {
     adapterRegistry: createAdapterRegistryRepository(store),
@@ -280,10 +345,13 @@ export function createRepositories(
     runtimeState: createRuntimeStateRepository(store),
     checkpoints: createCheckpointRepository(store),
     schemaMigrations: createSchemaMigrationsRepository(store),
-    memoryNodes: createMemoryNodeRepository(store),
-    memoryFragments: createMemoryFragmentRepository(store),
+    memoryNodes: createMemoryNodeRepository(store, maintenanceOptions),
+    memoryFragments: createMemoryFragmentRepository(store, maintenanceOptions),
     memoryEdges: createMemoryEdgeRepository(store),
-    memoryEncodes: createMemoryEncodeBatchRepository(store),
+    memoryEncodes: createMemoryEncodeBatchRepository(store, maintenanceOptions),
+    memoryKeyLedger: createMemoryKeyLedgerRepository(store, maintenanceOptions),
+    memoryForgetAftercare: createMemoryForgetAftercareRepository(store, maintenanceOptions),
+    auditLegacyMemoryKeys,
     activationStates: createActivationStateRepository(store),
     factualRecords: createFactualRecordRepository(store),
     factualGateAudits: createFactualGateAuditRepository(store),

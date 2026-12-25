@@ -22,6 +22,7 @@ import {
   FRAG_2,
   KEY_1,
   KEY_2,
+  KEY_3,
   NODE_1,
   PERSONA_A,
   baseNodeInput,
@@ -156,7 +157,7 @@ describe('package surface and boundary', () => {
 
 describe('error model', () => {
   it('gives every code a fixed, content-free message', () => {
-    expect(MEMORY_GRAPH_ERROR_CODES.length).toBe(16);
+    expect(MEMORY_GRAPH_ERROR_CODES.length).toBe(17);
     for (const code of MEMORY_GRAPH_ERROR_CODES) {
       const error = new MemoryGraphError(code, { details: { field: 'x' } });
       expect(error.name).toBe('MemoryGraphError');
@@ -188,7 +189,7 @@ describe('error model', () => {
       personaId: PERSONA_A,
       nodeId: NODE_1,
       ordinal: 1,
-      content: { text: 'other', keyPointer: KEY_1 },
+      content: { text: 'other', keyPointer: KEY_3 },
     });
 
     // Tamper a ciphertext byte directly so decryption fails with the canary inside.
