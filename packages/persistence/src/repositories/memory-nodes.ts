@@ -489,6 +489,24 @@ export function createMemoryNodeRepository(
         if (existing === null) {
           return null;
         }
+        // R1-B2.R1 fix A: evaluate the CAS preconditions BEFORE any ledger
+        // transition. The write lock (BEGIN IMMEDIATE) guarantees the row read
+        // here cannot be modified by another writer before our UPDATE inside
+        // this transaction, so a mismatch here is equivalent to the UPDATE
+        // matching 0 rows. Returning early on a CAS miss means no staged key
+        // is ever activated for a write that will not happen — the previous
+        // order could commit an activated key with no content row referencing
+        // it (active orphan), and the service-side `abandonKeyReservation`
+        // cannot undo an activation.
+        if (existing.stateVersion !== input.expectedStateVersion) {
+          return null;
+        }
+        if (
+          input.expectedContentEpoch !== undefined &&
+          existing.contentEpoch !== input.expectedContentEpoch
+        ) {
+          return null;
+        }
         const oldKeyId = existing.keyId;
         const keyIdChanged =
           Object.hasOwn(input.changes, 'keyId') && input.changes.keyId !== oldKeyId;
@@ -520,7 +538,14 @@ export function createMemoryNodeRepository(
           .prepare(`UPDATE memory_nodes SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`)
           .run(...params, ...whereParams).changes;
         if (Number(changes) === 0) {
-          return null;
+          // Unreachable while the CAS preconditions above hold and the write
+          // lock is held; kept as a fail-closed invariant guard. Rolling back
+          // (instead of returning null) prevents committing an activated key
+          // with no content row referencing it.
+          throw new PersistenceError(
+            'db_error',
+            'memory node CAS UPDATE matched 0 rows despite passing preconditions',
+          );
         }
         // B2 (OD-6=A): the row stopped holding its previous key (replaced or
         // cleared). The ledger row must leave `active` in this same transaction;
@@ -546,23 +571,35 @@ export function createMemoryNodeRepository(
       });
     },
 
-    deleteById(personaId: PersonaId, id: MemoryNodeId): boolean {
+    /**
+     * R1-B2.R1 fix B: returns the key identity actually retired by THIS delete
+     * transaction (`retiredKeyPointer`), so the caller's immediate Provider
+     * invalidation targets the key the content row held at deletion time —
+     * not a pre-read snapshot that a concurrent replacement may have made
+     * stale. `deleted=false` when the node does not exist; `retiredKeyPointer`
+     * is `null` for keyless rows and failed deletes.
+     */
+    deleteById(
+      personaId: PersonaId,
+      id: MemoryNodeId,
+    ): { readonly deleted: boolean; readonly retiredKeyPointer: string | null } {
       assertPersonaId(personaId);
       assertMemoryNodeId(id);
       return withWrite(store, (tx) => {
         const existing = selectById(tx, personaId, id);
         if (existing === null) {
-          return false;
+          return { deleted: false, retiredKeyPointer: null };
         }
         const changes = tx
           .prepare('DELETE FROM memory_nodes WHERE persona_id = ? AND id = ?')
           .run(personaId, id).changes;
         if (Number(changes) === 0) {
-          return false;
+          return { deleted: false, retiredKeyPointer: null };
         }
         // B2 (OD-6=A): deleting a keyed node retires its payload key in the
         // same transaction. A fragments/edges foreign-key violation aborts
         // before any ledger transition is attempted.
+        let retiredKeyPointer: string | null = null;
         if (existing.keyId !== null) {
           retireContentKeyInTx(
             tx,
@@ -574,8 +611,9 @@ export function createMemoryNodeRepository(
             },
             ledgerOptions,
           );
+          retiredKeyPointer = existing.keyId;
         }
-        return true;
+        return { deleted: true, retiredKeyPointer };
       });
     },
   };
