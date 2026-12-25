@@ -376,6 +376,12 @@ export function createFactualRecordServiceInternal(
                 updatedAt: row.updatedAt,
               };
             } catch (error) {
+              // B2 (OD-9=A): a reused key pointer can never become a new row.
+              // The repository pre-check (and the ux_factual_persona_key unique
+              // index) rejects it before any other conflict is possible.
+              if (isPersistenceError(error) && error.code === 'key_pointer_occupied') {
+                fail('factual_invalid_argument');
+              }
               if (isPersistenceError(error) && error.code === 'unique_conflict') {
                 if (attempt === MAX_ID_ATTEMPTS - 1) {
                   fail('factual_id_collision');

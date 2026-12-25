@@ -752,8 +752,18 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
 
       let reservationOwner: string | null = null;
       let reservationPointer: string | null = null;
+      // B2 (OD-6=A): `undefined` — payload untouched; `null`/pointer — the row's
+      // current key captured before the CAS, invalidated only after commit.
+      let previousKeyId: string | null | undefined;
       if (Object.hasOwn(changes, 'payload') && changes['payload'] !== undefined) {
         const payload = changes['payload'];
+        const existing = translatePersistenceFailure(() =>
+          memoryNodes.getById(input.personaId, input.id),
+        );
+        if (existing === null) {
+          return null;
+        }
+        previousKeyId = existing.keyId;
         if (payload === null) {
           patch.payloadEnc = null;
           patch.keyId = null;
@@ -762,17 +772,15 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
           const payloadInput = payload as MemoryPayloadInput;
           if (typeof payloadInput.text !== 'string') invalidArgument('changes.payload');
           assertSubjectiveKeyPointer(payloadInput.keyPointer);
-          const existing = translatePersistenceFailure(() =>
-            memoryNodes.getById(input.personaId, input.id),
-          );
-          if (existing === null) {
-            return null;
+          // B2 (OD-4/OD-9=A): replacing content must use a new, exclusive
+          // pointer. Re-encrypting changed content under the row's current
+          // pointer would bypass the old key's lifecycle transition.
+          if (payloadInput.keyPointer === existing.keyId) {
+            invalidArgument('changes.payload.keyPointer');
           }
-          if (existing.keyId !== payloadInput.keyPointer) {
-            reservationOwner = newReservationOwner();
-            reservationPointer = payloadInput.keyPointer;
-            stageKeyReservation(input.personaId, reservationPointer, reservationOwner);
-          }
+          reservationOwner = newReservationOwner();
+          reservationPointer = payloadInput.keyPointer;
+          stageKeyReservation(input.personaId, reservationPointer, reservationOwner);
           patch.payloadEnc = null;
           patch.keyId = null;
           // Encryption runs after the staged reservation exists.
@@ -866,6 +874,16 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         if (row === null && reservationOwner !== null && reservationPointer !== null) {
           abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
         }
+        if (row !== null && previousKeyId !== undefined && previousKeyId !== null) {
+          // B2 (OD-6=A): the ledger transition to `pending_destroy` already
+          // committed inside the content transaction (repository CAS); the
+          // provider invalidation is immediate hygiene, never a substitute.
+          keyProvider.invalidate({
+            personaId: input.personaId,
+            domain: 'subjective',
+            keyPointer: previousKeyId,
+          });
+        }
         return row === null ? null : toNodeView(row);
       } catch (error) {
         if (reservationOwner !== null && reservationPointer !== null) {
@@ -897,18 +915,19 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
       if (existing === null) {
         return null;
       }
-      let encrypted: { readonly payloadEnc: Uint8Array; readonly keyId: string };
-      let reservationOwner: string | null = null;
-      if (existing.keyId !== input.payload.keyPointer) {
-        reservationOwner = newReservationOwner();
-        stageKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
+      // B2 (OD-4/OD-9=A): content replacement always rotates to a new,
+      // exclusive pointer; reusing the row's current pointer would bypass the
+      // old key's `pending_destroy` transition.
+      if (existing.keyId === input.payload.keyPointer) {
+        invalidArgument('payload.keyPointer');
       }
+      let encrypted: { readonly payloadEnc: Uint8Array; readonly keyId: string };
+      const reservationOwner = newReservationOwner();
+      stageKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
       try {
         encrypted = encryptPayload(input.personaId, 'node', input.id, 'payload_enc', input.payload);
       } catch (error) {
-        if (reservationOwner !== null) {
-          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
-        }
+        abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
         throw error;
       }
       const updatedAt = readNow();
@@ -925,20 +944,16 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
               keyId: encrypted.keyId,
               contentEpoch: nextContentEpoch,
             },
-            ...(reservationOwner !== null ? { keyReservationOwner: reservationOwner } : {}),
+            keyReservationOwner: reservationOwner,
             updatedAt,
           }),
         );
       } catch (error) {
-        if (reservationOwner !== null) {
-          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
-        }
+        abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
         throw error;
       }
       if (row === null) {
-        if (reservationOwner !== null) {
-          abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
-        }
+        abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
         return null;
       }
       const oldKeyId = existing.keyId;
@@ -955,7 +970,28 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
     deleteNode(personaId: PersonaId, nodeId: MemoryNodeId): boolean {
       assertPersonaId(personaId);
       assertMemoryNodeId(nodeId);
-      return translatePersistenceFailure(() => memoryNodes.deleteById(personaId, nodeId));
+      // B2 (OD-6=A): an existing row is read first so the payload key can be
+      // invalidated after the commit. The repository delete retires the key
+      // (active -> pending_destroy) inside the same transaction; fragments or
+      // edges referencing the node reject the delete via the existing foreign
+      // keys (mapped to memory_invalid_argument) before any ledger transition.
+      const existing = translatePersistenceFailure(() => memoryNodes.getById(personaId, nodeId));
+      if (existing === null) {
+        return false;
+      }
+      const deleted = translatePersistenceFailure(() => memoryNodes.deleteById(personaId, nodeId));
+      if (!deleted) {
+        return false;
+      }
+      if (existing.keyId !== null) {
+        assertSubjectiveKeyPointer(existing.keyId, 'keyId');
+        keyProvider.invalidate({
+          personaId,
+          domain: 'subjective',
+          keyPointer: existing.keyId,
+        });
+      }
+      return true;
     },
 
     createFragment(input: CreateMemoryFragmentInput): MemoryFragmentView {
@@ -1079,41 +1115,19 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
     forgetNodeFragments(personaId: PersonaId, nodeId: MemoryNodeId): ForgetNodeFragmentsResult {
       assertPersonaId(personaId);
       assertMemoryNodeId(nodeId, 'nodeId');
-      const pointers = new Set<string>();
-      let deletedFragments = 0;
-
-      for (;;) {
-        const rows = translatePersistenceFailure(() =>
-          memoryFragments.listByNode(personaId, nodeId, MAX_LIST_LIMIT),
-        );
-        if (rows.length === 0) {
-          break;
-        }
-        let deletedThisPass = 0;
-        for (const row of rows) {
-          assertCipherPointerPair(row.contentEnc, row.keyId, 'content_enc');
-          const deleted = translatePersistenceFailure(() =>
-            memoryFragments.deleteById(personaId, row.id),
-          );
-          if (deleted) {
-            deletedThisPass += 1;
-            deletedFragments += 1;
-            if (row.keyId !== null) {
-              assertSubjectiveKeyPointer(row.keyId, 'keyId');
-              pointers.add(row.keyId);
-            }
-          }
-        }
-        if (deletedThisPass === 0) {
-          break;
-        }
-      }
-
-      const invalidatedKeyPointers = [...pointers];
+      // B2 (OD-6=A): one atomic transaction deletes every fragment of the node
+      // and retires all of their ledger rows (active -> pending_destroy). Any
+      // ledger inconsistency rolls the whole batch back — no partial deletion,
+      // no partially retired keys, no TOCTOU window between read and delete.
+      const result = translatePersistenceFailure(() =>
+        memoryFragments.forgetByNodeId(personaId, nodeId),
+      );
+      const invalidatedKeyPointers = [...result.retiredKeyPointers];
       for (const keyPointer of invalidatedKeyPointers) {
+        assertSubjectiveKeyPointer(keyPointer, 'keyId');
         keyProvider.invalidate({ personaId, domain: 'subjective', keyPointer });
       }
-      return { deletedFragments, invalidatedKeyPointers };
+      return { deletedFragments: result.deletedFragments, invalidatedKeyPointers };
     },
 
     createEdge(input: CreateMemoryEdgeInput): MemoryEdgeView {
