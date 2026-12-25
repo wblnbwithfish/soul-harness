@@ -435,6 +435,27 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     options.store,
     { now: clock },
   );
+  const keyLedger = createMemoryKeyLedgerRepository(options.store);
+
+  type D3StepName = 'key' | AftercareStep;
+  interface D3StepResult {
+    readonly step: D3StepName;
+    readonly status: 'ok' | 'failed' | 'not_responsible' | 'not_pending';
+    readonly errorCode: string | null;
+  }
+
+  function hasRecoverableKeyLedgerRows(personaId: string): boolean {
+    // Key destruction failure recovery lives in the key ledger state machine;
+    // aftercare only persists derived/checkpoint bits.
+    return keyLedger
+      .listByPersona(personaId as never, 500)
+      .some(
+        (entry) =>
+          entry.state === 'pending_destroy' ||
+          entry.state === 'destroying' ||
+          entry.state === 'reclaiming',
+      );
+  }
 
   function failTask(
     row: AftercareRow,
@@ -477,29 +498,56 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     }
 
     const steps = parseSteps(row.stepsPending);
-    const lastError = { code: null as string | null };
+    const results: D3StepResult[] = [];
     let stepsCleared = 0;
 
     // D3 order: key invalidation -> derived invalidation -> WAL checkpoint.
-    // Key invalidation is not a persisted aftercare step; if it fails, retain
-    // the whole task and back off rather than clearing derived/checkpoint.
-    if (hooks.invalidateKeys !== undefined) {
+    // §6.2: every step is attempted independently; one failure never skips the
+    // remaining steps, and the complete failure set is logged.
+
+    // Step 1: key invalidation. An omitted hook means this caller is not
+    // responsible for the key step — it is explicitly recorded as
+    // `not_responsible`, never as success. Failure recovery for keys is owned
+    // by the key ledger state machine.
+    let keyResult: D3StepResult;
+    if (hooks.invalidateKeys === undefined) {
+      keyResult = { step: 'key', status: 'not_responsible', errorCode: null };
+      safeLog(logger, 'warn', 'memory_aftercare_key_step_not_responsible', {
+        personaId: row.personaId,
+        eraseEpoch: row.eraseEpoch,
+      });
+    } else {
       try {
         hooks.invalidateKeys(row.personaId);
+        keyResult = { step: 'key', status: 'ok', errorCode: null };
       } catch (error) {
-        const counter = { failed: 0, lostFencing: 0 };
-        failTask(row, errorCodeOf(error), counter);
-        return {
-          outcome: counter.lostFencing > 0 ? 'lost_fencing' : 'failed',
-          stepsCleared: 0,
-        };
+        keyResult = { step: 'key', status: 'failed', errorCode: errorCodeOf(error) };
       }
+    }
+    results.push(keyResult);
+
+    const keyFailed = keyResult.status === 'failed';
+    // Evaluate durable key recovery evidence before any persisted step is
+    // cleared. If key failed and the ledger has no recoverable state row, the
+    // aftercare task itself must not silently disappear when its persisted
+    // steps succeed.
+    const keyRecoveryInLedger = keyFailed && hasRecoverableKeyLedgerRows(row.personaId);
+    if (keyFailed) {
+      safeLog(logger, 'error', 'memory_aftercare_key_step_failed', {
+        personaId: row.personaId,
+        eraseEpoch: row.eraseEpoch,
+        errorCode: keyResult.errorCode ?? 'key_invalidate_failed',
+        keyRecovery: keyRecoveryInLedger ? 'ledger' : 'aftercare_retained',
+      });
     }
 
     const completedSteps: AftercareStep[] = [];
     const failedSteps = new Set<AftercareStep>();
     let lostFencing = false;
+    let rowDeleted = false;
+
     for (const step of steps) {
+      let stepResult: D3StepResult;
       try {
         if (step === 'derived') {
           if (hooks.invalidateDerived === undefined) {
@@ -516,21 +564,28 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
           }
           hooks.checkpoint();
         }
+        stepResult = { step, status: 'ok', errorCode: null };
       } catch (error) {
+        stepResult = { step, status: 'failed', errorCode: errorCodeOf(error) };
+      }
+      results.push(stepResult);
+
+      if (stepResult.status !== 'ok') {
         failedSteps.add(step);
-        if (lastError.code === null) {
-          lastError.code = errorCodeOf(error);
-        }
         // §6.2: attempt every pending step independently even after one fails.
         continue;
       }
+
       completedSteps.push(step);
-      // Every pending step is attempted; successful steps are removed from
-      // steps_pending while failed/not-yet-run steps stay pending.
       const remainingFromOriginal = steps.filter(
         (s) => failedSteps.has(s) || !completedSteps.includes(s),
       );
       if (remainingFromOriginal.length === 0 && failedSteps.size === 0) {
+        if (keyFailed && !keyRecoveryInLedger) {
+          // Do not delete the last recovery clue while key failure has no
+          // durable ledger backing: retain this step bit and fail-release below.
+          continue;
+        }
         // Last step: direct fenced DELETE in the same transaction.
         const deleted = aftercare.complete({
           personaId: row.personaId,
@@ -542,6 +597,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
           lostFencing = true;
           break;
         }
+        rowDeleted = true;
         stepsCleared += 1;
       } else {
         const cleared = aftercare.clearStep({
@@ -559,6 +615,37 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       }
     }
 
+    const failures = results.filter((result) => result.status === 'failed');
+    const failedStepsSummary = failures
+      .map((result) => `${result.step}:${result.errorCode ?? 'unknown_error'}`)
+      .join(',');
+    const byStep = (name: D3StepName): D3StepResult =>
+      results.find((result) => result.step === name) ?? {
+        step: name,
+        status: 'not_pending',
+        errorCode: null,
+      };
+    safeLog(logger, 'info', 'memory_aftercare_steps', {
+      personaId: row.personaId,
+      eraseEpoch: row.eraseEpoch,
+      claimGeneration: row.claimGeneration,
+      keyStatus: byStep('key').status,
+      keyErrorCode: byStep('key').errorCode,
+      derivedStatus: byStep('derived').status,
+      derivedErrorCode: byStep('derived').errorCode,
+      checkpointStatus: byStep('checkpoint').status,
+      checkpointErrorCode: byStep('checkpoint').errorCode,
+      failureCount: failures.length,
+      failedSteps: failedStepsSummary,
+      keyRecovery: keyFailed
+        ? keyRecoveryInLedger
+          ? 'ledger'
+          : 'aftercare_retained'
+        : keyResult.status === 'not_responsible'
+          ? 'not_responsible'
+          : 'not_needed',
+    });
+
     if (lostFencing) {
       safeLog(logger, 'warn', 'memory_aftercare_lost_fencing', {
         personaId: row.personaId,
@@ -567,15 +654,34 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       });
       return { outcome: 'lost_fencing', stepsCleared };
     }
-    if (lastError.code !== null) {
-      const counter = { failed: 0, lostFencing: 0 };
-      failTask(row, lastError.code, counter);
-      return {
-        outcome: counter.lostFencing > 0 ? 'lost_fencing' : 'failed',
-        stepsCleared,
-      };
+
+    if (failures.length === 0) {
+      return { outcome: 'completed', stepsCleared };
     }
-    return { outcome: 'completed', stepsCleared };
+
+    // Deterministic representative for the single persisted last_error_code:
+    // key/derived take precedence over checkpoint (matches §6.2 mapping).
+    const primaryError =
+      keyResult.status === 'failed'
+        ? (keyResult.errorCode ?? 'key_invalidate_failed')
+        : (failures.find((result) => result.step === 'derived')?.errorCode ??
+          failures[0]?.errorCode ??
+          'aftercare_failed');
+
+    if (rowDeleted) {
+      // Persisted aftercare steps all succeeded and were deleted; the only
+      // failure is the key step and its recovery clue is the key ledger row.
+      // Report the task as failed for this run (not all-success), without
+      // trying to fail-release a row that no longer exists.
+      return { outcome: 'failed', stepsCleared };
+    }
+
+    const counter = { failed: 0, lostFencing: 0 };
+    failTask(row, primaryError, counter);
+    return {
+      outcome: counter.lostFencing > 0 ? 'lost_fencing' : 'failed',
+      stepsCleared,
+    };
   }
 
   const health = (): AftercareHealth => {

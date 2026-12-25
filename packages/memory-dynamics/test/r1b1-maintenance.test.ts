@@ -502,8 +502,11 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
     expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
   });
 
-  it('keeps all steps when key invalidation fails and does not run derived/checkpoint', () => {
+  it('attempts derived/checkpoint after key failure and preserves the key ledger recovery clue', () => {
     const fx = makeFixture();
+    // Persistent key destruction clue lives in the key ledger, not aftercare.
+    activateKey(fx, KEY_1);
+    fx.ledger.markPendingDestroy({ personaId: PERSONA_A, keyPointer: KEY_1 });
     fx.aftercare.enqueue({
       personaId: PERSONA_A,
       eraseEpoch: 2,
@@ -514,6 +517,7 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
       store: fx.store,
       now: () => fx.clock.value,
       workerId: 'ac-w1',
+      logger: loggerOf(fx.logs),
       hooks: {
         invalidateKeys: () => {
           order.push('keys');
@@ -527,13 +531,276 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
     });
     const report = worker.runOnce();
     expect(report.failed).toBe(1);
-    expect(order).toEqual(['keys']);
+    expect(report.completed).toBe(0);
+    // D3 independent attempts: key failure does not skip derived/checkpoint.
+    expect(order).toEqual(['keys', 'derived', 'checkpoint']);
+    // Persisted steps succeeded and cleared/deleted; the key failure remains a
+    // failed step in this run and its durable recovery clue is the ledger row.
+    expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)).toMatchObject({
+      state: 'pending_destroy',
+      destructionOrigin: 'content',
+      ownerId: NODE_A,
+      attemptCount: 0,
+    });
+    const keyFailureLog = fx.logs.find(
+      (entry) => entry.event === 'memory_aftercare_key_step_failed',
+    );
+    expect(keyFailureLog).toMatchObject({
+      level: 'error',
+      fields: {
+        personaId: PERSONA_A,
+        eraseEpoch: 2,
+        errorCode: 'key_invalidate_failed',
+        keyRecovery: 'ledger',
+      },
+    });
+    const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
+    expect(stepsLog?.fields).toMatchObject({
+      keyStatus: 'failed',
+      derivedStatus: 'ok',
+      checkpointStatus: 'ok',
+      failureCount: 1,
+      failedSteps: 'key:key_invalidate_failed',
+      keyRecovery: 'ledger',
+    });
+
+    // The preserved ledger clue is independently recoverable by the key worker.
+    const keyWorker = createKeyLedgerWorker({
+      store: fx.store,
+      keyProvider: fx.keyProvider,
+      now: () => fx.clock.value,
+      workerId: 'key-worker-after-aftercare',
+    });
+    expect(keyWorker.runOnce().contentDestroyed).toBe(1);
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)).toMatchObject({
+      state: 'destroyed',
+      destructionOrigin: 'content',
+    });
+  });
+
+  it('does not silently delete the aftercare task when key fails without ledger recovery evidence, and retries cleanly', () => {
+    const fx = makeFixture();
+    fx.aftercare.enqueue({
+      personaId: PERSONA_A,
+      eraseEpoch: 2,
+      stepsPending: 'derived,checkpoint',
+    });
+    let failKey = true;
+    const order: string[] = [];
+    const worker = createAftercareWorker({
+      store: fx.store,
+      now: () => fx.clock.value,
+      workerId: 'ac-w1',
+      backoffBaseMs: 1000,
+      logger: loggerOf(fx.logs),
+      hooks: {
+        invalidateKeys: () => {
+          order.push('keys');
+          if (failKey) {
+            const error = new Error('key fail');
+            (error as { code?: string }).code = 'key_invalidate_failed';
+            throw error;
+          }
+        },
+        invalidateDerived: () => order.push('derived'),
+        checkpoint: () => order.push('checkpoint'),
+      },
+    });
+    const first = worker.runOnce();
+    expect(first.failed).toBe(1);
+    expect(first.completed).toBe(0);
+    expect(order).toEqual(['keys', 'derived', 'checkpoint']);
+    // Derived succeeded and was cleared; the final step is retained because
+    // deleting the last clue without a ledger recovery row would lose the key
+    // failure. The failure is persisted with backoff.
+    expect(fx.aftercare.get(PERSONA_A, 2)).toMatchObject({
+      stepsPending: 'checkpoint',
+      attempts: 1,
+      lastErrorCode: 'key_invalidate_failed',
+      lastFailedAt: T,
+      nextAttemptAt: T + 1000,
+      claimedBy: null,
+      claimGeneration: 1,
+    });
+    const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
+    expect(stepsLog?.fields).toMatchObject({
+      keyStatus: 'failed',
+      derivedStatus: 'ok',
+      checkpointStatus: 'ok',
+      failureCount: 1,
+      failedSteps: 'key:key_invalidate_failed',
+      keyRecovery: 'aftercare_retained',
+    });
+
+    // Before backoff expiry nothing is claimed.
+    fx.clock.value = T + 999;
+    expect(worker.runOnce().claimed).toBe(0);
+
+    // At due time, key succeeds; only retained checkpoint reruns and the last
+    // step completes through the direct CAS DELETE path.
+    fx.clock.value = T + 1000;
+    failKey = false;
+    order.length = 0;
+    const second = worker.runOnce();
+    expect(second).toEqual({
+      claimed: 1,
+      completed: 1,
+      failed: 0,
+      lostFencing: 0,
+      partiallyCleared: 0,
+    });
+    expect(order).toEqual(['keys', 'checkpoint']);
+    expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+  });
+
+  it('collects the complete failure set across all failing D3 steps instead of only the first', () => {
+    const fx = makeFixture();
+    fx.aftercare.enqueue({
+      personaId: PERSONA_A,
+      eraseEpoch: 2,
+      stepsPending: 'derived,checkpoint',
+    });
+    const order: string[] = [];
+    const failWith = (code: string): never => {
+      const error = new Error(code);
+      (error as { code?: string }).code = code;
+      throw error;
+    };
+    const worker = createAftercareWorker({
+      store: fx.store,
+      now: () => fx.clock.value,
+      workerId: 'ac-w1',
+      logger: loggerOf(fx.logs),
+      hooks: {
+        invalidateKeys: () => {
+          order.push('keys');
+          return failWith('key_invalidate_failed');
+        },
+        invalidateDerived: () => {
+          order.push('derived');
+          return failWith('derived_failed');
+        },
+        checkpoint: () => {
+          order.push('checkpoint');
+          return failWith('checkpoint_failed');
+        },
+      },
+    });
+    const report = worker.runOnce();
+    expect(report.failed).toBe(1);
+    expect(report.completed).toBe(0);
+    expect(order).toEqual(['keys', 'derived', 'checkpoint']);
     expect(fx.aftercare.get(PERSONA_A, 2)).toMatchObject({
       stepsPending: 'derived,checkpoint',
       attempts: 1,
+      // key/derived precedence matches the §6.2 mapping; the full set is logged.
       lastErrorCode: 'key_invalidate_failed',
       claimedBy: null,
     });
+    const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
+    expect(stepsLog?.fields).toMatchObject({
+      keyStatus: 'failed',
+      keyErrorCode: 'key_invalidate_failed',
+      derivedStatus: 'failed',
+      derivedErrorCode: 'derived_failed',
+      checkpointStatus: 'failed',
+      checkpointErrorCode: 'checkpoint_failed',
+      failureCount: 3,
+      failedSteps: 'key:key_invalidate_failed,derived:derived_failed,checkpoint:checkpoint_failed',
+      keyRecovery: 'aftercare_retained',
+    });
+  });
+
+  it('collects derived+checkpoint failures without a key failure and preserves both pending steps', () => {
+    const fx = makeFixture();
+    fx.aftercare.enqueue({
+      personaId: PERSONA_A,
+      eraseEpoch: 2,
+      stepsPending: 'derived,checkpoint',
+    });
+    const order: string[] = [];
+    const worker = createAftercareWorker({
+      store: fx.store,
+      now: () => fx.clock.value,
+      workerId: 'ac-w1',
+      logger: loggerOf(fx.logs),
+      hooks: {
+        invalidateKeys: () => order.push('keys'),
+        invalidateDerived: () => {
+          order.push('derived');
+          const error = new Error('derived');
+          (error as { code?: string }).code = 'derived_failed';
+          throw error;
+        },
+        checkpoint: () => {
+          order.push('checkpoint');
+          const error = new Error('checkpoint');
+          (error as { code?: string }).code = 'checkpoint_failed';
+          throw error;
+        },
+      },
+    });
+    const report = worker.runOnce();
+    expect(report.failed).toBe(1);
+    expect(order).toEqual(['keys', 'derived', 'checkpoint']);
+    expect(fx.aftercare.get(PERSONA_A, 2)).toMatchObject({
+      stepsPending: 'derived,checkpoint',
+      attempts: 1,
+      lastErrorCode: 'derived_failed',
+      claimedBy: null,
+    });
+    const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
+    expect(stepsLog?.fields).toMatchObject({
+      keyStatus: 'ok',
+      derivedStatus: 'failed',
+      checkpointStatus: 'failed',
+      failureCount: 2,
+      failedSteps: 'derived:derived_failed,checkpoint:checkpoint_failed',
+      keyRecovery: 'not_needed',
+    });
+  });
+
+  it('records an omitted invalidateKeys hook as not_responsible instead of reporting the key step as success', () => {
+    const fx = makeFixture();
+    fx.aftercare.enqueue({
+      personaId: PERSONA_A,
+      eraseEpoch: 2,
+      stepsPending: 'derived,checkpoint',
+    });
+    const order: string[] = [];
+    const worker = createAftercareWorker({
+      store: fx.store,
+      now: () => fx.clock.value,
+      workerId: 'ac-w1',
+      logger: loggerOf(fx.logs),
+      hooks: {
+        invalidateDerived: () => order.push('derived'),
+        checkpoint: () => order.push('checkpoint'),
+      },
+    });
+    const report = worker.runOnce();
+    expect(report.completed).toBe(1);
+    expect(order).toEqual(['derived', 'checkpoint']);
+    expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+    const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
+    expect(stepsLog?.fields).toMatchObject({
+      keyStatus: 'not_responsible',
+      keyErrorCode: null,
+      derivedStatus: 'ok',
+      checkpointStatus: 'ok',
+      failureCount: 0,
+      keyRecovery: 'not_responsible',
+    });
+    expect(stepsLog?.fields['keyStatus']).not.toBe('ok');
+    expect(
+      fx.logs.some(
+        (entry) =>
+          entry.event === 'memory_aftercare_key_step_not_responsible' &&
+          entry.fields['personaId'] === PERSONA_A,
+      ),
+    ).toBe(true);
+    expect(fx.logs.some((entry) => entry.event === 'memory_aftercare_key_step_failed')).toBe(false);
   });
 
   it('shares claim rules with startup reconciliation and scheduled startup does not run synchronously', async () => {
