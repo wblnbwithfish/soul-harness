@@ -13,6 +13,7 @@ import {
   CANARY,
   CLOCK,
   KEY_A,
+  KEY_A_COPY,
   KEY_B,
   PERSONA_A,
   PERSONA_B,
@@ -229,7 +230,9 @@ describe('T3 — cross-mode / cross-persona isolation and fixed denial', () => {
       id: otherId,
       personaId: PERSONA_A,
       contentEnc: original.contentEnc,
-      encKeyId: original.encKeyId,
+      // B2 (OD-9=A): rows own distinct pointers; the denial still comes from
+      // the AAD entityId mismatch, not from pointer sharing.
+      encKeyId: KEY_A_COPY,
       sourceEventId: null,
       ciphertextSha256: original.ciphertextSha256,
       createdAt: CLOCK,
@@ -285,11 +288,15 @@ describe('T3 — cross-mode / cross-persona isolation and fixed denial', () => {
     // Same record id cannot be re-inserted; create a fresh record id with the
     // tampered blob but stale hash, then with a consistent hash (AEAD rejects).
     const staleId = 'fact_dddddddddddddddddddddddddddddddd' as FactualRecordId;
+    // The stale-hash row is denied at the integrity check before any key
+    // material is touched, so an unregistered (still format-valid) pointer is
+    // fine here; each row still owns its own pointer (B2 / OD-9=A).
+    const stalePointer = 'factual:key-00000006';
     fixture.repos.factualRecords.insert({
       id: staleId,
       personaId: PERSONA_A,
       contentEnc: original.contentEnc,
-      encKeyId: original.encKeyId,
+      encKeyId: stalePointer,
       sourceEventId: null,
       ciphertextSha256: '0'.repeat(64),
       createdAt: CLOCK,
@@ -307,7 +314,7 @@ describe('T3 — cross-mode / cross-persona isolation and fixed denial', () => {
       id: tamperedId,
       personaId: PERSONA_A,
       contentEnc: flipped,
-      encKeyId: original.encKeyId,
+      encKeyId: KEY_A_COPY,
       sourceEventId: null,
       ciphertextSha256: createHash('sha256').update(flipped).digest('hex'),
       createdAt: CLOCK,

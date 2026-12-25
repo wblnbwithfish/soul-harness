@@ -31,6 +31,7 @@ export const KEY_A = 'factual:key-00000001';
 export const KEY_A2 = 'factual:key-00000003';
 export const KEY_B = 'factual:key-00000002';
 export const KEY_A_NEW = 'factual:key-00000004';
+export const KEY_A_COPY = 'factual:key-00000005';
 
 export const CANARY = 'CANARY-FACTUAL-7f3a9c21-SECRET';
 export const CLOCK = 1_731_700_000_000;
@@ -82,8 +83,12 @@ export function createFixture(): FactualFixture {
 
   const keyA = randomBytes(32);
   const keyB = randomBytes(32);
+  const keyACopy = randomBytes(32);
   const keyProvider = createMemoryKeyProvider([
     { personaId: PERSONA_A, domain: 'factual', keyPointer: KEY_A, key: keyA },
+    // B2 (OD-9=A): a second persona-A pointer so multi-row fixtures can give
+    // every row its own pointer while still resolving a real key.
+    { personaId: PERSONA_A, domain: 'factual', keyPointer: KEY_A_COPY, key: keyACopy },
     { personaId: PERSONA_B, domain: 'factual', keyPointer: KEY_B, key: keyB },
   ]);
 

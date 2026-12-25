@@ -13,6 +13,7 @@ import type { FactualFixture } from './helpers/fixture.js';
 import {
   CANARY,
   KEY_A,
+  KEY_A_COPY,
   KEY_A_NEW,
   PERSONA_A,
   PERSONA_B,
@@ -157,7 +158,8 @@ describe('T1 / V1a — mode ① P0 write guard (real SQLite, injected key presen
     const fromBytes = service.createRecord({
       personaId: PERSONA_A,
       content: bytes,
-      keyPointer: KEY_A,
+      // B2 (OD-9=A): each row owns its pointer; the fixture injects KEY_A_COPY.
+      keyPointer: KEY_A_COPY,
     });
     expect(fromBytes.personaId).toBe(PERSONA_A);
     expect(fixture.rawBytesContain(CANARY)).toBe(false);
@@ -171,7 +173,8 @@ describe('T17 — factual record ID semantics and collision handling', () => {
     fixture.enableMode2(PERSONA_A);
     const service = fixture.createService();
     const a = service.createRecord({ personaId: PERSONA_A, content: 'a', keyPointer: KEY_A });
-    const b = service.createRecord({ personaId: PERSONA_A, content: 'b', keyPointer: KEY_A });
+    // B2 (OD-9=A): the second row owns its own pointer.
+    const b = service.createRecord({ personaId: PERSONA_A, content: 'b', keyPointer: KEY_A_COPY });
     for (const id of [a.recordId, b.recordId]) {
       expect(isFactualRecordId(id)).toBe(true);
       expect(id.startsWith('fact_')).toBe(true);
@@ -206,7 +209,8 @@ describe('T17 — factual record ID semantics and collision handling', () => {
     const second = service.createRecord({
       personaId: PERSONA_A,
       content: 'second',
-      keyPointer: KEY_A,
+      // B2 (OD-9=A): the second row owns its own pointer.
+      keyPointer: KEY_A_COPY,
     });
     expect(calls).toBe(3);
     expect(second.recordId).toBe(`fact_${'01'.repeat(16)}`);
@@ -237,7 +241,9 @@ describe('T17 — factual record ID semantics and collision handling', () => {
     expect(rowBefore).not.toBeNull();
     calls = 0;
     const error = errorOf(() =>
-      service.createRecord({ personaId: PERSONA_A, content: CANARY, keyPointer: KEY_A }),
+      // B2 (OD-9=A): the second row owns its own pointer so the exercised path
+      // stays the ID-collision retry, not pointer reuse rejection.
+      service.createRecord({ personaId: PERSONA_A, content: CANARY, keyPointer: KEY_A_COPY }),
     );
     expectFixed(error, 'factual_id_collision');
     expect(calls).toBe(3);
@@ -267,7 +273,8 @@ describe('T17 — factual record ID semantics and collision handling', () => {
     const b = service.createRecord({
       personaId: PERSONA_A,
       content: 'same',
-      keyPointer: KEY_A,
+      // B2 (OD-9=A): the second row owns its own pointer.
+      keyPointer: KEY_A_COPY,
       randomBytes: injected,
     } as never);
     expect(calls.n).toBe(0);
