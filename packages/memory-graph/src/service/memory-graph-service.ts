@@ -970,25 +970,24 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
     deleteNode(personaId: PersonaId, nodeId: MemoryNodeId): boolean {
       assertPersonaId(personaId);
       assertMemoryNodeId(nodeId);
-      // B2 (OD-6=A): an existing row is read first so the payload key can be
-      // invalidated after the commit. The repository delete retires the key
-      // (active -> pending_destroy) inside the same transaction; fragments or
-      // edges referencing the node reject the delete via the existing foreign
-      // keys (mapped to memory_invalid_argument) before any ledger transition.
-      const existing = translatePersistenceFailure(() => memoryNodes.getById(personaId, nodeId));
-      if (existing === null) {
+      // R1-B2.R1 fix B: no pre-read snapshot. The repository delete retires
+      // the key (active -> pending_destroy) inside its transaction and reports
+      // the key identity it actually retired; the immediate Provider
+      // invalidation targets exactly that identity, so a concurrent
+      // replacement between any earlier read and this delete can no longer
+      // leave the replacement key valid in the Provider. Fragments or edges
+      // referencing the node reject the delete via the existing foreign keys
+      // (mapped to memory_invalid_argument) before any ledger transition.
+      const result = translatePersistenceFailure(() => memoryNodes.deleteById(personaId, nodeId));
+      if (!result.deleted) {
         return false;
       }
-      const deleted = translatePersistenceFailure(() => memoryNodes.deleteById(personaId, nodeId));
-      if (!deleted) {
-        return false;
-      }
-      if (existing.keyId !== null) {
-        assertSubjectiveKeyPointer(existing.keyId, 'keyId');
+      if (result.retiredKeyPointer !== null) {
+        assertSubjectiveKeyPointer(result.retiredKeyPointer, 'keyId');
         keyProvider.invalidate({
           personaId,
           domain: 'subjective',
-          keyPointer: existing.keyId,
+          keyPointer: result.retiredKeyPointer,
         });
       }
       return true;
