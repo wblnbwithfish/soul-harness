@@ -459,7 +459,19 @@ export function createMemoryNodeRepository(
       return rows.map(mapRow);
     },
 
-    updateCas(input: UpdateMemoryNodeCasInput): MemoryNodeRow | null {
+    /**
+     * R1-B2.R2: on success returns the updated row together with the key
+     * pointer actually retired by THIS transaction (`retiredKeyPointer`), so
+     * the caller's immediate Provider invalidation targets the key the row
+     * held when the CAS landed — never a pre-read snapshot a concurrent
+     * replacement may have made stale. `retiredKeyPointer` is `null` when the
+     * row was keyless or kept its pointer. A CAS miss (or missing row) still
+     * returns `null` with no ledger transition and no retired pointer.
+     */
+    updateCas(input: UpdateMemoryNodeCasInput): {
+      readonly updated: MemoryNodeRow;
+      readonly retiredKeyPointer: string | null;
+    } | null {
       assertPersonaId(input.personaId);
       assertMemoryNodeId(input.id);
       assertSafeNonNegativeInt(input.expectedStateVersion, 'expectedStateVersion');
@@ -551,6 +563,7 @@ export function createMemoryNodeRepository(
         // cleared). The ledger row must leave `active` in this same transaction;
         // a missing/non-active/owner-mismatched ledger row aborts the whole
         // content write (fail-closed), never a warning.
+        let retiredKeyPointer: string | null = null;
         if (oldKeyId !== null && keyIdChanged) {
           retireContentKeyInTx(
             tx,
@@ -562,12 +575,14 @@ export function createMemoryNodeRepository(
             },
             ledgerOptions,
           );
+          retiredKeyPointer = oldKeyId;
         }
         const updated = selectById(tx, input.personaId, input.id);
         if (updated === null) {
           throw new Error('memory node update did not produce a row');
         }
-        return updated;
+        // R1-B2.R2: expose the key identity this transaction actually retired.
+        return { updated, retiredKeyPointer };
       });
     },
 

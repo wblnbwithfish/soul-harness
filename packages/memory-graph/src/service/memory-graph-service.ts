@@ -752,9 +752,10 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
 
       let reservationOwner: string | null = null;
       let reservationPointer: string | null = null;
-      // B2 (OD-6=A): `undefined` — payload untouched; `null`/pointer — the row's
-      // current key captured before the CAS, invalidated only after commit.
-      let previousKeyId: string | null | undefined;
+      // R1-B2.R2: the pre-read below is for request validation only (missing
+      // row, same-pointer rejection). The Provider invalidation target comes
+      // from the repository's CAS transaction (`retiredKeyPointer`), never
+      // from this snapshot.
       if (Object.hasOwn(changes, 'payload') && changes['payload'] !== undefined) {
         const payload = changes['payload'];
         const existing = translatePersistenceFailure(() =>
@@ -763,7 +764,6 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         if (existing === null) {
           return null;
         }
-        previousKeyId = existing.keyId;
         if (payload === null) {
           patch.payloadEnc = null;
           patch.keyId = null;
@@ -858,7 +858,7 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
 
       const updatedAt = readNow();
       try {
-        const row = translatePersistenceFailure(() =>
+        const result = translatePersistenceFailure(() =>
           memoryNodes.updateCas({
             personaId: input.personaId,
             id: input.id,
@@ -871,20 +871,22 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
             updatedAt,
           }),
         );
-        if (row === null && reservationOwner !== null && reservationPointer !== null) {
+        if (result === null && reservationOwner !== null && reservationPointer !== null) {
           abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
         }
-        if (row !== null && previousKeyId !== undefined && previousKeyId !== null) {
+        if (result !== null && result.retiredKeyPointer !== null) {
           // B2 (OD-6=A): the ledger transition to `pending_destroy` already
           // committed inside the content transaction (repository CAS); the
           // provider invalidation is immediate hygiene, never a substitute.
+          // R1-B2.R2: the target is the key identity the CAS transaction
+          // actually retired — never the pre-read snapshot.
           keyProvider.invalidate({
             personaId: input.personaId,
             domain: 'subjective',
-            keyPointer: previousKeyId,
+            keyPointer: result.retiredKeyPointer,
           });
         }
-        return row === null ? null : toNodeView(row);
+        return result === null ? null : toNodeView(result.updated);
       } catch (error) {
         if (reservationOwner !== null && reservationPointer !== null) {
           abandonKeyReservation(input.personaId, reservationPointer, reservationOwner);
@@ -931,9 +933,12 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         throw error;
       }
       const updatedAt = readNow();
-      let row: MemoryNodeRow | null;
+      let result: {
+        readonly updated: MemoryNodeRow;
+        readonly retiredKeyPointer: string | null;
+      } | null;
       try {
-        row = translatePersistenceFailure(() =>
+        result = translatePersistenceFailure(() =>
           memoryNodes.updateCas({
             personaId: input.personaId,
             id: input.id,
@@ -952,19 +957,21 @@ export function createMemoryGraphService(options: MemoryGraphServiceOptions): Me
         abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
         throw error;
       }
-      if (row === null) {
+      if (result === null) {
         abandonKeyReservation(input.personaId, input.payload.keyPointer, reservationOwner);
         return null;
       }
-      const oldKeyId = existing.keyId;
-      if (oldKeyId !== null && oldKeyId !== encrypted.keyId) {
+      if (result.retiredKeyPointer !== null) {
+        // R1-B2.R2: the invalidation target is the key identity the CAS
+        // transaction actually retired — never the pre-read `existing.keyId`
+        // snapshot, which a concurrent replacement may have made stale.
         keyProvider.invalidate({
           personaId: input.personaId,
           domain: 'subjective',
-          keyPointer: oldKeyId,
+          keyPointer: result.retiredKeyPointer,
         });
       }
-      return toNodeView(row);
+      return toNodeView(result.updated);
     },
 
     deleteNode(personaId: PersonaId, nodeId: MemoryNodeId): boolean {
