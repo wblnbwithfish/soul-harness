@@ -30,7 +30,11 @@ import { PersistenceError } from '../errors.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
 import type { MemoryNodeRow } from '../types/rows.js';
-import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
+import {
+  activateStagedKeyInTx,
+  retireContentKeyInTx,
+  type MemoryKeyLedgerOptions,
+} from './memory-key-ledger.js';
 import { assertLimit } from './shared.js';
 import {
   assertEventId,
@@ -455,7 +459,19 @@ export function createMemoryNodeRepository(
       return rows.map(mapRow);
     },
 
-    updateCas(input: UpdateMemoryNodeCasInput): MemoryNodeRow | null {
+    /**
+     * R1-B2.R2: on success returns the updated row together with the key
+     * pointer actually retired by THIS transaction (`retiredKeyPointer`), so
+     * the caller's immediate Provider invalidation targets the key the row
+     * held when the CAS landed — never a pre-read snapshot a concurrent
+     * replacement may have made stale. `retiredKeyPointer` is `null` when the
+     * row was keyless or kept its pointer. A CAS miss (or missing row) still
+     * returns `null` with no ledger transition and no retired pointer.
+     */
+    updateCas(input: UpdateMemoryNodeCasInput): {
+      readonly updated: MemoryNodeRow;
+      readonly retiredKeyPointer: string | null;
+    } | null {
       assertPersonaId(input.personaId);
       assertMemoryNodeId(input.id);
       assertSafeNonNegativeInt(input.expectedStateVersion, 'expectedStateVersion');
@@ -479,12 +495,35 @@ export function createMemoryNodeRepository(
       }
 
       return withWrite(store, (tx) => {
+        // B2 (OD-6=A): read the current row inside the write lock so the key
+        // being retired is the one actually stored when the CAS lands.
+        const existing = selectById(tx, input.personaId, input.id);
+        if (existing === null) {
+          return null;
+        }
+        // R1-B2.R1 fix A: evaluate the CAS preconditions BEFORE any ledger
+        // transition. The write lock (BEGIN IMMEDIATE) guarantees the row read
+        // here cannot be modified by another writer before our UPDATE inside
+        // this transaction, so a mismatch here is equivalent to the UPDATE
+        // matching 0 rows. Returning early on a CAS miss means no staged key
+        // is ever activated for a write that will not happen — the previous
+        // order could commit an activated key with no content row referencing
+        // it (active orphan), and the service-side `abandonKeyReservation`
+        // cannot undo an activation.
+        if (existing.stateVersion !== input.expectedStateVersion) {
+          return null;
+        }
+        if (
+          input.expectedContentEpoch !== undefined &&
+          existing.contentEpoch !== input.expectedContentEpoch
+        ) {
+          return null;
+        }
+        const oldKeyId = existing.keyId;
+        const keyIdChanged =
+          Object.hasOwn(input.changes, 'keyId') && input.changes.keyId !== oldKeyId;
         if (input.changes.keyId !== undefined && input.changes.keyId !== null) {
-          const existing = selectById(tx, input.personaId, input.id);
-          if (existing === null) {
-            return null;
-          }
-          if (existing.keyId !== input.changes.keyId) {
+          if (keyIdChanged) {
             if (
               typeof input.keyReservationOwner !== 'string' ||
               input.keyReservationOwner.length === 0
@@ -511,24 +550,85 @@ export function createMemoryNodeRepository(
           .prepare(`UPDATE memory_nodes SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`)
           .run(...params, ...whereParams).changes;
         if (Number(changes) === 0) {
-          return null;
+          // Unreachable while the CAS preconditions above hold and the write
+          // lock is held; kept as a fail-closed invariant guard. Rolling back
+          // (instead of returning null) prevents committing an activated key
+          // with no content row referencing it.
+          throw new PersistenceError(
+            'db_error',
+            'memory node CAS UPDATE matched 0 rows despite passing preconditions',
+          );
+        }
+        // B2 (OD-6=A): the row stopped holding its previous key (replaced or
+        // cleared). The ledger row must leave `active` in this same transaction;
+        // a missing/non-active/owner-mismatched ledger row aborts the whole
+        // content write (fail-closed), never a warning.
+        let retiredKeyPointer: string | null = null;
+        if (oldKeyId !== null && keyIdChanged) {
+          retireContentKeyInTx(
+            tx,
+            {
+              personaId: input.personaId,
+              keyPointer: oldKeyId,
+              ownerKind: 'node_payload',
+              ownerId: input.id,
+            },
+            ledgerOptions,
+          );
+          retiredKeyPointer = oldKeyId;
         }
         const updated = selectById(tx, input.personaId, input.id);
         if (updated === null) {
           throw new Error('memory node update did not produce a row');
         }
-        return updated;
+        // R1-B2.R2: expose the key identity this transaction actually retired.
+        return { updated, retiredKeyPointer };
       });
     },
 
-    deleteById(personaId: PersonaId, id: MemoryNodeId): boolean {
+    /**
+     * R1-B2.R1 fix B: returns the key identity actually retired by THIS delete
+     * transaction (`retiredKeyPointer`), so the caller's immediate Provider
+     * invalidation targets the key the content row held at deletion time —
+     * not a pre-read snapshot that a concurrent replacement may have made
+     * stale. `deleted=false` when the node does not exist; `retiredKeyPointer`
+     * is `null` for keyless rows and failed deletes.
+     */
+    deleteById(
+      personaId: PersonaId,
+      id: MemoryNodeId,
+    ): { readonly deleted: boolean; readonly retiredKeyPointer: string | null } {
       assertPersonaId(personaId);
       assertMemoryNodeId(id);
       return withWrite(store, (tx) => {
+        const existing = selectById(tx, personaId, id);
+        if (existing === null) {
+          return { deleted: false, retiredKeyPointer: null };
+        }
         const changes = tx
           .prepare('DELETE FROM memory_nodes WHERE persona_id = ? AND id = ?')
           .run(personaId, id).changes;
-        return Number(changes) > 0;
+        if (Number(changes) === 0) {
+          return { deleted: false, retiredKeyPointer: null };
+        }
+        // B2 (OD-6=A): deleting a keyed node retires its payload key in the
+        // same transaction. A fragments/edges foreign-key violation aborts
+        // before any ledger transition is attempted.
+        let retiredKeyPointer: string | null = null;
+        if (existing.keyId !== null) {
+          retireContentKeyInTx(
+            tx,
+            {
+              personaId,
+              keyPointer: existing.keyId,
+              ownerKind: 'node_payload',
+              ownerId: id,
+            },
+            ledgerOptions,
+          );
+          retiredKeyPointer = existing.keyId;
+        }
+        return { deleted: true, retiredKeyPointer };
       });
     },
   };

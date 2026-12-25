@@ -287,13 +287,14 @@ describe('memory_nodes repository', () => {
       updatedAt: 2000,
     });
     expect(updated).not.toBeNull();
-    expect(updated?.stateVersion).toBe(1);
-    expect(updated?.contentEpoch).toBe(2);
-    expect(updated?.vividness).toBe(0.9);
-    expect(updated?.lifecycle).toBe('FADING');
-    expect(updated?.keyId).toBeNull();
-    expect(Array.from(updated?.payloadEnc ?? [])).toStrictEqual([7, 8]);
-    expect(updated?.updatedAt).toBe(2000);
+    expect(updated?.retiredKeyPointer).toBeNull();
+    expect(updated?.updated.stateVersion).toBe(1);
+    expect(updated?.updated.contentEpoch).toBe(2);
+    expect(updated?.updated.vividness).toBe(0.9);
+    expect(updated?.updated.lifecycle).toBe('FADING');
+    expect(updated?.updated.keyId).toBeNull();
+    expect(Array.from(updated?.updated.payloadEnc ?? [])).toStrictEqual([7, 8]);
+    expect(updated?.updated.updatedAt).toBe(2000);
 
     // Stale state_version: zero changes, row untouched.
     expect(
@@ -413,8 +414,14 @@ describe('memory_nodes repository', () => {
     repos.memoryNodes.insert(baseNode());
 
     expect(repos.memoryNodes.getById(PERSONA_B, NODE_A)).toBeNull();
-    expect(repos.memoryNodes.deleteById(PERSONA_B, NODE_A)).toBe(false);
-    expect(repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toBe(true);
+    expect(repos.memoryNodes.deleteById(PERSONA_B, NODE_A)).toEqual({
+      deleted: false,
+      retiredKeyPointer: null,
+    });
+    expect(repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toEqual({
+      deleted: true,
+      retiredKeyPointer: null,
+    });
     expect(repos.memoryNodes.getById(PERSONA_A, NODE_A)).toBeNull();
 
     expect(errorCode(() => repos.memoryNodes.insert(baseNode()))).toBeUndefined();

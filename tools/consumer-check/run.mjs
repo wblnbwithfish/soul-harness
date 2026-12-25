@@ -105,6 +105,8 @@ const PERSONA = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
 const NOW = 1_731_700_000_000;
 const dir = mkdtempSync(join(tmpdir(), 'sh-consumer-'));
 
+let cleanupErrorToRethrow = null;
+
 try {
   const store = openStore({ file: join(dir, 'soul.db') });
 
@@ -114,7 +116,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 13, 'SH-013 E7.R1-A must migrate through 0013');
+  assert.equal(result.currentVersion, 15, 'SH-013 E7.R1-B2 must migrate through 0015');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -157,6 +159,15 @@ try {
     labels: ['positive', 'mixed'],
   };
 
+  // B1/B2 contract: a keyed content row inserts through a staged ledger
+  // reservation, and every encrypted content row owns its own pointer
+  // (OD-9=A) — the fragment uses a second pointer, not NODE_A's.
+  const nodeKeyOwner = 'consumer:node-a-payload';
+  repos.memoryKeyLedger.stage({
+    personaId: PERSONA,
+    keyPointer: SUBJECTIVE_KEY,
+    reservationOwner: nodeKeyOwner,
+  });
   const node = repos.memoryNodes.insert({
     id: NODE_A,
     personaId: PERSONA,
@@ -164,6 +175,7 @@ try {
     kind: 'EventMemory',
     payloadEnc: bytes,
     keyId: SUBJECTIVE_KEY,
+    keyReservationOwner: nodeKeyOwner,
     vividness: 0.5,
     accessibility: 0.4,
     stability: 0.6,
@@ -191,6 +203,7 @@ try {
     keyId: null,
     emotionJson: null,
   });
+  // R1-B2.R2: updateCas returns { updated, retiredKeyPointer } on success.
   const cas = repos.memoryNodes.updateCas({
     personaId: PERSONA,
     id: NODE_A,
@@ -199,8 +212,9 @@ try {
     changes: { vividness: 0.9, lifecycle: 'FADING', contentEpoch: 2 },
     updatedAt: NOW + 10,
   });
-  assert.equal(cas.stateVersion, 1);
-  assert.equal(cas.contentEpoch, 2);
+  assert.equal(cas.retiredKeyPointer, null);
+  assert.equal(cas.updated.stateVersion, 1);
+  assert.equal(cas.updated.contentEpoch, 2);
   assert.equal(
     repos.memoryNodes.updateCas({
       personaId: PERSONA,
@@ -212,13 +226,21 @@ try {
     null,
   );
 
+  const fragmentKey = 'subjective:key-00000002';
+  const fragmentKeyOwner = 'consumer:frag-a-content';
+  repos.memoryKeyLedger.stage({
+    personaId: PERSONA,
+    keyPointer: fragmentKey,
+    reservationOwner: fragmentKeyOwner,
+  });
   const fragment = repos.memoryFragments.insert({
     id: FRAG_A,
     personaId: PERSONA,
     nodeId: NODE_A,
     ordinal: 1,
     contentEnc: bytes,
-    keyId: SUBJECTIVE_KEY,
+    keyId: fragmentKey,
+    keyReservationOwner: fragmentKeyOwner,
   });
   assert.equal(fragment.nodeId, NODE_A);
   const edge = repos.memoryEdges.insert({
@@ -295,7 +317,19 @@ try {
     (error) => isPersistenceError(error) && error.code === 'store_closed',
   );
 } finally {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // Best-effort cleanup: on Windows, node:sqlite may still hold the temp DB
+  // file handle for a short window after store.close(), making rmSync throw
+  // EPERM even with retries. The checks have already completed at this point,
+  // so a failed cleanup must not mask a passing run (SH-013 E7.R1-B2).
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  } catch (cleanupError) {
+    if (cleanupError?.code !== 'EPERM') cleanupErrorToRethrow = cleanupError;
+    else console.log('[warn] temporary-dir cleanup hit Windows EPERM flake; checks already passed');
+  }
+}
+if (cleanupErrorToRethrow !== null) {
+  throw cleanupErrorToRethrow;
 }
 
 // --- runtime: allocator, persona lifecycle, and in-process ingress ----------
@@ -916,9 +950,18 @@ try {
       updatedAt: NOW,
     });
     const pointer = 'subjective:key-consumer01';
+    // B2 (OD-9=A): the fragment owns its own pointer, not the node payload's.
+    const fragmentPointer = 'subjective:key-consumer02';
     const contentKey = cryptoRandomBytes(32);
+    const fragmentContentKey = cryptoRandomBytes(32);
     const provider = memoryGraph.createMemoryKeyProvider([
       { personaId: PERSONA, domain: 'subjective', keyPointer: pointer, key: contentKey },
+      {
+        personaId: PERSONA,
+        domain: 'subjective',
+        keyPointer: fragmentPointer,
+        key: fragmentContentKey,
+      },
     ]);
     const graph = memoryGraph.createMemoryGraphService({
       store,
@@ -944,7 +987,7 @@ try {
       personaId: PERSONA,
       nodeId,
       ordinal: 0,
-      content: { text: 'alpha beta beta', keyPointer: pointer },
+      content: { text: 'alpha beta beta', keyPointer: fragmentPointer },
     });
     const read = graph.getNode(PERSONA, nodeId);
     assert.equal(read.payload.take(), canary);
@@ -1012,7 +1055,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 13, 'E7.R1-A adds migration 0013');
+    assert.equal(versions.at(-1).version, 15, 'E7.R1-B2 adds migration 0015');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');

@@ -154,7 +154,7 @@ describe('a poisoned store cannot change the database', () => {
     const after = snapshot(store.file);
 
     expect(after).toStrictEqual(before);
-    expect(after.migrations).toHaveLength(14);
+    expect(after.migrations).toHaveLength(15);
     expect(after.personas).toHaveLength(1);
 
     const checksumBefore = (before.migrations[0] as { checksum: string }).checksum;
@@ -171,8 +171,8 @@ describe('the normal lifecycle is unchanged', () => {
 
     const first = migrate(store);
     expect(first.applied).toStrictEqual([]);
-    expect(first.alreadyApplied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-    expect(first.currentVersion).toBe(14);
+    expect(first.alreadyApplied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(first.currentVersion).toBe(15);
 
     expect(isStoreUnusable(store)).toBe(false);
   });
@@ -189,9 +189,9 @@ describe('the normal lifecycle is unchanged', () => {
   it('still applies a pending migration on a healthy store', () => {
     const store = openMigratedStore();
     const extra = createMigrationFile(
-      15,
+      16,
       'add_probe',
-      '/tmp/0015_add_probe.sql',
+      '/tmp/0016_add_probe.sql',
       'CREATE TABLE probe (id TEXT PRIMARY KEY);',
     );
 
@@ -200,7 +200,7 @@ describe('the normal lifecycle is unchanged', () => {
     const source = loadMigrationsFromDir(defaultMigrationsDir());
     const result = migrate(store, { migrations: [...source, extra] });
 
-    expect(result.applied).toStrictEqual([15]);
+    expect(result.applied).toStrictEqual([16]);
     expect(
       allRows<{ name: string }>(
         databaseOf(store).prepare(

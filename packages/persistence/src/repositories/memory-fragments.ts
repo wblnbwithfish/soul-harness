@@ -16,7 +16,11 @@ import { isKeyPointerFor } from '../keys/pointer.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
 import type { MemoryFragmentRow } from '../types/rows.js';
-import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
+import {
+  activateStagedKeyInTx,
+  retireContentKeyInTx,
+  type MemoryKeyLedgerOptions,
+} from './memory-key-ledger.js';
 import { assertLimit } from './shared.js';
 import {
   assertMemoryFragmentId,
@@ -169,10 +173,88 @@ export function createMemoryFragmentRepository(
       assertPersonaId(personaId);
       assertMemoryFragmentId(id);
       return withWrite(store, (tx) => {
+        const existing = selectById(tx, personaId, id);
+        if (existing === null) {
+          return false;
+        }
         const changes = tx
           .prepare('DELETE FROM memory_fragments WHERE persona_id = ? AND id = ?')
           .run(personaId, id).changes;
-        return Number(changes) > 0;
+        if (Number(changes) === 0) {
+          return false;
+        }
+        // B2 (OD-6=A): deleting a keyed fragment retires its key in the same
+        // transaction; a ledger inconsistency aborts the delete (fail-closed).
+        if (existing.keyId !== null) {
+          retireContentKeyInTx(
+            tx,
+            {
+              personaId,
+              keyPointer: existing.keyId,
+              ownerKind: 'fragment',
+              ownerId: id,
+            },
+            ledgerOptions,
+          );
+        }
+        return true;
+      });
+    },
+
+    /**
+     * B2 (OD-6=A): atomic forget of every fragment of one node. All deletions
+     * and all corresponding ledger `active -> pending_destroy` transitions
+     * commit in a single write transaction; any missing/non-active/
+     * owner-mismatched ledger row rolls the whole batch back (no partial
+     * deletion, no partially retired keys).
+     */
+    forgetByNodeId(
+      personaId: PersonaId,
+      nodeId: MemoryNodeId,
+    ): { readonly deletedFragments: number; readonly retiredKeyPointers: readonly string[] } {
+      assertPersonaId(personaId);
+      assertMemoryNodeId(nodeId, 'nodeId');
+      return withWrite(store, (tx) => {
+        const rows = allRows<Record<string, unknown>>(
+          tx.prepare(
+            `SELECT ${COLUMNS} FROM memory_fragments
+              WHERE persona_id = ? AND node_id = ?
+              ORDER BY ordinal ASC, id ASC`,
+          ),
+          personaId,
+          nodeId,
+        ).map(mapRow);
+        if (rows.length === 0) {
+          return { deletedFragments: 0, retiredKeyPointers: [] };
+        }
+        const changes = Number(
+          tx
+            .prepare('DELETE FROM memory_fragments WHERE persona_id = ? AND node_id = ?')
+            .run(personaId, nodeId).changes,
+        );
+        if (changes !== rows.length) {
+          throw new PersistenceError(
+            'db_error',
+            'memory fragment batch delete count did not match the selected rows',
+          );
+        }
+        const retiredKeyPointers: string[] = [];
+        for (const row of rows) {
+          if (row.keyId !== null) {
+            retireContentKeyInTx(
+              tx,
+              {
+                personaId,
+                keyPointer: row.keyId,
+                ownerKind: 'fragment',
+                ownerId: row.id,
+              },
+              ledgerOptions,
+            );
+            retiredKeyPointers.push(row.keyId);
+          }
+        }
+        return { deletedFragments: changes, retiredKeyPointers };
       });
     },
   };

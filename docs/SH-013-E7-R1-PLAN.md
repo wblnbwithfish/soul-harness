@@ -888,9 +888,9 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 ### 10.1 批次顺序与审查关口（采纳审查意见）
 
 1. **R1-A**：**已完成**——实现、独立审查修正、验收通过并合并 main `d48367a`（0013 已进入 main，§1.3）。
-2. **R1-B1**：**尚未开始**；密钥所有权与销毁协议落地（0014 账本＋索引）；完成不可重用、任务状态机、事务边界、失败恢复与旧数据审计后，**经独立审查确认协议成立**；开工前须满足 §10.3.1 的 Owner 明确批准门槛（OD-5/OD-14/OD-16/OD-17）。
-3. **R1-B2**：内容生命周期接入（replace/forget/update/delete/直接仓储/E5）。
-4. **R1-C**：Persona 遗忘后独立后处理与恢复（复用 0014）。
+2. **R1-B1**：**已完成**——实现、独立审查修正、验收通过并合并 main `340fe90`（PR #3，0014 账本/aftercare/worker 库能力已进入 main；Daemon 尚未装配 worker/启动对账，见 §10.5）。
+3. **R1-B2**：**已实施，待独立审查**——内容生命周期统一接入（replace/forget/update/delete/直接仓储/E5）＋ OD-9 factual 行级独占（0015）；交付状态与边界见 §10.5。
+4. **R1-C**：Persona 遗忘后独立后处理与恢复（复用 0014）。**尚未开始**。
 
 不在单个大批次内同时改变密钥分配规则、数据库约束、内容生命周期与恢复机制。
 
@@ -909,14 +909,14 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | **OD-3** | 密钥所有权粒度 A | **原则批准（R3 复审意见）**：最终依赖销毁协议（R1-B1/R4）闭合验收 |
 | **OD-4** | 收紧 E3 共享 pointer；替换必须新 key | **原则批准（R3 复审意见）**：最终依赖销毁协议闭合；同步旧数据审计与兼容契约修订 |
 | **OD-5** | 新增 cleanup 任务表 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R6 新增 `destruction_origin` 双销毁来源（`content`/`orphan`）使 `reclaiming → destroyed` 终态可达且不虚构 owner（§5.3.1/§5.3.2）、租约线性化语义（§5.3.3）、aftercare 持久退避字段（§5.3.1/§5.3.11）；终态记录 K-A 不清理（保留不可重用证据，清理归 D1，§5.3.1/§11）；R7 激活/回收 `now` 改为取得写锁后采样（§5.3.3）、aftercare 最后一步直接 CAS DELETE（§5.3.11）；R8 已关闭 R7 审查意见：采样顺序统一为「取锁 → 读行 → 非时间资格检查 → 采样唯一 `now` → 租约判断 → CAS」（§5.3.3）、§7.4 第 11 项同步更新（§7.4）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准账本及 aftercare 表设计（`memory_key_ledger`＋`memory_forget_aftercare`＋I-K1–I-K8，§5.3）后方可开工 R1-B1（§10.3.1）；R8 文档审查通过 ≠ Owner 已批准账本方案** |
-| **OD-6** | `updateNode`/`deleteNode` 生命周期 | **保持待审计（R3 复审意见）**：统一生命周期；`deleteNode` 遇 fragments **拒绝**；`updateNode` 必须先完成 contentEpoch/缓存一致性审计（§5b.3），不提前改变 E3 语义 |
+| **OD-6** | `updateNode`/`deleteNode` 生命周期 | **Owner 已批准 A（统一事务生命周期）并随 R1-B2 实施（§10.5）**：内容变更与旧 key 账本迁移同事务、fail-closed；`deleteNode` 遇 fragments/edges 保留既有 FK 拒绝；contentEpoch/缓存一致性审计结论 A（无旧明文/旧向量返回路径），不改变 E3 语义（§5b.3） |
 | **OD-7** | R1-C 独立尝试与失败汇总 | **原则批准（R3 复审意见）**：D3 既定顺序（key→derived→checkpoint）＋既有错误协议（§6.2 映射表）；**启动恢复流程必须遵守相同 D3 顺序**（R4 §6.2/§6.3 已统一） |
 | **OD-8** | daemon 派生索引失效 | **保持待验证（R3 复审意见）**：先审计真实读取路径（§6.4、§5b.3），再决定实际 invalidator 接入方式 |
-| **OD-9** | P3 §4.3 密钥粒度修订 | **仍需单独批准（R3 复审意见）**：P3 冻结设计不变；若采用 A，按 §10.4 正式修订冻结设计，不得只改 E3 实现 |
-| **OD-10** | `factual_records.enc_key_id` | **需澄清范围**：不纳入本轮（§8.3 声明与风险说明）；是否后续批次/D1 纳入另行裁决 |
+| **OD-9** | P3 §4.3 密钥粒度修订 | **Owner 已批准 A（每个加密内容行独占 keyPointer）并随 R1-B2 实施（§10.5）**：P3 §4.3 已按 §10.4 草案正式修订；B2-P0 存量审计结论 NOT_VERIFIED（无真实存量库），共享指针发现时逐案裁决不自动迁移 |
+| **OD-10** | `factual_records.enc_key_id` | **行级独占已随 R1-B2 落地（Owner B2 指令）**：0015 唯一索引＋fail-closed 迁移审计＋仓储/服务校验（§10.5）；factual 销毁账本/worker 契约接入仍不在本轮，另行裁决 |
 | **OD-11** | 批次验收流程 | **可批准**：A/B1/B2/C 分批、分提交、分审查、分验收；安全相关 CI 不允许跳过 |
 | **OD-12** | 内部错误码 | **可批准**：可新增内部错误码；不得新增公开 API 错误码或错误信封字段 |
-| **OD-13（新增）** | `updateNode` contentEpoch 与缓存一致性（若 §5b.3 审计发现不一致） | **保持待审计（R3 复审意见）**：是否 bump contentEpoch 或改造缓存键待审计后裁决；不提前改变 E3 R1 语义 |
+| **OD-13（新增）** | `updateNode` contentEpoch 与缓存一致性（若 §5b.3 审计发现不一致） | **Owner 已批准 A（保留现有 contentEpoch 语义）并随 R1-B2 落地（§10.5）**：不引入 payload 替换 epoch bump；§5b.3 审计确认无旧明文/旧向量返回路径；组合回归测试已补 |
 | **OD-14（R8 更新）** | staged reservation：身份/租约/存活判定＋`reclaiming` 独占回收权＋激活锁内线性化＋严格顺序时间采样（I-K5） | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R8 已关闭 R7 审查意见：严格顺序「取写锁 → 锁内读 ledger → 完成全部非时间资格检查 → 立即采样唯一 `now` → 用该 `now` 判租约（`>=` 允许/`<` 拒绝）→ 同一 `now` 执行 CAS → 同事务提交」；**线性化点 = 持写锁且完成非时间检查后取得 `now` 的时刻**（不再写成检查完成时/CAS 成功时）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步；时钟契约与 T-R8-1–T-R8-4 验收测试入计划（§5.3.2/§5.3.3/§5.4/§7.2/§7.4/§9）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）** |
 | **OD-15（R4 修订）** | 销毁租约 fencing：`claim_generation` 单调递增＋销毁侧全部状态写入 CAS（I-K6） | **原则批准（R3 复审意见）**：claim_generation 方案保留；R4 补齐全状态写入口覆盖证明（attempt/错误/回退/完成/异常全带本代 CAS）与 abandoned/staged 回收路径区分（§5.3.2） |
 | **OD-16（R8 更新）** | `memory_forget_aftercare` 完整租约与持久退避协议＋最后一步原子 DELETE＋锁后采样＋A 类隔离闭环（I-K7）＋D3 顺序统一 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R7 的最后一步直接 CAS DELETE 协议保持原样未改；R8 仅同步 aftercare 的 `now` 采样口径为「取得写锁后、执行条件 UPDATE 前采样一次」（与 §5.3.3 同一时钟源/一致边界；§5.3.11/§7.4 第 7/8/14 项）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）** |
@@ -947,6 +947,24 @@ R1-A 合并（main `d48367a`）**不自动批准**任何其他 OD。R1-B1 开工
   > 后续增补 · 内容密钥粒度定案（E7.R1，20XX-XX-XX；Owner OD-3/OD-9 批准后生效）：主观记忆域内容密钥采用**每个加密内容行独占**（memory node payload 与每个 content fragment 分别独占 keyId）；§4.3 原表述“内容密钥按批次/记录”按本决议修订为“按加密内容行”；keyId 单一内容所有权为持久化不变式，由内容表唯一索引与密钥账本共同强制；keyId 一经进入销毁流程即永久不可重用。本修订不降低 §4.3/§11.4 生产级密钥要求；生产密钥托管仍归 D1。
 - **E3 契约修订要点**：`MemoryPayloadInput.keyPointer` 由“调用方任意合法指针”修订为“未被账本 pending_destroy/destroyed 占用且未被其他内容行占用的唯一指针”；`replaceNodeContent` 强制新旧 keyId 不同；`updateNode` payload 变更纳入密钥生命周期；`deleteNode` 遇 fragments 拒绝；同步 E3 README/错误码说明与受影响测试清单（含 [forgetting.test.ts L203-L217](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/test/forgetting.test.ts#L203-L217) 共享用例改造）。
 - 修订文本随对应批次 PR 提交，不在本计划任务内改动 P3/E7 文档。
+
+### 10.5 R1-B2 交付状态（实施批次记录）
+
+**已交付（本次批次，待独立审查）**：
+
+1. **OD-6=A 统一生命周期事务**：`memoryNodes.updateCas`/`deleteById`、`memoryFragments.deleteById`/`forgetByNodeId` 在同一 `BEGIN IMMEDIATE` 事务内完成内容变更与旧 key `active → pending_destroy`（`retireContentKeyInTx` fail-closed 原语，内部码 `key_ledger_transition_rejected` → 公开码 `memory_key_scope_mismatch`）；服务层 `replaceNodeContent`/`updateNode`/`deleteNode`/`forgetFragment`/`forgetNodeFragments` 全部经仓储事务路径，无旁路；`forgetNodeFragments` 改为单事务批量原子（任一 ledger 不一致整体回滚，无部分删除）；提交后 Provider invalidate 为即时卫生措施，非账本销毁替代。
+2. **OD-4/OD-9 收紧**：`replaceNodeContent` 与 `updateNode` payload 变更强制新指针（同指针复用拒绝，`memory_invalid_argument`）；跨行/跨表复用由 ledger 占用＋唯一索引拦截并测试证明；`deleteNode` 保留既有 FK 拒绝边界（fragments/edges）。
+3. **OD-9=A factual 行级独占**：0015 迁移 `ux_factual_persona_key`（前置只读审计 `auditFactualKeyPointers`，同 Persona 重复/非法指针 fail-closed 回滚）；仓储插入预检查（内部码 `key_pointer_occupied`）＋服务层映射 `factual_invalid_argument`；`expected-schema.ts` 同步登记。
+4. **OD-13=A**：`contentEpoch` 语义不变（payload 替换不 bump）；新增组合回归测试（payload 替换后读取、缓存 refresh/get 一致性、lifecycle/fragment 元数据/persona epoch 指纹覆盖）。
+5. 文档：P3 §4.3 已按 OD-9=A 修订；本节为 B2 交付记录。
+
+**尚未完成的边界（诚实声明）**：
+
+1. **`forgetPersonaRecordsInTx`（E7 遗忘事务）不转账本状态**：persona 级遗忘仍直接删除内容行、ledger 行残留 `active`，属 R1-C 范围（§6.1），本批未触碰。
+2. **Daemon 未装配 key destruction/aftercare worker 与启动对账**：ledger 行止于 `pending_destroy`，实际密钥销毁（Provider 层）由请求路径 invalidate 即时完成，账本终态推进归 R1-C/D1 装配后由 worker 完成。
+3. **factual 域未接入 B1 账本**：仅落地行级独占（0015＋校验）；factual 销毁账本/worker 契约如需扩展（domain CHECK 等）另行 Owner 裁决。
+4. **B2-P0 存量审计结论为 NOT_VERIFIED**（`docs/SH-013-E7-R1-B2-P0-AUDIT.md`）：Owner 已接受当前环境无真实存量数据库；未来发现真实存量库必须在迁移/写入前重新只读审计。
+5. 生产级密钥托管、外部密钥权威、备份隔离仍归 D1（§11），不因本批改变。
 
 ---
 

@@ -87,8 +87,10 @@ createVolatileVectorIndexCache(): VolatileVectorIndexCache
 
 ### 4.4 片段级遗忘结构原语
 
-- 约定每个可遗忘片段/节点使用独立内容密钥指针（`subjective:` 指针按记录唯一）。E3 只按行上记录的指针失效，不跨节点复用密钥；调用方若让多片段共享同一 `keyId`，失效会影响共享者（由 E5 密钥供给侧保证唯一）。
-- 原子性：每个仓储方法各自短事务，`forgetNodeFragments` 是多步序列（非单一跨仓事务）；崩溃中途可能残留部分片段。完整事务一致性/恢复/检查点/epoch/墓碑归 E7。
+- **每个加密内容行独占一个密钥指针（SH-013 E7.R1-B2 / OD-9=A）**：`memory_nodes.key_id`、`memory_fragments.key_id` 与 factual `enc_key_id` 的同一指针不得被同 Persona 下多个内容行引用（跨 Persona 同名字符串按隔离命名空间仍合法）。占用由 R1-B1 key ledger（`staged`/`active`/`pending_destroy`/`destroyed` 等状态持有指针，**一经占用永久不可重用**）、0014/0015 唯一索引与仓储/服务校验共同强制；`replaceNodeContent` 与 `updateNode` payload 变更强制使用新指针（同指针复用拒绝）。
+- **内容生命周期与账本同事务（OD-6=A）**：内容替换/清空/删除/片段遗忘在同一条 `BEGIN IMMEDIATE` 事务内把旧指针转入 `pending_destroy`（`retireContentKeyInTx` fail-closed：ledger 行缺失/非 `active`/owner 不匹配即整体回滚，错误码 `memory_key_scope_mismatch`）；`forgetNodeFragments` 为单事务批量原子（任一行不一致整体回滚，无部分删除）；`updateCas` 的 CAS 前置校验先于任何账本迁移——CAS miss 不激活新 key，绝不留下无内容引用的 active 孤儿（R1-B2.R1）。提交后的 Provider `invalidate` 仅是即时卫生措施，不是账本销毁的替代；其目标一律取自仓储事务返回的**实际退役指针**（`deleteById` 返回 `retiredKeyPointer`、`updateCas` 成功返回 `{ updated, retiredKeyPointer }`，R1-B2.R1/R2），而非 Service 事务外旧快照；账本终态推进由持久账本 worker 接手（装配归 R1-C/D1）。
+- `deleteNode` 保留既有边界：节点仍有 fragments 或 edges 时经既有外键拒绝（`memory_invalid_argument`），无级联、无部分删除。
+- **Persona 级遗忘（E7 `forgetPersonaRecordsInTx`）在本包范围之外**：该路径直接删除内容行，本批不为其接入账本迁移（R1-C 范围）；ledger 残留 `active` 行为已知边界（SH-013-E7-R1-PLAN §10.5）。
 
 ### 4.5 临时索引（方案 A）
 
@@ -113,7 +115,9 @@ createVolatileVectorIndexCache(): VolatileVectorIndexCache
 - `test/factual-aead.test.ts`：E4 固定 AAD 规范串、round-trip、跨 persona/跨行/跨域/跨实体负例、密钥配对错误。
 - `test/key-provider-domain.test.ts`：`invalidateDomain` 计数/作用域/精确复合键墓碑、旧指针禁用与新指针注入、重复注入、跨 persona 同 token 隔离、`destroyAll` 语义。
 - `test/memory-graph-service.test.ts`：节点/片段/边 CRUD、CAS、**R1 序列化金丝雀（JSON.stringify / util.inspect / 模板字符串）**、`updateNode` 替换正文不提升 epoch、分组/causalRoot 校验、AAD 跨 persona/跨行替换拒绝。
-- `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针去重。
+- `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针拒绝。
+- `test/r1b2-lifecycle.test.ts`（E7.R1-B2）：统一生命周期（替换/清空/删除/遗忘与 `pending_destroy` 同事务）、ledger 一致性 fail-closed（缺行/错 owner/非 active 回滚）、重试恢复、同指针复用拒绝、跨表/跨 Persona 独占、双连接竞争、B1 不可重用不回退。
+- `test/r1b2-cache-consistency.test.ts`（E7.R1-B2 / OD-13）：payload 替换不 bump epoch 且缓存不误失效、读取不返回旧明文、`contentEpoch`/lifecycle/片段元数据/persona epoch 指纹驱动重建。
 - `test/index-session.test.ts`：检索命中/AND/大小写/计数评分、关闭后拒绝与清空、预算、无 FTS/虚拟表、迁移仍为 0001–0009。
 - `test/canary.test.ts`：真实 SQLite 写节点与片段后扫描库文件、`-wal`/`-shm` 与 BLOB 列，金丝雀标记命中=0；错误消息不含标记。
 - `test/vector-index.test.ts`（E6）：确定性嵌入基线、会话预算/搜索/删除/关闭与零化语义、真实 SQLite `openVectorIndexSession` 解密金丝雀、注入 provider/预算负例、易失缓存在 `contentEpoch` bump/`baseEpoch` 变化/密钥失效/片段遗忘时刷新重建与 `invalidateNode` 关闭重建、命中/会话不泄漏正文。

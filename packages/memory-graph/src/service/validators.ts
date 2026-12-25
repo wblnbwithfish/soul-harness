@@ -172,6 +172,24 @@ const ARGUMENT_PERSISTENCE_CODES: ReadonlySet<string> = new Set([
   'not_null_violation',
 ]);
 
+/**
+ * B2 (OD-6=A): key-ledger lifecycle inconsistency is a scope mismatch between
+ * the content row and the ledger, not a generic storage failure. Missing row,
+ * wrong owner, wrong persona/domain, non-`active` state, or a lost conditional
+ * transition must abort the content operation (fail-closed) and surface as the
+ * existing closed code `memory_key_scope_mismatch` — never be ignored.
+ */
+const KEY_LEDGER_PERSISTENCE_CODES: ReadonlySet<string> = new Set([
+  'key_pointer_occupied',
+  'key_reservation_required',
+  'key_reservation_not_found',
+  'key_reservation_owner_mismatch',
+  'key_reservation_expired',
+  'key_ledger_transition_rejected',
+  'key_ledger_content_conflict',
+  'key_not_registered',
+]);
+
 export function translatePersistenceFailure<T>(operation: () => T): T {
   try {
     return operation();
@@ -182,6 +200,9 @@ export function translatePersistenceFailure<T>(operation: () => T): T {
     if (isPersistenceError(error)) {
       if (ARGUMENT_PERSISTENCE_CODES.has(error.code)) {
         throw new MemoryGraphError('memory_invalid_argument');
+      }
+      if (KEY_LEDGER_PERSISTENCE_CODES.has(error.code)) {
+        throw new MemoryGraphError('memory_key_scope_mismatch');
       }
       throw new MemoryGraphError('memory_storage_failed');
     }

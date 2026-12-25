@@ -204,7 +204,7 @@ describe('SH-013 E7.R1-B1 — migration 0014 audit, backfill and rollback', () =
     expect(tableExists(fx.store, 'memory_forget_aftercare')).toBe(false);
 
     migrate(fx.store, { legacyKeyProbe: () => true });
-    expect(maxVersion(fx.store)).toBe(14);
+    expect(maxVersion(fx.store)).toBe(15);
     const rows = databaseOf(fx.store)
       .prepare(
         `SELECT persona_id, domain, key_pointer, state, destruction_origin,
@@ -357,7 +357,7 @@ describe('SH-013 E7.R1-B1 — migration 0014 audit, backfill and rollback', () =
   it('applies 0014 to a v13 database with no legacy content keys', () => {
     const fx = createAt13();
     migrate(fx.store);
-    expect(maxVersion(fx.store)).toBe(14);
+    expect(maxVersion(fx.store)).toBe(15);
     expect(tableExists(fx.store, 'memory_key_ledger')).toBe(true);
     expect(tableExists(fx.store, 'memory_forget_aftercare')).toBe(true);
     const count = databaseOf(fx.store)
