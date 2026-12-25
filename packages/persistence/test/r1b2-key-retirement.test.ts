@@ -18,11 +18,13 @@ import type {
 } from '@soul-harness/contracts';
 
 import { PersistenceError } from '../src/errors.js';
+import { allRows } from '../src/db/rows.js';
 import {
   createMemoryKeyLedgerRepository,
   createRepositories,
   migrate,
   openStore,
+  withRead,
   withWrite,
   type InsertMemoryNodeInput,
   type MemoryKeyLedgerOptions,
@@ -281,7 +283,10 @@ describe('R1-B2 — memoryNodes.deleteById retires the payload key', () => {
         keyReservationOwner: stageKey(fx, KEY_1),
       }),
     );
-    expect(fx.repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toBe(true);
+    expect(fx.repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toEqual({
+      deleted: true,
+      retiredKeyPointer: KEY_1,
+    });
     expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A)).toBeNull();
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
 
@@ -404,6 +409,183 @@ describe('R1-B2 — memoryFragments retirement and atomic batch forget', () => {
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)).toBeNull();
   });
 });
+
+describe('R1-B2.R1 fix A — CAS miss never activates a key without a content row', () => {
+  function assertNoActiveOrphan(fx: ReturnType<typeof makeFixture>, nodeKey: string): void {
+    // The only active ledger row must be the one the surviving content row
+    // still references.
+    const rows = allLedgerRows(fx);
+    const active = rows.filter((row) => row.state === 'active');
+    expect(active.map((row) => row.key_pointer)).toEqual([nodeKey]);
+    const contentRow = fx.repos.memoryNodes.getById(PERSONA_A, NODE_A);
+    expect(contentRow?.keyId).toBe(nodeKey);
+  }
+
+  it('A1: a stale expectedStateVersion returns null and leaves the new key staged', () => {
+    const fx = fixture();
+    fx.repos.memoryNodes.insert(
+      nodeInput({ keyId: KEY_1, keyReservationOwner: stageKey(fx, KEY_1) }),
+    );
+    fx.ledger.stage({ personaId: PERSONA_A, keyPointer: KEY_2, reservationOwner: 'r2' });
+
+    const missed = fx.repos.memoryNodes.updateCas({
+      personaId: PERSONA_A,
+      id: NODE_A,
+      expectedStateVersion: 3 as StateVersion,
+      changes: { payloadEnc: new Uint8Array([9]), keyId: KEY_2 },
+      keyReservationOwner: 'r2',
+      updatedAt: T + 1,
+    });
+
+    expect(missed).toBeNull();
+    const row = fx.repos.memoryNodes.getById(PERSONA_A, NODE_A);
+    expect(row?.keyId).toBe(KEY_1);
+    expect(row?.stateVersion).toBe(0 as StateVersion);
+    expect(row?.payloadEnc).toEqual(new Uint8Array([1, 2, 3]));
+    // Old key still active and owned by the surviving row.
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('active');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.ownerId).toBe(NODE_A);
+    // The new key was never activated: still exactly as staged.
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('staged');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.ownerId).toBeNull();
+    assertNoActiveOrphan(fx, KEY_1);
+  });
+
+  it('A2: a stale expectedContentEpoch returns null and leaves the new key staged', () => {
+    const fx = fixture();
+    fx.repos.memoryNodes.insert(
+      nodeInput({ keyId: KEY_1, keyReservationOwner: stageKey(fx, KEY_1) }),
+    );
+    fx.ledger.stage({ personaId: PERSONA_A, keyPointer: KEY_2, reservationOwner: 'r2' });
+
+    const missed = fx.repos.memoryNodes.updateCas({
+      personaId: PERSONA_A,
+      id: NODE_A,
+      expectedStateVersion: 0 as StateVersion,
+      expectedContentEpoch: 5 as ContentEpoch,
+      changes: { payloadEnc: new Uint8Array([9]), keyId: KEY_2, contentEpoch: 6 as ContentEpoch },
+      keyReservationOwner: 'r2',
+      updatedAt: T + 1,
+    });
+
+    expect(missed).toBeNull();
+    const row = fx.repos.memoryNodes.getById(PERSONA_A, NODE_A);
+    expect(row?.keyId).toBe(KEY_1);
+    expect(row?.contentEpoch).toBe(1 as ContentEpoch);
+    expect(row?.stateVersion).toBe(0 as StateVersion);
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('active');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('staged');
+    assertNoActiveOrphan(fx, KEY_1);
+  });
+
+  it('A3: a matching CAS activates the new key, updates the row, and retires the old key coherently', () => {
+    const fx = fixture();
+    fx.repos.memoryNodes.insert(
+      nodeInput({ keyId: KEY_1, keyReservationOwner: stageKey(fx, KEY_1) }),
+    );
+    fx.ledger.stage({ personaId: PERSONA_A, keyPointer: KEY_2, reservationOwner: 'r2' });
+
+    const updated = fx.repos.memoryNodes.updateCas({
+      personaId: PERSONA_A,
+      id: NODE_A,
+      expectedStateVersion: 0 as StateVersion,
+      changes: { payloadEnc: new Uint8Array([9]), keyId: KEY_2 },
+      keyReservationOwner: 'r2',
+      updatedAt: T + 1,
+    });
+
+    expect(updated?.keyId).toBe(KEY_2);
+    expect(updated?.stateVersion).toBe(1 as StateVersion);
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.ownerId).toBe(NODE_A);
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('active');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.ownerKind).toBe('node_payload');
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.ownerId).toBe(NODE_A);
+    // Exactly one active ledger row, and the content row references it.
+    const rows = allLedgerRows(fx);
+    expect(rows.filter((row) => row.state === 'active').map((row) => row.key_pointer)).toEqual([
+      KEY_2,
+    ]);
+  });
+
+  it('a CAS miss after a concurrent writer committed on another connection leaves no active orphan', () => {
+    // Real concurrency: two independent connections on the same SQLite file.
+    // Connection B commits a replacement first; connection A then replays its
+    // (now stale) CAS — the pre-check inside A's write lock must see B's
+    // committed state and abort before activating A's staged key.
+    const fx = fixture();
+    fx.repos.memoryNodes.insert(
+      nodeInput({ keyId: KEY_1, keyReservationOwner: stageKey(fx, KEY_1) }),
+    );
+    const storeB = openStore({ file: dbPathIn(fx.dir) });
+    try {
+      const reposB = createRepositories(storeB, {}, { now: () => T });
+      reposB.memoryKeyLedger.stage({
+        personaId: PERSONA_A,
+        keyPointer: KEY_2,
+        reservationOwner: 'conn-b',
+      });
+      const replaced = reposB.memoryNodes.updateCas({
+        personaId: PERSONA_A,
+        id: NODE_A,
+        expectedStateVersion: 0 as StateVersion,
+        changes: { payloadEnc: new Uint8Array([7]), keyId: KEY_2 },
+        keyReservationOwner: 'conn-b',
+        updatedAt: T + 1,
+      });
+      expect(replaced?.keyId).toBe(KEY_2);
+
+      // Connection A stages its own key and replays the stale CAS.
+      fx.ledger.stage({ personaId: PERSONA_A, keyPointer: KEY_3, reservationOwner: 'conn-a' });
+      const missed = fx.repos.memoryNodes.updateCas({
+        personaId: PERSONA_A,
+        id: NODE_A,
+        expectedStateVersion: 0 as StateVersion,
+        changes: { payloadEnc: new Uint8Array([8]), keyId: KEY_3 },
+        keyReservationOwner: 'conn-a',
+        updatedAt: T + 2,
+      });
+      expect(missed).toBeNull();
+      // B's committed replacement is intact; A's key was never activated.
+      expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A)?.keyId).toBe(KEY_2);
+      expect(fx.ledger.getByPointer(PERSONA_A, KEY_2)?.state).toBe('active');
+      expect(fx.ledger.getByPointer(PERSONA_A, KEY_1)?.state).toBe('pending_destroy');
+      expect(fx.ledger.getByPointer(PERSONA_A, KEY_3)?.state).toBe('staged');
+      const rows = allLedgerRows(fx);
+      expect(rows.filter((row) => row.state === 'active').map((row) => row.key_pointer)).toEqual([
+        KEY_2,
+      ]);
+    } finally {
+      storeB.close();
+    }
+  });
+});
+
+describe('R1-B2.R1 fix B — deleteById reports the key identity it actually retired', () => {
+  it('a keyless delete returns a null retired pointer; a missing node reports deleted=false', () => {
+    const fx = fixture();
+    fx.repos.memoryNodes.insert(nodeInput());
+    expect(fx.repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toEqual({
+      deleted: true,
+      retiredKeyPointer: null,
+    });
+    expect(fx.repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toEqual({
+      deleted: false,
+      retiredKeyPointer: null,
+    });
+  });
+});
+
+function allLedgerRows(fx: ReturnType<typeof makeFixture>): Array<{
+  key_pointer: string;
+  state: string;
+}> {
+  return withRead(fx.store, (tx) =>
+    allRows<{ key_pointer: string; state: string }>(
+      tx.prepare('SELECT key_pointer, state FROM memory_key_ledger ORDER BY key_pointer'),
+    ),
+  );
+}
 
 /** Stages the pointer and returns the reservation owner for the repo to activate. */
 function stageKey(fx: ReturnType<typeof makeFixture>, keyPointer: string): string {

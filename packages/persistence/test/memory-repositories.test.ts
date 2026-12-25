@@ -413,8 +413,14 @@ describe('memory_nodes repository', () => {
     repos.memoryNodes.insert(baseNode());
 
     expect(repos.memoryNodes.getById(PERSONA_B, NODE_A)).toBeNull();
-    expect(repos.memoryNodes.deleteById(PERSONA_B, NODE_A)).toBe(false);
-    expect(repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toBe(true);
+    expect(repos.memoryNodes.deleteById(PERSONA_B, NODE_A)).toEqual({
+      deleted: false,
+      retiredKeyPointer: null,
+    });
+    expect(repos.memoryNodes.deleteById(PERSONA_A, NODE_A)).toEqual({
+      deleted: true,
+      retiredKeyPointer: null,
+    });
     expect(repos.memoryNodes.getById(PERSONA_A, NODE_A)).toBeNull();
 
     expect(errorCode(() => repos.memoryNodes.insert(baseNode()))).toBeUndefined();

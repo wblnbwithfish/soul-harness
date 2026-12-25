@@ -11,11 +11,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ContentEpoch, MemoryNodeId, StateVersion } from '@soul-harness/contracts';
 
-import { createRepositories, openStore, withWrite } from '@soul-harness/persistence';
+import { createRepositories, openStore, withRead, withWrite } from '@soul-harness/persistence';
 
-import { isMemoryGraphError } from '../src/index.js';
-import type { MemoryGraphError } from '../src/index.js';
+import { createMemoryGraphService, isMemoryGraphError } from '../src/index.js';
+import type { MemoryGraphError, MemoryKeyProvider } from '../src/index.js';
 import {
+  CLOCK,
   FRAG_1,
   FRAG_2,
   KEY_1,
@@ -694,5 +695,151 @@ describe('R1-B2 — concurrency: independent connections race on one pointer', (
     } finally {
       storeB.close();
     }
+  });
+});
+
+describe('R1-B2.R1 fix A — CAS miss leaves no active orphan key (service paths)', () => {
+  function activePointers(personaId: string): string[] {
+    return withRead(fx.store, (tx) =>
+      (
+        tx
+          .prepare(
+            'SELECT key_pointer, state FROM memory_key_ledger WHERE persona_id = ? ORDER BY key_pointer',
+          )
+          .all(personaId) as Array<{ key_pointer: string; state: string }>
+      )
+        .filter((row) => row.state === 'active')
+        .map((row) => row.key_pointer),
+    );
+  }
+
+  it('replaceNodeContent with a stale stateVersion returns null; new key abandoned, old key active, no orphan', () => {
+    createKeyedNode(NODE_1, KEY_1, 'old body');
+    const result = fx.service.replaceNodeContent({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 4 as StateVersion,
+      expectedContentEpoch: 1 as ContentEpoch,
+      payload: { text: 'new body', keyPointer: KEY_2 },
+    });
+    expect(result).toBeNull();
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_1);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('active');
+    // The service abandoned its staged reservation; the key was never activated.
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('abandoned');
+    expect(activePointers(PERSONA_A)).toEqual([KEY_1]);
+    expect(keyResolvable(PERSONA_A, KEY_1)).toBe(true);
+    expect(fx.service.getNode(PERSONA_A, NODE_1)?.payload?.take()).toBe('old body');
+  });
+
+  it('updateNode payload replacement with a stale CAS returns null; no active orphan', () => {
+    createKeyedNode(NODE_1, KEY_1, 'first');
+    const result = fx.service.updateNode({
+      personaId: PERSONA_A,
+      id: NODE_1,
+      expectedStateVersion: 0 as StateVersion,
+      expectedContentEpoch: 9 as ContentEpoch,
+      changes: { payload: { text: 'second', keyPointer: KEY_2 } },
+    });
+    expect(result).toBeNull();
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_1);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('active');
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('abandoned');
+    expect(activePointers(PERSONA_A)).toEqual([KEY_1]);
+  });
+});
+
+describe('R1-B2.R1 fix B — deleteNode invalidates the key the delete transaction actually retired', () => {
+  function serviceWithSpy(): {
+    service: ReturnType<typeof createMemoryGraphService>;
+    invalidated: string[];
+  } {
+    const invalidated: string[] = [];
+    const spyingProvider: MemoryKeyProvider = {
+      ...fx.keyProvider,
+      invalidate(input) {
+        invalidated.push(input.keyPointer);
+        return fx.keyProvider.invalidate(input);
+      },
+    };
+    const service = createMemoryGraphService({
+      store: fx.store,
+      keyProvider: spyingProvider,
+      now: () => CLOCK,
+    });
+    return { service, invalidated };
+  }
+
+  it('B1: a replacement committed by another connection between the snapshot and the delete invalidates the replacement key, not the stale one', () => {
+    const { service: serviceA, invalidated } = serviceWithSpy();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+    // Service-layer style pre-read snapshot referencing the old key A.
+    const staleSnapshot = fx.repos.memoryNodes.getById(PERSONA_A, NODE_1);
+    expect(staleSnapshot?.keyId).toBe(KEY_1);
+
+    // Another connection replaces the content key A -> B.
+    const storeB = openStore({ file: `${fx.dir}/soul.db` });
+    try {
+      const reposB = createRepositories(storeB, {}, { now: () => CLOCK });
+      reposB.memoryKeyLedger.stage({
+        personaId: PERSONA_A,
+        keyPointer: KEY_2,
+        reservationOwner: 'conn-b',
+      });
+      const replaced = reposB.memoryNodes.updateCas({
+        personaId: PERSONA_A,
+        id: NODE_1,
+        expectedStateVersion: 0 as StateVersion,
+        changes: { payloadEnc: new Uint8Array([9]), keyId: KEY_2 },
+        keyReservationOwner: 'conn-b',
+        updatedAt: CLOCK + 1,
+      });
+      expect(replaced?.keyId).toBe(KEY_2);
+
+      // Connection A deletes through its service. The repository reports the
+      // key identity its delete transaction actually retired (B), and the
+      // Provider invalidation targets exactly that — not the stale snapshot A.
+      expect(serviceA.deleteNode(PERSONA_A, NODE_1)).toBe(true);
+      expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)).toBeNull();
+      expect(ledgerState(PERSONA_A, KEY_1)).toBe('pending_destroy');
+      expect(ledgerState(PERSONA_A, KEY_2)).toBe('pending_destroy');
+      expect(invalidated).toEqual([KEY_2]);
+      expect(keyResolvable(PERSONA_A, KEY_2)).toBe(false);
+    } finally {
+      storeB.close();
+    }
+  });
+
+  it('B2: a normal delete invalidates exactly the retired key with ledger consistency', () => {
+    const { service, invalidated } = serviceWithSpy();
+    createKeyedNode(NODE_1, KEY_1, 'body');
+    expect(service.deleteNode(PERSONA_A, NODE_1)).toBe(true);
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)).toBeNull();
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('pending_destroy');
+    expect(invalidated).toEqual([KEY_1]);
+    expect(keyResolvable(PERSONA_A, KEY_1)).toBe(false);
+  });
+
+  it('B3: a missing node or a fragments/edges rejection never invalidates any key', () => {
+    const { service, invalidated } = serviceWithSpy();
+    expect(service.deleteNode(PERSONA_A, NODE_1)).toBe(false);
+    expect(invalidated).toEqual([]);
+
+    createKeyedNode(NODE_1, KEY_1, 'body');
+    fx.service.createFragment({
+      id: FRAG_1,
+      personaId: PERSONA_A,
+      nodeId: NODE_1,
+      ordinal: 0,
+      content: { text: 'fragment', keyPointer: KEY_2 },
+    });
+    const error = errorOf(() => service.deleteNode(PERSONA_A, NODE_1));
+    expect(error.code).toBe('memory_invalid_argument');
+    expect(invalidated).toEqual([]);
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_1)?.keyId).toBe(KEY_1);
+    expect(ledgerState(PERSONA_A, KEY_1)).toBe('active');
+    expect(ledgerState(PERSONA_A, KEY_2)).toBe('active');
+    expect(keyResolvable(PERSONA_A, KEY_1)).toBe(true);
+    expect(keyResolvable(PERSONA_A, KEY_2)).toBe(true);
   });
 });
