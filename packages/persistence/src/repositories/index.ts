@@ -224,10 +224,16 @@ export type {
   RenewAftercareInput,
 } from './memory-forget-aftercare.js';
 
-export { auditLegacyMemoryKeys, summarizeLegacyKeyAudit } from './memory-key-audit.js';
+export {
+  auditFactualKeyPointers,
+  auditLegacyMemoryKeys,
+  summarizeFactualKeyAudit,
+  summarizeLegacyKeyAudit,
+} from './memory-key-audit.js';
 export type {
   CrossTableDuplicateEvidence,
   DuplicateKeyEvidence,
+  FactualKeyAuditReport,
   LegacyMemoryKeyAuditOptions,
   LegacyMemoryKeyAuditReport,
   RowKeyEvidence,

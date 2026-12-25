@@ -30,7 +30,11 @@ import { PersistenceError } from '../errors.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
 import type { MemoryNodeRow } from '../types/rows.js';
-import { activateStagedKeyInTx, type MemoryKeyLedgerOptions } from './memory-key-ledger.js';
+import {
+  activateStagedKeyInTx,
+  retireContentKeyInTx,
+  type MemoryKeyLedgerOptions,
+} from './memory-key-ledger.js';
 import { assertLimit } from './shared.js';
 import {
   assertEventId,
@@ -479,12 +483,17 @@ export function createMemoryNodeRepository(
       }
 
       return withWrite(store, (tx) => {
+        // B2 (OD-6=A): read the current row inside the write lock so the key
+        // being retired is the one actually stored when the CAS lands.
+        const existing = selectById(tx, input.personaId, input.id);
+        if (existing === null) {
+          return null;
+        }
+        const oldKeyId = existing.keyId;
+        const keyIdChanged =
+          Object.hasOwn(input.changes, 'keyId') && input.changes.keyId !== oldKeyId;
         if (input.changes.keyId !== undefined && input.changes.keyId !== null) {
-          const existing = selectById(tx, input.personaId, input.id);
-          if (existing === null) {
-            return null;
-          }
-          if (existing.keyId !== input.changes.keyId) {
+          if (keyIdChanged) {
             if (
               typeof input.keyReservationOwner !== 'string' ||
               input.keyReservationOwner.length === 0
@@ -513,6 +522,22 @@ export function createMemoryNodeRepository(
         if (Number(changes) === 0) {
           return null;
         }
+        // B2 (OD-6=A): the row stopped holding its previous key (replaced or
+        // cleared). The ledger row must leave `active` in this same transaction;
+        // a missing/non-active/owner-mismatched ledger row aborts the whole
+        // content write (fail-closed), never a warning.
+        if (oldKeyId !== null && keyIdChanged) {
+          retireContentKeyInTx(
+            tx,
+            {
+              personaId: input.personaId,
+              keyPointer: oldKeyId,
+              ownerKind: 'node_payload',
+              ownerId: input.id,
+            },
+            ledgerOptions,
+          );
+        }
         const updated = selectById(tx, input.personaId, input.id);
         if (updated === null) {
           throw new Error('memory node update did not produce a row');
@@ -525,10 +550,32 @@ export function createMemoryNodeRepository(
       assertPersonaId(personaId);
       assertMemoryNodeId(id);
       return withWrite(store, (tx) => {
+        const existing = selectById(tx, personaId, id);
+        if (existing === null) {
+          return false;
+        }
         const changes = tx
           .prepare('DELETE FROM memory_nodes WHERE persona_id = ? AND id = ?')
           .run(personaId, id).changes;
-        return Number(changes) > 0;
+        if (Number(changes) === 0) {
+          return false;
+        }
+        // B2 (OD-6=A): deleting a keyed node retires its payload key in the
+        // same transaction. A fragments/edges foreign-key violation aborts
+        // before any ledger transition is attempted.
+        if (existing.keyId !== null) {
+          retireContentKeyInTx(
+            tx,
+            {
+              personaId,
+              keyPointer: existing.keyId,
+              ownerKind: 'node_payload',
+              ownerId: id,
+            },
+            ledgerOptions,
+          );
+        }
+        return true;
       });
     },
   };

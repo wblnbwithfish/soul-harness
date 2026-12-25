@@ -13,6 +13,7 @@ import type { EventId, FactualRecordId, PersonaId } from '@soul-harness/contract
 import { allRows, oneRow, type StatementSource } from '../db/rows.js';
 import { readDatabaseOf } from '../db/read.js';
 import type { Store } from '../db/store.js';
+import { PersistenceError } from '../errors.js';
 import { isKeyPointerFor } from '../keys/pointer.js';
 import { camelizeRow } from '../mapping.js';
 import { withWrite } from '../tx/coordinator.js';
@@ -102,6 +103,25 @@ export function createFactualRecordRepository(store: Store) {
       assertInsertInput(input);
 
       return withWrite(store, (tx) => {
+        // B2 (OD-9=A): every encrypted content row exclusively owns its key
+        // pointer. The unique index `ux_factual_persona_key` is the hard
+        // guarantee; this check rejects a reused pointer with the precise
+        // internal error code instead of a generic unique_conflict. The
+        // race window is closed by the unique index itself.
+        const occupied = oneRow<{ present?: number }>(
+          tx.prepare(
+            'SELECT 1 AS present FROM factual_records WHERE persona_id = ? AND enc_key_id = ? LIMIT 1',
+          ),
+          input.personaId,
+          input.encKeyId,
+        );
+        if (occupied !== undefined) {
+          throw new PersistenceError(
+            'key_pointer_occupied',
+            'factual key pointer is already referenced by another record',
+            { details: { personaId: input.personaId } },
+          );
+        }
         tx.prepare(
           `INSERT INTO factual_records
              (id, persona_id, content_enc, enc_key_id, source_event_id, ciphertext_sha256, created_at, updated_at)

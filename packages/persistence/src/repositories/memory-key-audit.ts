@@ -39,7 +39,7 @@ export interface CrossTableDuplicateEvidence {
 }
 
 export interface RowKeyEvidence {
-  readonly table: 'memory_nodes' | 'memory_fragments';
+  readonly table: 'memory_nodes' | 'memory_fragments' | 'factual_records';
   readonly rowId: string;
   readonly personaId: PersonaId;
   readonly keyId: string;
@@ -200,5 +200,72 @@ export function summarizeLegacyKeyAudit(report: LegacyMemoryKeyAuditReport): str
     `malformedPointers=${report.malformedPointers.length}`,
     `unattributableKeys=${report.unattributableKeys.length}`,
     `orphanRows=${report.orphanRows.length}`,
+  ].join(' ');
+}
+
+/**
+ * Pre-0015 factual key audit (SH-013 E7.R1-B2 / OD-9=A).
+ *
+ * Read-only metadata audit over factual_records: a same-persona duplicate
+ * `enc_key_id` means legacy rows share a key pointer and the per-row exclusive
+ * unique index must not be created on top of them. The migration stops; the
+ * caller reports evidence — never auto-split, re-encrypts or deletes.
+ * Cross-persona identical pointer strings are a legal isolated namespace.
+ */
+export interface FactualKeyAuditReport {
+  readonly ok: boolean;
+  readonly duplicateKeys: readonly DuplicateKeyEvidence[];
+  readonly malformedPointers: readonly RowKeyEvidence[];
+}
+
+export function auditFactualKeyPointers(store: Store): FactualKeyAuditReport {
+  if (!tableExists(store, 'factual_records')) {
+    return { ok: true, duplicateKeys: [], malformedPointers: [] };
+  }
+  return withRead(store, (tx) => {
+    const duplicateKeys = allRows<{ persona_id: string; enc_key_id: string; count: number }>(
+      tx.prepare(
+        `SELECT persona_id, enc_key_id, COUNT(*) AS count
+           FROM factual_records
+          GROUP BY persona_id, enc_key_id
+         HAVING COUNT(*) > 1
+          ORDER BY persona_id ASC, enc_key_id ASC`,
+      ),
+    ).map((row) => ({
+      personaId: row.persona_id as PersonaId,
+      keyId: row.enc_key_id,
+      count: Number(row.count),
+    }));
+
+    const malformedPointers: RowKeyEvidence[] = [];
+    const rows = allRows<Record<string, unknown>>(
+      tx.prepare(
+        `SELECT id, persona_id, enc_key_id FROM factual_records ORDER BY persona_id ASC, id ASC`,
+      ),
+    );
+    for (const row of rows) {
+      const keyId = String(row['enc_key_id']);
+      if (!isKeyPointerFor('factual', keyId)) {
+        malformedPointers.push({
+          table: 'factual_records',
+          rowId: String(row['id']),
+          personaId: row['persona_id'] as PersonaId,
+          keyId,
+        });
+      }
+    }
+
+    return {
+      ok: duplicateKeys.length === 0 && malformedPointers.length === 0,
+      duplicateKeys,
+      malformedPointers,
+    };
+  });
+}
+
+export function summarizeFactualKeyAudit(report: FactualKeyAuditReport): string {
+  return [
+    `duplicateFactualKeys=${report.duplicateKeys.length}`,
+    `malformedFactualPointers=${report.malformedPointers.length}`,
   ].join(' ');
 }

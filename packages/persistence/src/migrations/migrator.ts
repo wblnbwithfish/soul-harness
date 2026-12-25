@@ -23,7 +23,9 @@ import { PersistenceError } from '../errors.js';
 import { assertStoreUsable } from '../tx/coordinator.js';
 import { P1_INDEXES, P1_SCHEMA_SQL, P1_TABLE_COLUMNS } from './expected-schema.js';
 import {
+  auditFactualKeyPointers,
   auditLegacyMemoryKeys,
+  summarizeFactualKeyAudit,
   summarizeLegacyKeyAudit,
 } from '../repositories/memory-key-audit.js';
 import { formatMigrationVersion, loadMigrationsFromDir, normalizeMigrations } from './load.js';
@@ -192,6 +194,26 @@ export function migrate(store: Store, options: MigrateOptions = {}): MigrateResu
             malformedPointers: report.malformedPointers.length,
             unattributableKeys: report.unattributableKeys.length,
             orphanRows: report.orphanRows.length,
+          },
+        },
+      );
+    }
+  }
+
+  if (pending.some((migration) => migration.version === 15)) {
+    // B2 (OD-9=A): factual per-row key exclusivity. Read-only audit before any
+    // pending migration executes; legacy same-persona duplicate pointers or
+    // malformed pointers stop the migration (fail-closed) instead of being
+    // auto-split, re-encrypted or deleted.
+    const factualReport = auditFactualKeyPointers(store);
+    if (!factualReport.ok) {
+      throw new PersistenceError(
+        'migration_legacy_key_audit_failed',
+        `pre-0015 factual key audit stopped the migration (migration_legacy_key_audit_failed): ${summarizeFactualKeyAudit(factualReport)}`,
+        {
+          details: {
+            duplicateFactualKeys: factualReport.duplicateKeys.length,
+            malformedFactualPointers: factualReport.malformedPointers.length,
           },
         },
       );

@@ -420,6 +420,45 @@ export function markKeyPendingDestroyInTx(
   return changes === 1;
 }
 
+/**
+ * Fail-closed content lifecycle retirement (SH-013 E7.R1-B2 / OD-6=A).
+ *
+ * Wraps `markKeyPendingDestroyInTx` for content write paths: the caller has
+ * already proven the content row holds `keyPointer`, so `false` (row missing,
+ * not `active`, owner/identity mismatch, lost CAS) is a ledger/content
+ * inconsistency and must abort the surrounding content transaction, never be
+ * downgraded to a warning. Only content rows provably without a key skip this
+ * primitive (callers check `key_id IS NOT NULL` first).
+ */
+export function retireContentKeyInTx(
+  tx: Tx,
+  input: {
+    readonly personaId: PersonaId;
+    readonly keyPointer: string;
+    readonly ownerKind: MemoryKeyOwnerKind;
+    readonly ownerId: string;
+  },
+  options: MemoryKeyLedgerOptions = {},
+): void {
+  const retired = markKeyPendingDestroyInTx(
+    tx,
+    {
+      personaId: input.personaId,
+      keyPointer: input.keyPointer,
+      ownerKind: input.ownerKind,
+      ownerId: input.ownerId,
+    },
+    options,
+  );
+  if (!retired) {
+    throw new PersistenceError(
+      'key_ledger_transition_rejected',
+      'key ledger row does not match the retiring content row (missing, not active, or owner mismatch)',
+      { details: { personaId: input.personaId } },
+    );
+  }
+}
+
 export function createMemoryKeyLedgerRepository(
   store: Store,
   options: MemoryKeyLedgerOptions = {},

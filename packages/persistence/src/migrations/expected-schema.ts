@@ -304,6 +304,7 @@ export const P1_INDEXES = [
   'ix_ledger_reservation',
   'ux_nodes_persona_key',
   'ux_fragments_persona_key',
+  'ux_factual_persona_key',
   'ix_edges_src',
   'ix_edges_dst',
   'ix_factual_records_persona',
@@ -383,6 +384,8 @@ export const P1_SCHEMA_SQL = {
     'CREATE UNIQUE INDEX ux_nodes_persona_key ON memory_nodes (persona_id, key_id) WHERE key_id IS NOT NULL',
   ux_fragments_persona_key:
     'CREATE UNIQUE INDEX ux_fragments_persona_key ON memory_fragments (persona_id, key_id) WHERE key_id IS NOT NULL',
+  ux_factual_persona_key:
+    'CREATE UNIQUE INDEX ux_factual_persona_key ON factual_records (persona_id, enc_key_id)',
   runtime_state:
     'CREATE TABLE runtime_state ( persona_id TEXT PRIMARY KEY REFERENCES personas(id), state TEXT NOT NULL, boot_id TEXT, epoch INTEGER NOT NULL, checkpoint_json TEXT, updated_at INTEGER NOT NULL )',
   schema_migrations:
