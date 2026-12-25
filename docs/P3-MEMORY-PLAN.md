@@ -163,7 +163,7 @@
 【已确认决议】ADR-MEM-MODE-001 D4：AEAD 静态加密、按人格内容密钥、仿 archive-writer 密钥分离；模式②“人格持钥”按勘误附页解释为 **Daemon 代持＋闸门解密**，模式①无钥。DATA-MODEL §4.3：密钥材料不入库，`enc_key_id` 按人格指向独立内容密钥，与 Archive/主观密钥不得混用或派生。
 【已确认决议】三套独立密钥域：Daemon 代持**主观＋完整事实**两个人格密钥域；**Archive 密钥 exclusively 属 Archive Writer（P8）**，Daemon/Brain 永不持有（R1）；三域独立、不混用、不派生；外部适配器不持有任何密钥，只接收闸门解密后的一次性明文。MODE-001 D4 的"人格持钥"按勘误附页解释为 Daemon 按人格代持＋闸门解密。
 - 人格主密钥（存库外，POSIX 0600／Windows 依赖 dataDir ACL，仿 api.token）→ 包裹该人格的内容密钥；
-- 内容密钥按批次/记录，`key_id`/`enc_key_id` 只是指针；
+- 内容密钥**每个加密内容行独占一个指针**，`key_id`/`enc_key_id` 只是指针（R1-B2 修订，Owner OD-9=A 批准，2026-12-25；原"按批次/记录"粒度表述废止：`memory_nodes.key_id`/`memory_fragments.key_id`/`factual_records.enc_key_id` 同 Persona 内不得跨内容行共享，跨 Persona 同名指针按隔离命名空间仍合法；主观域由 R1-B1 key ledger 与唯一索引强制，factual 域由 0015 `ux_factual_persona_key` 与仓储/服务校验强制；内容替换/清空/删除/遗忘与旧指针转入 `pending_destroy` 同事务，见 SH-013-E7-R1-PLAN §5b；存量共享指针发现时逐案裁决，不自动迁移）；
 - 销毁内容密钥即不可解（真实遗忘／模式②→①处置）；
 - 密钥状态独立于备份管理（§11.4）。
 
