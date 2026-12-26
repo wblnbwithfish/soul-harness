@@ -4,8 +4,10 @@
  * What this package IS:
  *   - single-write-transaction orchestration of forgetting one persona's
  *     subjective memory graph (nodes/fragments/edges/activation_states),
- *     erasure_tombstones, persona epoch+1, followed by WAL truncation;
- *   - explicit key destruction via memory-graph KeyProvider.invalidateDomain;
+ *     erasure_tombstones, persona epoch+1, key retirement and aftercare enqueue;
+ *   - post-commit D3 orchestration (key -> derived -> checkpoint) with
+ *     independent attempts, exact key destruction through the B1 ledger state
+ *     machine and durable aftercare settlement;
  *   - synchronous derived-index invalidation port.
  *
  * What this package is NOT:
@@ -14,9 +16,12 @@
  *   - no sleep-consolidation behavior until its specification is frozen.
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { isPersonaId, type PersonaId } from '@soul-harness/contracts';
 import type { KeyProvider } from '@soul-harness/memory-graph';
 import {
+  createMemoryForgetAftercareRepository,
   forgetPersonaRecordsInTx,
   isPersistenceError,
   walCheckpointTruncate,
@@ -26,6 +31,14 @@ import {
 } from '@soul-harness/persistence';
 
 import { MemoryDynamicsError } from './errors.js';
+import {
+  createAftercareWorker,
+  createKeyLedgerWorker,
+  type AftercareWorker,
+  type ExactKeyDestructionReport,
+  type KeyLedgerWorker,
+  type MemoryMaintenanceLogger,
+} from './maintenance.js';
 
 const MAX_REASON_CODE_LENGTH = 200;
 
@@ -36,9 +49,13 @@ export interface DerivedIndexInvalidator {
 
 export interface MemoryDynamicsOptions {
   readonly store: Store;
-  readonly keyProvider: Pick<KeyProvider, 'invalidateDomain'>;
+  /** Exact-pointer key destruction only; domain-wide invalidation is forbidden. */
+  readonly keyProvider: Pick<KeyProvider, 'invalidate'>;
   readonly now?: () => number;
   readonly derivedIndexes?: readonly DerivedIndexInvalidator[];
+  /** Optional metadata-only maintenance logger; failures never alter outcomes. */
+  readonly logger?: MemoryMaintenanceLogger;
+  readonly workerId?: string;
 }
 
 export interface ForgetPersonaInput {
@@ -93,6 +110,34 @@ function validateReasonCode(value: unknown): asserts value is string | null | un
   }
 }
 
+function errorCodeOf(error: unknown): string {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    typeof (error as { code?: unknown }).code === 'string' &&
+    /^[a-z][a-z0-9_]{1,63}$/u.test((error as { code: string }).code)
+  ) {
+    return (error as { code: string }).code;
+  }
+  return 'internal_error';
+}
+
+function safeLog(
+  logger: MemoryMaintenanceLogger | undefined,
+  level: keyof MemoryMaintenanceLogger,
+  event: string,
+  fields: Record<string, string | number | boolean | null>,
+): void {
+  if (logger === undefined) {
+    return;
+  }
+  try {
+    logger[level](event, fields);
+  } catch {
+    // Diagnostics must never alter the maintenance outcome.
+  }
+}
+
 export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDynamicsService {
   if (typeof options !== 'object' || options === null) {
     invalidArgument('options');
@@ -100,11 +145,29 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
   if (typeof options.keyProvider !== 'object' || options.keyProvider === null) {
     invalidArgument('keyProvider');
   }
-  if (typeof options.keyProvider.invalidateDomain !== 'function') {
+  if (typeof options.keyProvider.invalidate !== 'function') {
     invalidArgument('keyProvider');
   }
   if (options.now !== undefined && typeof options.now !== 'function') {
     invalidArgument('now');
+  }
+  if (
+    options.logger !== undefined &&
+    (typeof options.logger !== 'object' ||
+      options.logger === null ||
+      typeof options.logger.info !== 'function' ||
+      typeof options.logger.warn !== 'function' ||
+      typeof options.logger.error !== 'function')
+  ) {
+    invalidArgument('logger');
+  }
+  if (
+    options.workerId !== undefined &&
+    (typeof options.workerId !== 'string' ||
+      options.workerId.length === 0 ||
+      options.workerId.length > 200)
+  ) {
+    invalidArgument('workerId');
   }
   if (options.derivedIndexes !== undefined) {
     if (!Array.isArray(options.derivedIndexes)) {
@@ -125,6 +188,29 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
   const keyProvider = options.keyProvider;
   const clock = options.now ?? Date.now;
   const derivedIndexes = options.derivedIndexes ?? [];
+  const logger = options.logger;
+
+  // Runtime workers share the exact B1 claim/lease/fencing protocols. The
+  // immediate post-commit path and later recovery use the same repositories
+  // and state transitions; only the candidate selection is narrowed.
+  const workerBase = options.workerId ?? `memory-dynamics:${randomUUID()}`;
+  const keyLedgerWorker: KeyLedgerWorker = createKeyLedgerWorker({
+    store,
+    keyProvider,
+    now: clock,
+    workerId: `${workerBase}:key`,
+    ...(logger === undefined ? {} : { logger }),
+  });
+  const aftercareWorker: AftercareWorker = createAftercareWorker({
+    store,
+    now: clock,
+    workerId: `${workerBase}:aftercare`,
+    hooks: {
+      checkpoint: () => walCheckpointTruncate(store),
+    },
+    ...(logger === undefined ? {} : { logger }),
+  });
+  const aftercareRepo = createMemoryForgetAftercareRepository(store, { now: clock });
 
   return {
     forgetPersona(input: ForgetPersonaInput): ForgetPersonaResult {
@@ -172,8 +258,10 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
         if (clockFailure.hasError && error === clockFailure.error) {
           throw error;
         }
+        // Ledger inconsistency, persistence failures and unexpected transaction
+        // errors are internal failures, never request-argument errors.
         throw new MemoryDynamicsError(
-          'memory_dynamics_invalid_argument',
+          'memory_dynamics_transaction_failed',
           'forget transaction failed',
           {
             cause: error,
@@ -185,48 +273,143 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
         throw new MemoryDynamicsError('memory_dynamics_persona_not_found');
       }
 
-      // SQL rows/tombstones/epoch are committed. Checkpoint must run outside the
-      // transaction (SQLite requirement); key and derived invalidation follow
-      // synchronously in the same call flow.
-      let checkpoint: WalCheckpointResult;
+      // The forget transaction is committed. Post-commit steps run outside any
+      // SQLite transaction, in D3 order: key -> derived -> checkpoint. Each
+      // step is attempted independently; one failure never blocks the next.
+
+      // ---- Step 1: exact key destruction (key ledger worker protocol) ----
+      let keyReport: ExactKeyDestructionReport;
       try {
-        checkpoint = walCheckpointTruncate(store);
+        keyReport = keyLedgerWorker.destroyExact({
+          personaId: txResult.personaId,
+          keyPointers: txResult.retiredKeyPointers,
+        });
       } catch (error) {
+        keyReport = {
+          targets: txResult.retiredKeyPointers.length,
+          destroyed: 0,
+          invalidated: 0,
+          incomplete: txResult.retiredKeyPointers.length,
+          failures: txResult.retiredKeyPointers.map((keyPointer) => ({
+            keyPointer,
+            errorCode: errorCodeOf(error),
+          })),
+          succeeded: false,
+        };
+      }
+      const keyFailed = !keyReport.succeeded;
+
+      // ---- Step 2: derived index invalidation (each invalidator independent) ----
+      let derivedOk = 0;
+      const derivedFailures: { readonly name: string; readonly errorCode: string }[] = [];
+      let derivedStatus: 'not_applicable' | 'ok' | 'failed';
+      if (derivedIndexes.length === 0) {
+        derivedStatus = 'not_applicable';
+      } else {
+        for (const invalidator of derivedIndexes) {
+          try {
+            invalidator.invalidatePersona(txResult.personaId);
+            derivedOk += 1;
+          } catch (error) {
+            derivedFailures.push({
+              name: invalidator.name ?? 'derived',
+              errorCode: errorCodeOf(error),
+            });
+          }
+        }
+        derivedStatus = derivedFailures.length === 0 ? 'ok' : 'failed';
+      }
+      const derivedFailed = derivedStatus === 'failed';
+
+      // ---- Step 3: exact aftercare claim + checkpoint + durable settlement ----
+      let checkpointResult: WalCheckpointResult | null = null;
+      let checkpointStatus: 'ok' | 'failed' = 'failed';
+      let checkpointErrorCode: string | null = null;
+      let aftercareOutcome = 'not_claimed';
+      let aftercareClaimGeneration: number | null = null;
+      try {
+        const processed = aftercareWorker.processExact({
+          personaId: txResult.personaId,
+          eraseEpoch: txResult.eraseEpoch,
+        });
+        aftercareOutcome = processed.outcome;
+        aftercareClaimGeneration = processed.claimGeneration;
+        if (processed.claimed) {
+          const checkpointStep = processed.steps.find((step) => step.step === 'checkpoint');
+          if (
+            processed.outcome === 'completed' &&
+            checkpointStep?.status === 'ok' &&
+            processed.checkpointSettled &&
+            processed.checkpointResult !== null
+          ) {
+            checkpointStatus = 'ok';
+            checkpointResult = processed.checkpointResult;
+          } else if (checkpointStep?.status === 'failed') {
+            checkpointErrorCode = checkpointStep.errorCode ?? 'checkpoint_failed';
+          } else if (processed.outcome === 'lost_fencing') {
+            checkpointErrorCode = 'aftercare_claim_lost';
+          } else {
+            checkpointErrorCode = 'checkpoint_settlement_failed';
+          }
+        } else {
+          // Exact claim refused: never borrow another task's result. Distinguish
+          // an anomalous missing row from a valid lease/backoff held elsewhere.
+          let rowExists = false;
+          try {
+            rowExists = aftercareRepo.get(txResult.personaId, txResult.eraseEpoch) !== null;
+          } catch {
+            rowExists = false;
+          }
+          checkpointErrorCode = rowExists ? 'aftercare_claim_unavailable' : 'aftercare_row_missing';
+        }
+      } catch (error) {
+        checkpointErrorCode = errorCodeOf(error);
+      }
+      const checkpointFailed = checkpointStatus !== 'ok';
+
+      const failedSteps: string[] = [];
+      if (keyFailed) failedSteps.push('key');
+      if (derivedFailed) failedSteps.push('derived');
+      if (checkpointFailed) failedSteps.push('checkpoint');
+      const failedStepsSummary = failedSteps.join(',');
+      safeLog(logger, failedSteps.length === 0 ? 'info' : 'error', 'memory_forget_post_commit', {
+        personaId: txResult.personaId,
+        eraseEpoch: txResult.eraseEpoch,
+        keyTargets: keyReport.targets,
+        keyDestroyed: keyReport.destroyed,
+        keyInvalidated: keyReport.invalidated,
+        keyIncomplete: keyReport.incomplete,
+        keyFailureCount: keyReport.failures.length,
+        derivedStatus,
+        derivedOk,
+        derivedFailureCount: derivedFailures.length,
+        checkpointStatus,
+        checkpointErrorCode,
+        aftercareOutcome,
+        aftercareClaimGeneration,
+        failedSteps: failedStepsSummary,
+      });
+
+      if (failedSteps.length > 0) {
+        const details = { failedSteps: failedStepsSummary };
+        if (keyFailed) {
+          throw new MemoryDynamicsError(
+            'memory_dynamics_key_invalidation_failed',
+            'exact key destruction failed after forget commit',
+            { details },
+          );
+        }
+        if (derivedFailed) {
+          throw new MemoryDynamicsError(
+            'memory_dynamics_derived_invalidation_failed',
+            'derived index invalidation failed after forget commit',
+            { details },
+          );
+        }
         throw new MemoryDynamicsError(
           'memory_dynamics_checkpoint_failed',
           'wal_checkpoint(TRUNCATE) failed after forget commit',
-          {
-            cause: error,
-            ...(isPersistenceError(error) ? { details: { causeCode: error.code } } : {}),
-          },
-        );
-      }
-
-      let invalidatedKeys: number;
-      try {
-        invalidatedKeys = keyProvider.invalidateDomain({
-          personaId: input.personaId,
-          domain: 'subjective',
-        });
-      } catch (error) {
-        throw new MemoryDynamicsError(
-          'memory_dynamics_key_invalidation_failed',
-          'subjective key invalidation failed after forget commit',
-          { cause: error },
-        );
-      }
-
-      let invalidatedDerivedIndexes = 0;
-      try {
-        for (const invalidator of derivedIndexes) {
-          invalidator.invalidatePersona(input.personaId);
-          invalidatedDerivedIndexes += 1;
-        }
-      } catch (error) {
-        throw new MemoryDynamicsError(
-          'memory_dynamics_derived_invalidation_failed',
-          'derived index invalidation failed after forget commit',
-          { cause: error },
+          { details },
         );
       }
 
@@ -239,9 +422,9 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
         deletedEdges: txResult.deletedEdges,
         clearedActivationStates: txResult.clearedActivationStates,
         tombstonesWritten: txResult.tombstonesWritten,
-        checkpoint,
-        invalidatedKeys,
-        invalidatedDerivedIndexes,
+        checkpoint: checkpointResult as WalCheckpointResult,
+        invalidatedKeys: keyReport.invalidated,
+        invalidatedDerivedIndexes: derivedOk,
       };
     },
   };

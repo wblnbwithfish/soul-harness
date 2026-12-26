@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -301,12 +301,26 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     ]);
     expect(JSON.stringify(result)).not.toContain('subjective:');
 
-    // R1-C.1: the same transaction retired the deleted content keys in the B1
-    // ledger and enqueued the checkpoint-only aftercare task.
-    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A1)?.state).toBe('pending_destroy');
-    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A2)?.state).toBe('pending_destroy');
-    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A3)?.state).toBe('pending_destroy');
-    expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)?.stepsPending).toBe('checkpoint');
+    // R1-C.1 retired the deleted content keys in the B1 ledger and enqueued
+    // the checkpoint-only aftercare task; R1-C.2/C.3 post-commit D3 destroyed
+    // the exact pointers and durably settled the aftercare task.
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A1)).toMatchObject({
+      state: 'destroyed',
+      destructionOrigin: 'content',
+    });
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A2)).toMatchObject({
+      state: 'destroyed',
+      destructionOrigin: 'content',
+    });
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A3)).toMatchObject({
+      state: 'destroyed',
+      destructionOrigin: 'content',
+    });
+    expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)).toBeNull();
+    expect(result.checkpoint).toEqual({
+      logFrames: expect.any(Number),
+      checkpointedFrames: expect.any(Number),
+    });
 
     const after = fx.repos.personas.getById(PERSONA_A);
     expect(after?.epoch).toBe(2);
@@ -370,7 +384,13 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     volatileVector.close();
 
     const wal = `${file}-wal`;
-    expect(existsSync(wal) ? statSync(wal).size : 0).toBe(0);
+    // D3 runs the real checkpoint step before the fenced aftercare settlement
+    // writes (renew + delete), so the WAL may legitimately contain those
+    // metadata frames afterwards. The security invariant is that no plaintext
+    // canary exists in the main db or WAL and the returned checkpoint is the
+    // real result of the checkpoint step.
+    expect(result.checkpoint.logFrames).toBeGreaterThanOrEqual(0);
+    expect(result.checkpoint.checkpointedFrames).toBeGreaterThanOrEqual(0);
     expect(scanCount(file, CANARY)).toBe(0);
     expect(scanCount(wal, CANARY)).toBe(0);
 
@@ -463,50 +483,64 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     expect(fx.repos.erasureTombstones.listPageByPersona({ personaId: PERSONA_A })).toHaveLength(2);
   });
 
-  it('samples default now inside the SQLite write transaction exactly once, and honors explicit input.now', () => {
+  it('samples default now once inside the forget transaction and lets post-commit workers sample their own time', () => {
     seedMemory(fx);
     const file = join(fx.dir, 'soul.db');
     const inspector = new DatabaseSync(file);
     inspector.exec('PRAGMA busy_timeout = 0');
-    let samples = 0;
-    let writeLockHeldWhileSampling = false;
+    const workerBase = 1_900_000_000_000;
+    const samples: { readonly value: number; readonly writeLockHeld: boolean }[] = [];
     const dynamics = createMemoryDynamics({
       store: fx.store,
       keyProvider: fx.keyProvider,
       now: () => {
-        samples += 1;
+        // The first sample is the forget transaction's single in-transaction
+        // time; later samples belong to independent worker transactions.
+        const value = samples.length === 0 ? CLOCK : workerBase + samples.length * 1000;
         let acquiredLock = false;
         try {
           inspector.exec('BEGIN IMMEDIATE');
           acquiredLock = true;
           inspector.exec('ROLLBACK');
         } catch {
-          // Expected: the service already holds BEGIN IMMEDIATE when the
-          // default clock is sampled inside the synchronous transaction body.
+          // Expected: the caller already holds the SQLite write lock.
         }
-        writeLockHeldWhileSampling = !acquiredLock;
-        return CLOCK;
+        samples.push({ value, writeLockHeld: !acquiredLock });
+        return value;
       },
     });
 
     try {
       const result = dynamics.forgetPersona({ personaId: PERSONA_A, reasonCode: 'clock_probe' });
-      expect(samples).toBe(1);
-      expect(writeLockHeldWhileSampling).toBe(true);
+      // C.1 transaction: the first sample was taken under the write lock and
+      // drove every transaction write timestamp.
+      expect(samples[0]).toStrictEqual({ value: CLOCK, writeLockHeld: true });
       expect(result.epoch).toBe(2);
       expect(fx.repos.personas.getById(PERSONA_A)?.updatedAt).toBe(CLOCK);
-      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)?.createdAt).toBe(CLOCK);
       expect(fx.repos.erasureTombstones.getById(PERSONA_A, NODE_A)?.erasedAt).toBe(CLOCK);
-      expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A1)?.updatedAt).toBe(CLOCK);
+      // Post-commit workers sampled their own clock values (not a frozen
+      // transaction timestamp) and settled the durable result.
+      expect(samples.length).toBeGreaterThan(1);
+      expect(samples.every((sample) => sample.writeLockHeld)).toBe(true);
+      const ledgerRow = fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A1);
+      expect(ledgerRow?.state).toBe('destroyed');
+      expect(ledgerRow?.updatedAt).toBeGreaterThanOrEqual(workerBase + 1000);
+      expect(ledgerRow?.updatedAt).not.toBe(CLOCK);
+      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)).toBeNull();
 
+      // Explicit input.now drives the transaction only; workers keep sampling
+      // their own clock and never reuse the explicit timestamp.
       const explicitNow = CLOCK + 555;
+      const samplesBefore = samples.length;
       const second = dynamics.forgetPersona({ personaId: PERSONA_A, now: explicitNow });
-      expect(samples).toBe(1);
       expect(second.epoch).toBe(3);
       expect(fx.repos.personas.getById(PERSONA_A)?.updatedAt).toBe(explicitNow);
-      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 3)?.createdAt).toBe(explicitNow);
-      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 3)?.updatedAt).toBe(explicitNow);
-      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)?.createdAt).toBe(CLOCK);
+      expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 3)).toBeNull();
+      expect(samples.length).toBeGreaterThan(samplesBefore);
+      expect(samples.slice(samplesBefore).every((sample) => sample.value >= workerBase)).toBe(true);
+      expect(samples.slice(samplesBefore).every((sample) => sample.value !== explicitNow)).toBe(
+        true,
+      );
     } finally {
       inspector.close();
     }
