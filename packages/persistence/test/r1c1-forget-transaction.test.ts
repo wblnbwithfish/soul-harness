@@ -7,7 +7,10 @@
  * real SQLite files, real migrations and real repositories only.
  */
 
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import type {
@@ -74,6 +77,11 @@ const SHA_A = 'a'.repeat(64);
 
 const T = 1_800_000_000_000;
 const T2 = T + 777;
+
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+const PERSISTENCE_ROOT = resolve(TEST_DIR, '..');
+const REPO_ROOT = resolve(PERSISTENCE_ROOT, '..', '..');
+const CRASH_CHILD_SCRIPT = join(TEST_DIR, 'helpers', 'r1c1-crash-child.mjs');
 
 interface Fx {
   readonly dir: string;
@@ -151,6 +159,49 @@ function errorCode(fn: () => unknown): string | undefined {
     return error instanceof PersistenceError ? error.code : `unexpected:${String(error)}`;
   }
   return undefined;
+}
+
+function persistenceError(fn: () => unknown): PersistenceError {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof PersistenceError) {
+      return error;
+    }
+    throw error;
+  }
+  throw new Error('expected PersistenceError');
+}
+
+function buildPersistenceForCrashChild(): { readonly entry: string; readonly cleanup: () => void } {
+  const tsc = join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+  const contractsDist = join(REPO_ROOT, 'packages', 'contracts', 'dist', 'index.js');
+  if (!existsSync(contractsDist)) {
+    execFileSync(
+      process.execPath,
+      [tsc, '-p', join(REPO_ROOT, 'packages', 'contracts', 'tsconfig.build.json')],
+      { cwd: REPO_ROOT, stdio: 'ignore' },
+    );
+  }
+  const outDir = mkdtempSync(join(PERSISTENCE_ROOT, '.r1c1-crash-build-'));
+  const cleanup = (): void => {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  };
+  try {
+    execFileSync(
+      process.execPath,
+      [tsc, '-p', join(PERSISTENCE_ROOT, 'tsconfig.build.json'), '--outDir', outDir],
+      { cwd: REPO_ROOT, stdio: 'ignore' },
+    );
+    const entry = join(outDir, 'index.js');
+    if (!existsSync(entry)) {
+      throw new Error('persistence build did not produce index.js for crash child');
+    }
+    return { entry, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 function runForget(fx: Fx, personaId: PersonaId, now: number = T2) {
@@ -514,7 +565,7 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
     });
   });
 
-  it('C-02d: an active orphan ledger row with no content row rolls back after earlier retirements', () => {
+  it('C-02d: a pre-existing active orphan ledger row is rejected by the pre-delete consistency check and rolls back', () => {
     const fx = fixture();
     addKeyedNode(fx, NODE_A1, KEY_1);
     stageKey(fx, PERSONA_A, KEY_ORPHAN);
@@ -527,9 +578,12 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
       )
       .run(NODE_ORPHAN, PERSONA_A, KEY_ORPHAN);
 
-    expect(errorCode(() => runForget(fx, PERSONA_A, T2))).toBe('key_ledger_transition_rejected');
+    const error = persistenceError(() => runForget(fx, PERSONA_A, T2));
+    expect(error.code).toBe('key_ledger_transition_rejected');
+    expect(error.message).toBe('active key ledger row remains without a content row');
 
-    // KEY_1 was retired before the check, but the whole transaction rolled back.
+    // The pre-delete ledger/content snapshot rejects KEY_ORPHAN before any
+    // content deletion or key retirement; nothing changed.
     expectLedgerActiveUntouched(fx, PERSONA_A, KEY_1, 'node_payload', NODE_A1);
     const orphan = fx.ledger.getByPointer(PERSONA_A, KEY_ORPHAN);
     expect(orphan?.state).toBe('active');
@@ -556,6 +610,59 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
 
     expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A1)?.id).toBe(NODE_A1);
     expectLedgerActiveUntouched(fx, PERSONA_A, KEY_1, 'node_payload', NODE_A1);
+    expect(tombstones(fx, PERSONA_A)).toStrictEqual([]);
+    expect(aftercareCount(fx, PERSONA_A)).toBe(0);
+    expect(personaRow(fx, PERSONA_A)).toStrictEqual({
+      epoch: 1,
+      version: 0,
+      updated_at: 10,
+    });
+  });
+
+  it('C-02f: a residual active row injected after the pre-delete check is rejected by the post-retirement check and rolls back earlier writes', () => {
+    const fx = fixture();
+    seedRichPersonaA(fx);
+    rawDb(fx).exec(
+      `CREATE TRIGGER r1c1_inject_residual_active
+         AFTER UPDATE OF state ON memory_key_ledger
+         WHEN NEW.state = 'pending_destroy' AND NEW.key_pointer = '${KEY_4}'
+       BEGIN
+         INSERT INTO memory_key_ledger (
+           id, persona_id, domain, key_pointer, state, destruction_origin,
+           owner_kind, owner_id, reservation_owner, reservation_expires_at,
+           claimed_by, claimed_at, claim_generation, attempt_count, last_error_code,
+           created_at, updated_at
+         ) VALUES (
+           'r1c1-residual-active', OLD.persona_id, 'subjective', '${KEY_ORPHAN}', 'active', NULL,
+           'node_payload', '${NODE_ORPHAN}', NULL, NULL,
+           NULL, NULL, 0, 0, NULL,
+           ${T}, ${T2}
+         );
+       END`,
+    );
+
+    const error = persistenceError(() => runForget(fx, PERSONA_A, T2));
+    rawDb(fx).exec('DROP TRIGGER r1c1_inject_residual_active');
+
+    // The pre-delete snapshot was consistent. The trigger fired while KEY_4
+    // was retired (after content deletes, tombstones and earlier retirements),
+    // so only the final post-retirement residual-active check can reject it.
+    expect(error.code).toBe('key_ledger_transition_rejected');
+    expect(error.message).toBe('active key ledger row remains without a retiring content row');
+
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A1)?.id).toBe(NODE_A1);
+    expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A2)?.id).toBe(NODE_A2);
+    expect(fx.repos.memoryFragments.getById(PERSONA_A, FRAG_A1)?.id).toBe(FRAG_A1);
+    expect(fx.repos.memoryFragments.getById(PERSONA_A, FRAG_A2)?.id).toBe(FRAG_A2);
+    expect(fx.repos.memoryEdges.getById(PERSONA_A, EDGE_A)?.id).toBe(EDGE_A);
+    expect(
+      fx.repos.activationStates.listPageByPersona({ personaId: PERSONA_A }).map((r) => r.nodeId),
+    ).toStrictEqual([NODE_A1, NODE_A2]);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_1, 'node_payload', NODE_A1);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_2, 'node_payload', NODE_A2);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_3, 'fragment', FRAG_A1);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_4, 'fragment', FRAG_A2);
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_ORPHAN)).toBeNull();
     expect(tombstones(fx, PERSONA_A)).toStrictEqual([]);
     expect(aftercareCount(fx, PERSONA_A)).toBe(0);
     expect(personaRow(fx, PERSONA_A)).toStrictEqual({
@@ -671,57 +778,139 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
     }
   });
 
-  it('C-04: an abrupt process kill before COMMIT rolls back on reopen (real process crash)', () => {
+  it('C-04: an abrupt process kill inside production withWrite/forgetPersonaRecordsInTx before COMMIT rolls back on reopen', async () => {
     const fx = fixture();
     seedRichPersonaA(fx);
-    rawDb(fx).exec('CREATE TABLE r1c1_probe (note TEXT)');
     fx.store.close();
 
-    const script = `
-      const { DatabaseSync } = require('node:sqlite');
-      const db = new DatabaseSync(process.env.R1C1_CRASH_DB);
-      db.exec('PRAGMA foreign_keys = ON');
-      const personaId = process.env.R1C1_CRASH_PERSONA;
-      const now = Number(process.env.R1C1_CRASH_NOW);
-      db.exec("INSERT INTO r1c1_probe (note) VALUES ('started')");
-      db.exec('BEGIN IMMEDIATE');
-      const nodes = db.prepare('SELECT id FROM memory_nodes WHERE persona_id = ? ORDER BY id ASC').all(personaId);
-      db.prepare('DELETE FROM memory_edges WHERE persona_id = ?').run(personaId);
-      db.prepare('DELETE FROM memory_fragments WHERE persona_id = ?').run(personaId);
-      db.prepare('DELETE FROM memory_nodes WHERE persona_id = ?').run(personaId);
-      db.prepare('DELETE FROM activation_states WHERE persona_id = ?').run(personaId);
-      const ins = db.prepare(
-        'INSERT INTO erasure_tombstones (persona_id, node_id, erase_epoch, erased_at, reason_code) VALUES (?, ?, ?, ?, ?) ON CONFLICT (persona_id, node_id) DO NOTHING'
+    const built = buildPersistenceForCrashChild();
+    let child: ReturnType<typeof spawn> | undefined;
+    let waitForChildExit: Promise<unknown> | undefined;
+    try {
+      const currentChild = spawn(
+        process.execPath,
+        [CRASH_CHILD_SCRIPT, built.entry, fx.file, PERSONA_A, String(T2)],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, NODE_NO_WARNINGS: '1' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        },
       );
-      for (const node of nodes) ins.run(personaId, node.id, 2, now, 'crash_probe');
-      db.prepare(
-        "UPDATE memory_key_ledger SET state = 'pending_destroy', destruction_origin = 'content', updated_at = ? WHERE persona_id = ? AND domain = 'subjective' AND state = 'active'"
-      ).run(now, personaId);
-      db.prepare(
-        "INSERT INTO memory_forget_aftercare (persona_id, erase_epoch, steps_pending, claimed_by, claimed_at, claim_generation, attempts, next_attempt_at, last_error_code, last_failed_at, created_at, updated_at) VALUES (?, 2, 'checkpoint', NULL, NULL, 0, 0, NULL, NULL, NULL, ?, ?)"
-      ).run(personaId, now, now);
-      db.prepare('UPDATE personas SET epoch = 2, version = version + 1, updated_at = ? WHERE id = ?').run(now, personaId);
-      process.kill(process.pid, 'SIGKILL');
-    `;
+      child = currentChild;
 
-    const child = spawnSync(process.execPath, ['-e', script], {
-      env: {
-        ...process.env,
-        R1C1_CRASH_DB: fx.file,
-        R1C1_CRASH_PERSONA: PERSONA_A,
-        R1C1_CRASH_NOW: String(T2),
-      },
-      encoding: 'utf8',
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.status !== 0 || child.signal !== null).toBe(true);
+      let stderr = '';
+      let exitRecord: {
+        readonly code: number | null;
+        readonly signal: NodeJS.Signals | null;
+      } | null = null;
+      let resolveExit!: (value: {
+        readonly code: number | null;
+        readonly signal: NodeJS.Signals | null;
+      }) => void;
+      const exitPromise = new Promise<{
+        readonly code: number | null;
+        readonly signal: NodeJS.Signals | null;
+      }>((resolveExitPromise) => {
+        resolveExit = resolveExitPromise;
+      });
+      waitForChildExit = exitPromise;
+      currentChild.once('exit', (code, signal) => {
+        exitRecord = { code, signal };
+        resolveExit({ code, signal });
+      });
+
+      const marker = await new Promise<Record<string, unknown>>((resolveMarker, rejectMarker) => {
+        const timer = setTimeout(() => {
+          rejectMarker(
+            new Error(`child did not reach the pre-COMMIT window in time; stderr=${stderr}`),
+          );
+        }, 20_000);
+        let buffer = '';
+        currentChild.stdout?.on('data', (chunk: Buffer) => {
+          buffer += chunk.toString('utf8');
+          const newline = buffer.indexOf('\n');
+          if (newline === -1) {
+            return;
+          }
+          clearTimeout(timer);
+          try {
+            resolveMarker(JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>);
+          } catch (error) {
+            rejectMarker(error);
+          }
+        });
+        currentChild.stderr?.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8');
+        });
+        currentChild.once('error', (error) => {
+          clearTimeout(timer);
+          rejectMarker(error);
+        });
+        currentChild.once('exit', (code, signal) => {
+          clearTimeout(timer);
+          rejectMarker(
+            new Error(
+              `child exited before reaching the pre-COMMIT window: code=${String(code)} signal=${String(signal)} stderr=${stderr}`,
+            ),
+          );
+        });
+      });
+
+      // The child must still be alive with its write transaction open after
+      // production forgetPersonaRecordsInTx returned and before COMMIT.
+      expect(exitRecord).toBeNull();
+      expect(currentChild.exitCode).toBeNull();
+      expect(currentChild.signalCode).toBeNull();
+      expect(marker['type']).toBe('forget_in_tx_before_commit');
+      expect(marker['result']).toMatchObject({
+        personaId: PERSONA_A,
+        previousEpoch: 1,
+        epoch: 2,
+        eraseEpoch: 2,
+        version: 1,
+        deletedNodes: 2,
+        deletedFragments: 2,
+        deletedEdges: 1,
+        clearedActivationStates: 2,
+        tombstonesWritten: 2,
+      });
+      expect(
+        (marker['result'] as { readonly retiredKeyPointers?: unknown }).retiredKeyPointers,
+      ).toStrictEqual([KEY_1, KEY_2, KEY_3, KEY_4]);
+      expect(marker['insideTx']).toMatchObject({
+        nodeCount: 0,
+        fragmentCount: 0,
+        edgeCount: 0,
+        activationCount: 0,
+        tombstones: 2,
+        pendingDestroyedPointers: [KEY_1, KEY_2, KEY_3, KEY_4],
+        aftercareRows: [
+          {
+            erase_epoch: 2,
+            steps_pending: 'checkpoint',
+            created_at: T2,
+            updated_at: T2,
+          },
+        ],
+        persona: { epoch: 2, version: 1, updated_at: T2 },
+      });
+
+      const killAccepted = currentChild.kill('SIGKILL');
+      expect(killAccepted).toBe(true);
+      const termination = await exitPromise;
+      expect(termination).toStrictEqual({ code: null, signal: 'SIGKILL' });
+    } finally {
+      if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        if (waitForChildExit !== undefined) {
+          await waitForChildExit.catch(() => undefined);
+        }
+      }
+      built.cleanup();
+    }
 
     reopen(fx);
-    const probeRows = rawDb(fx).prepare('SELECT note FROM r1c1_probe').all() as Array<{
-      note: string;
-    }>;
-    expect(probeRows.map((row) => ({ ...row }))).toStrictEqual([{ note: 'started' }]);
-
     expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A1)?.id).toBe(NODE_A1);
     expect(fx.repos.memoryNodes.getById(PERSONA_A, NODE_A2)?.id).toBe(NODE_A2);
     expect(fx.repos.memoryFragments.getById(PERSONA_A, FRAG_A1)?.id).toBe(FRAG_A1);
@@ -731,7 +920,9 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
       fx.repos.activationStates.listPageByPersona({ personaId: PERSONA_A }).map((r) => r.nodeId),
     ).toStrictEqual([NODE_A1, NODE_A2]);
     expectLedgerActiveUntouched(fx, PERSONA_A, KEY_1, 'node_payload', NODE_A1);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_2, 'node_payload', NODE_A2);
     expectLedgerActiveUntouched(fx, PERSONA_A, KEY_3, 'fragment', FRAG_A1);
+    expectLedgerActiveUntouched(fx, PERSONA_A, KEY_4, 'fragment', FRAG_A2);
     expect(tombstones(fx, PERSONA_A)).toStrictEqual([]);
     expect(aftercareCount(fx, PERSONA_A)).toBe(0);
     expect(personaRow(fx, PERSONA_A)).toStrictEqual({
@@ -739,7 +930,7 @@ describe('R1-C.1 — atomic persona forget transaction', () => {
       version: 0,
       updated_at: 10,
     });
-  });
+  }, 60_000);
 
   it('C-05: a missing persona performs no writes and returns null', () => {
     const fx = fixture();

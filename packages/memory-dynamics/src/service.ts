@@ -135,21 +135,43 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
         invalidArgument('personaId');
       }
       validateReasonCode(input.reasonCode);
-      const now = input.now === undefined ? readNow(clock) : input.now;
-      if (!Number.isSafeInteger(now) || now < 0) {
+      const explicitNow = input.now;
+      if (explicitNow !== undefined && (!Number.isSafeInteger(explicitNow) || explicitNow < 0)) {
         invalidArgument('now');
       }
 
       let txResult;
+      const clockFailure: { hasError: boolean; error: unknown } = {
+        hasError: false,
+        error: undefined,
+      };
       try {
-        txResult = withWrite(store, (tx) =>
-          forgetPersonaRecordsInTx(tx, {
+        txResult = withWrite(store, (tx) => {
+          // Default clock sampling happens only after BEGIN IMMEDIATE has
+          // acquired the write lock and inside the synchronous callback; the
+          // single sampled value feeds every write in the forget transaction.
+          let now: number;
+          if (explicitNow === undefined) {
+            try {
+              now = readNow(clock);
+            } catch (error) {
+              clockFailure.hasError = true;
+              clockFailure.error = error;
+              throw error;
+            }
+          } else {
+            now = explicitNow;
+          }
+          return forgetPersonaRecordsInTx(tx, {
             personaId: input.personaId,
             now,
             reasonCode: input.reasonCode ?? null,
-          }),
-        );
+          });
+        });
       } catch (error) {
+        if (clockFailure.hasError && error === clockFailure.error) {
+          throw error;
+        }
         throw new MemoryDynamicsError(
           'memory_dynamics_invalid_argument',
           'forget transaction failed',
