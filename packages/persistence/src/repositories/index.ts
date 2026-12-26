@@ -217,6 +217,7 @@ export type {
   AftercareStep,
   AftercareStepsPending,
   ClaimAftercareInput,
+  ClaimAftercareExactInput,
   ClearAftercareStepInput,
   EnqueueAftercareInput,
   FailAftercareInput,

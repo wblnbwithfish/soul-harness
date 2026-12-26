@@ -67,6 +67,12 @@ export interface ClaimAftercareInput {
   readonly leaseMs?: number;
 }
 
+/** Exact claim for one already-enqueued `(personaId, eraseEpoch)` task. */
+export interface ClaimAftercareExactInput extends ClaimAftercareInput {
+  readonly personaId: PersonaId;
+  readonly eraseEpoch: number;
+}
+
 export interface RenewAftercareInput {
   readonly personaId: PersonaId;
   readonly eraseEpoch: number;
@@ -239,6 +245,49 @@ export function createMemoryForgetAftercareRepository(
 ) {
   const clock = options.now ?? Date.now;
 
+  /**
+   * Shared claim CAS for both the global queue scan and the exact target
+   * claim. Callers must have already sampled `now` under the write lock and
+   * verified the unified predicate:
+   *   (claimed_by IS NULL OR claimed_at < now - leaseMs)
+   *   AND (next_attempt_at IS NULL OR next_attempt_at <= now)
+   */
+  function tryClaim(
+    tx: Tx,
+    candidate: AftercareRow,
+    workerId: string,
+    now: number,
+    leaseCutoff: number,
+  ): boolean {
+    const changes = Number(
+      tx
+        .prepare(
+          `UPDATE memory_forget_aftercare
+            SET claimed_by = ?,
+                claimed_at = ?,
+                claim_generation = claim_generation + 1,
+                next_attempt_at = NULL,
+                updated_at = ?
+          WHERE persona_id = ?
+            AND erase_epoch = ?
+            AND claim_generation = ?
+            AND (claimed_by IS NULL OR claimed_at < ?)
+            AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
+        )
+        .run(
+          workerId,
+          now,
+          now,
+          candidate.personaId,
+          candidate.eraseEpoch,
+          candidate.claimGeneration,
+          leaseCutoff,
+          now,
+        ).changes,
+    );
+    return changes === 1;
+  }
+
   return {
     get(personaId: PersonaId, eraseEpoch: number): AftercareRow | null {
       assertPersonaId(personaId);
@@ -291,37 +340,45 @@ export function createMemoryForgetAftercareRepository(
           now,
         ).map(mapRow);
         for (const candidate of candidates) {
-          const changes = Number(
-            tx
-              .prepare(
-                `UPDATE memory_forget_aftercare
-                  SET claimed_by = ?,
-                      claimed_at = ?,
-                      claim_generation = claim_generation + 1,
-                      next_attempt_at = NULL,
-                      updated_at = ?
-                WHERE persona_id = ?
-                  AND erase_epoch = ?
-                  AND claim_generation = ?
-                  AND (claimed_by IS NULL OR claimed_at < ?)
-                  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
-              )
-              .run(
-                input.workerId,
-                now,
-                now,
-                candidate.personaId,
-                candidate.eraseEpoch,
-                candidate.claimGeneration,
-                leaseCutoff,
-                now,
-              ).changes,
-          );
-          if (changes === 1) {
-            return selectAftercare(tx, candidate.personaId, candidate.eraseEpoch);
+          if (!tryClaim(tx, candidate, input.workerId, now, leaseCutoff)) {
+            continue;
           }
+          return selectAftercare(tx, candidate.personaId, candidate.eraseEpoch);
         }
         return null;
+      });
+    },
+
+    /**
+     * Exact claim of one known `(personaId, eraseEpoch)` task. It shares the
+     * same eligibility predicate, lock-held `now` sampling, lease/backoff
+     * checks and generation CAS as `claimNext`; it only narrows the selection
+     * to the target row.
+     */
+    claimExact(input: ClaimAftercareExactInput): AftercareRow | null {
+      assertNonEmptyToken(input.workerId, 'workerId');
+      assertPositiveLease(input.leaseMs);
+      assertPersonaId(input.personaId);
+      assertSafePositiveInt(input.eraseEpoch, 'eraseEpoch');
+      const leaseMs = input.leaseMs ?? AFTERCARE_DEFAULT_LEASE_MS;
+      return withWrite(store, (tx) => {
+        const now = readClock(clock);
+        const leaseCutoff = now - leaseMs;
+        const candidate = selectAftercare(tx, input.personaId, input.eraseEpoch);
+        if (candidate === null) {
+          return null;
+        }
+        const claimable =
+          (candidate.claimedBy === null ||
+            (candidate.claimedAt !== null && candidate.claimedAt < leaseCutoff)) &&
+          (candidate.nextAttemptAt === null || candidate.nextAttemptAt <= now);
+        if (!claimable) {
+          return null;
+        }
+        if (!tryClaim(tx, candidate, input.workerId, now, leaseCutoff)) {
+          return null;
+        }
+        return selectAftercare(tx, input.personaId, input.eraseEpoch);
       });
     },
 

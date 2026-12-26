@@ -110,6 +110,13 @@ export interface MarkPendingDestroyInput {
 export interface ClaimKeyWorkInput {
   readonly workerId: string;
   readonly leaseMs?: number;
+  /**
+   * Optional exact target filter for content-key destruction. `personaId` and
+   * `keyPointer` must be supplied together; when omitted the global pending
+   * queue is claimed as before. The claim predicate and CAS are identical.
+   */
+  readonly personaId?: PersonaId;
+  readonly keyPointer?: string;
 }
 
 export interface AcquireOrphanReclaimInput {
@@ -614,17 +621,46 @@ export function createMemoryKeyLedgerRepository(
     claimDestroy(input: ClaimKeyWorkInput): MemoryKeyLedgerRow | null {
       assertNonEmptyToken(input.workerId, 'workerId');
       assertLeaseMs(input.leaseMs);
+      const hasPersona = input.personaId !== undefined;
+      const hasPointer = input.keyPointer !== undefined;
+      if (hasPersona !== hasPointer) {
+        invalidArgument('personaId', 'must be supplied together with keyPointer');
+      }
+      if (hasPersona) {
+        assertPersonaId(input.personaId);
+        assertKeyPointer(input.keyPointer);
+      }
       const leaseMs = input.leaseMs ?? DEFAULT_KEY_CLAIM_LEASE_MS;
+      const target = hasPersona
+        ? { personaId: input.personaId as PersonaId, keyPointer: input.keyPointer as string }
+        : null;
       return withWrite(store, (tx) => {
-        const candidates = allRows<Record<string, unknown>>(
-          tx.prepare(
-            `SELECT ${COLUMNS} FROM memory_key_ledger
-              WHERE state IN ('pending_destroy', 'destroying')
-              ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
-                       updated_at ASC, id ASC
-              LIMIT 20`,
-          ),
-        ).map(mapRow);
+        // Target-filtered claims narrow the candidate set only; the state
+        // eligibility, time sampling order, generation CAS and lease predicate
+        // are the same as the global claim below.
+        const candidates =
+          target === null
+            ? allRows<Record<string, unknown>>(
+                tx.prepare(
+                  `SELECT ${COLUMNS} FROM memory_key_ledger
+                    WHERE state IN ('pending_destroy', 'destroying')
+                    ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
+                             updated_at ASC, id ASC
+                    LIMIT 20`,
+                ),
+              ).map(mapRow)
+            : allRows<Record<string, unknown>>(
+                tx.prepare(
+                  `SELECT ${COLUMNS} FROM memory_key_ledger
+                    WHERE persona_id = ? AND domain = 'subjective' AND key_pointer = ?
+                      AND state IN ('pending_destroy', 'destroying')
+                    ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
+                             updated_at ASC, id ASC
+                    LIMIT 1`,
+                ),
+                target.personaId,
+                target.keyPointer,
+              ).map(mapRow);
         if (candidates.length === 0) {
           return null;
         }
