@@ -1,6 +1,6 @@
-# SH-013 E7.R1 — Memory Dynamics 安全加固实施计划（R9 修订稿）
+# SH-013 E7.R1 — Memory Dynamics 安全加固实施计划（R10 修订稿）
 
-> 状态：**实施计划稿 R9（R1-A 合并后与 main 实际状态对齐；R1-B1/B2/C 尚未开始）**。本文件描述计划与已落地状态：R1-A 已实现、独立审查通过并合并；R1-B1、R1-B2、R1-C 未获授权、未开始，更不代表 P3 D1 生产级密钥工作已完成。
+> 状态：**实施计划稿 R10（R1-B2 合并后与 main 实际状态对齐；R1-C 计划修订，尚未实施）**。本文件描述计划与已落地状态：R1-A（PR #1）、R1-B1（PR #3）、R1-B2（PR #4）均已实现、独立审查/修正并合并 main；R1-C 尚未获实施授权、未开始，本稿仅完成只读调查与计划修订，不开始任何源码、测试、Migration、Schema 或配置实施，更不代表 P3 D1 生产级密钥工作已完成。
 >
 > 结论标签约定：
 > - **【代码事实】**：已在当前 HEAD 代码/迁移/测试中核对确认。
@@ -25,6 +25,8 @@
 > **R7 → R8 修订摘要**（对应 R7 独立审查意见，详见 §13.7）：**修改一（时间采样顺序与线性化点统一）**——R7 写「取锁后先采样 `now` 再读账本/做资格检查，线性化点=检查完成时刻」，两者口径不一致；R8 统一为严格顺序：**取写锁 → 锁内读取账本记录 → 完成全部非时间资格检查（记录存在/状态/`reservation_owner`/其余非时间条件）→ 立即调用注入同步时钟取得唯一 `now` → 用该 `now` 判租约（`>= now` 允许、`< now` 拒绝）→ 用同一 `now` 执行 CAS → 同事务提交**；**线性化点 = 持写锁且完成全部非时间资格检查后取得 `now` 的时刻**（不再表述为"检查完成时"或"CAS 成功时"）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 之间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步/等待；补充时钟函数契约与验收测试 **T-R8-1 至 T-R8-4**（§5.3.3/§5.3.2/§5.4/§7.2/§7.4）。**修改二**——§7.4 第 11 项由「与 R6 修订一致」更新为与 R8 当前状态一致并引用 R7/R8 修订记录（§13.6/§13.7）；保留 §13.5 等 R6 历史章节不改（§7.4）。OD-5/OD-14/OD-16 更新为「R8 已关闭 R7 复审阻断、待独立复审」（§10.3）；R7 的 aftercare 最后一步直接 CAS DELETE 协议保持原样未改。
 >
 > **R8 → R9 修订摘要**（R1-A 合并后计划对齐，详见 §13.8）：**仅状态对齐，不改动 R8 已审查通过的账本状态机、租约、fencing、aftercare 协议与技术方案**。当前 main 基线更新为 `d48367a6fc5671a4df4cd3005eb88135e4a85c0a`（PR #1 合并提交，最终 head `c587a45d541a712e93befe21eff24d914c312d6a`，base `66b9791023be6479dfae76e564fbc36834ae6919`）；R1-A 已实现、独立审查通过并合并，Migration 0013 已进入 main（§1.3、§8.1）；A-01–A-17 验收结论与 A-17 Worker 测试边界、Studio E2E M2 既有失败如实记录（§1.3）；OD-1/OD-2 记录 R1-A 按批准原则实施并合并（不扩大为整个 R1 完成）、OD-5/OD-14/OD-16/OD-17 仍须 Owner 正式批准、OD-15 保留既有原则批准（§10.3）；新增 **R1-B1 开工门槛**（须先获 Owner 明确批准 OD-5/OD-14/OD-16/OD-17，§10.3.1）；R1-B1/B2/C 均未开始；R8 全部历史修订记录与旧基线事实原样保留。
+>
+> **R9 → R10 修订摘要**（R1-B2 合并后状态对齐 + R1-C 只读调查与计划修订，详见 §1.4、§6、§13.9）：**仅修订计划文档，不开始 R1-C 实施**。远端 `main` 经本次 `git fetch` 核对为 `801862abb7e3325f0f7c9c1647317a02bc4d74b5`（PR #4 合并提交，父 `340fe9043db71e7d475e52471060930901c54d12` / `fe505dbee4ee8c4bdbf8c41a0dfb24b783aa5466`），与任务书一致；R1-A（`d48367a`，PR #1）、R1-B1（`340fe90`，PR #3）、R1-B2（`801862a`，PR #4）均已合并，Migration 最新为 `0015`（`0014` 账本/aftercare、`0015` factual 行级独占）；`docs/P3-MEMORY-PLAN.md` 已按 OD-9=A 修订（main blob `9e1026fe3e801bbd30a11c177c60cf14666e29a0`），`docs/SH-013-E7-PLAN.md` 未变（blob `73a5fa9aa48dba3378d02686001bb9e7c6cfaf8a`），B2-P0 审计结论保持 NOT_VERIFIED（`docs/SH-013-E7-R1-B2-P0-AUDIT.md` blob `49e01a51dcf8f25fea9b2e5e8773f433d6264bfd`）；保留 B2 CI 已知 Studio E2E M2 失败事实，不写成全绿。R1-C 代码核对结论：`forgetPersonaRecordsInTx` 仍不采集 key、不转账本 `pending_destroy`、不入队 aftercare（计划有描述但代码未接入）；`forgetPersona` 当前顺序为 checkpoint→invalidateDomain→derived 且遇错短路（与 D3 要求冲突）；B1 worker/仓储能力已实现并有包级测试，但 Daemon 未装配 key ledger/aftercare worker、无启动对账、未传 `derivedIndexes`；真实读路径无缓存、无持久派生索引，易失缓存仅 API/测试使用且 I-K7 未实现；WAL checkpoint 持久 pending 位仅 schema/worker 具备、生产未接入；Daemon logger 白名单未含维护事件/字段；aftercare worker 未调用 `renew`；若延迟 aftercare 使用 `invalidateDomain` 可能误伤遗忘后新写入密钥（OD-19）。新增 R1-C 开工前 Owner Decision **OD-18 至 OD-21**（§10.3.3），未裁决前停在计划阶段；R1-A/B1/B2 历史决策、审查章节与旧基线记录原样保留，不改写历史。
 ---
 
 ## 0. 计划摘要
@@ -33,14 +35,14 @@ E7 代码已在 `main` 合并，但完整审查确认其安全目标尚未闭合
 
 | 批次 | 目标 | 新增 Migration（候选） | 前置依赖 |
 | :--- | :--- | :--- | :--- |
-| **R1-A** | Event 遗忘代际绑定（admission 捕获 epoch ＋ 提交事务二次确认） | `0013`：`events.accepted_epoch` | 无（可最先独立实施） |
-| **R1-B1** | 密钥所有权与销毁协议落地：账本表（reservation 租约/存活判定/reclaiming 独占回收权/claim fencing/七状态 owner 约束/`destruction_origin` 双销毁来源）、keyId 不可重用、唯一约束（persona 作用域，§5.3.10）、staged 登记与 reclaiming 回收（含激活锁内线性化与 owner 存活校验）、状态机、aftercare 完整租约与持久退避协议、失败运维、旧数据审计 | `0014`：`memory_key_ledger` ＋ `memory_forget_aftercare` ＋ 两表 partial unique index | 依赖 R1-A 占用 0013 编号；代码无硬依赖 |
-| **R1-B2** | 内容生命周期接入：replace / forget / update / delete / 直接仓储写入 / E5 全部接入账本与校验；契约收紧 | 无新表；如审计后需要另行 Owner 裁决 | **依赖 R1-B1 落地并验收** |
-| **R1-C** | 遗忘后处理与故障恢复（D3 语义） | 无新表（复用 0014；如需独立另裁决） | 依赖 R1-B1 账本与销毁任务模型 |
+| **R1-A** | Event 遗忘代际绑定（admission 捕获 epoch ＋ 提交事务二次确认） | `0013`：`events.accepted_epoch`（已合并 main） | 无（可最先独立实施） |
+| **R1-B1** | 密钥所有权与销毁协议落地：账本表（reservation 租约/存活判定/reclaiming 独占回收权/claim fencing/七状态 owner 约束/`destruction_origin` 双销毁来源）、keyId 不可重用、唯一约束（persona 作用域，§5.3.10）、staged 登记与 reclaiming 回收（含激活锁内线性化与 owner 存活校验）、状态机、aftercare 完整租约与持久退避协议、失败运维、旧数据审计 | `0014`：`memory_key_ledger` ＋ `memory_forget_aftercare` ＋ 唯一索引（已合并 main） | 依赖 R1-A 占用 0013 编号；代码无硬依赖 |
+| **R1-B2** | 内容生命周期接入：replace / forget / update / delete / 直接仓储写入 / E5 全部接入账本与校验；契约收紧 | `0015`：`factual_records` 行级独占唯一索引（OD-9=A，已合并 main）；无新表 | **依赖 R1-B1 落地并验收** |
+| **R1-C** | 遗忘后处理与故障恢复（D3 语义） | 无新表（复用 0014；如需独立另裁决，本批不新增迁移） | 依赖 R1-B1 账本与销毁任务模型；R10 仅完成计划修订 |
 
 推荐顺序：**R1-A → R1-B1 →（复审关口）→ R1-B2 → R1-C**。R1-B1 完成后必须经独立审查确认销毁协议成立，才允许 R1-B2 开工；每批独立提交、独立审查、独立验收；单批通过不代表整个 E7.R1 完成，更不代表生产级真实遗忘完成。
 
-**实施状态（R9 更新）**：**R1-A 已完成**（实现、独立审查修正、验收通过并合并 main `d48367a`；Migration `0013` 已进入 main）；**R1-B1、R1-B2、R1-C 均尚未开始**（无分支、无 commit、无迁移、无实施授权）。`0014` 仍为 R1-B1 候选编号，已核对与当前迁移序列 `0001`–`0013` 无冲突（§8.1）。
+**实施状态（R10 更新）**：**R1-A 已完成并合并 main `d48367a`**（PR #1，Migration `0013` 已进入 main）；**R1-B1 已完成并合并 main `340fe90`**（PR #3，Migration `0014` 已进入 main）；**R1-B2 已完成并合并 main `801862a`**（PR #4，最终 head `fe505db`，Migration `0015` 已进入 main，含 B2.R1/R2/R3 修正）；**R1-C 尚未开始**（本次仅完成只读调查与本计划文档修订，无源码/测试/Migration/Schema/配置变更）。当前迁移序列 `0001`–`0015`（§8.1）。R1-A/B1/B2 合并均不代表 P3 D1 生产级密钥工作完成。
 
 ---
 
@@ -81,6 +83,47 @@ E7 代码已在 `main` 合并，但完整审查确认其安全目标尚未闭合
 | A-17 Worker 测试边界 | HTTP 并发用例中，worker 在独立 SQLite 连接上以单事务执行与生产 `forgetPersonaRecordsInTx` **同一组语句**的完整遗忘事务（删除 edges/fragments/nodes/activation_states、写墓碑、epoch/version CAS），并先经真实 HTTP 创建记忆节点验证确实被清除与写入墓碑；受限于 Daemon 未暴露 admission 内部 seam，HTTP 层未能直接调用 `POST /v1/memory/forget` 路由制造确定性暂停，runtime 层 A-02/A-10 则直接调用生产 `forgetPersonaRecordsInTx` 原语。该边界在独立审查修正中记录，不夸大为“通过 forget HTTP 路由并发验证” |
 | CI 状态（不记为全绿） | 本地串行全仓测试通过（147 files / 1613 passed / 9 skipped），`typecheck`/`lint`/`format:check` 通过；GitHub CI run `51644325246` 等为 **failure**，失败步骤为 `Studio E2E (real daemon)` 的 M2 用例（等待 Studio 列表新增 Persona 行超时），此前基线提交 `77c12b0`/`63bfd19`/`5fc49d4` 亦在同类步骤失败（既有问题，后续独立跟踪），**不得记为 CI 全绿** |
 | R1-B1/B2/C | **均尚未开始**：无实施分支、无实现 commit、无 0014 迁移；R1-B1 开工须先满足 §10.3.1 的 Owner 批准门槛 |
+
+### 1.4 R10 基线核对（R1-B2 合并后，R1-C 只读调查与计划修订时点）
+
+核对方式：`git fetch github` 后读取 `github/main`、GitHub Pulls API 与 `git ls-tree`/`git log`，不假设 main 仍停留在任务书所述 merge commit（历史 R9 基线见 §1.1–§1.3，原样保留）。
+
+| 项目 | 核对结果（完整 40 位 SHA） |
+| :--- | :--- |
+| 远端 `main` 最新提交 | `801862abb7e3325f0f7c9c1647317a02bc4d74b5`（`Merge pull request #4 from wblnbwithfish/impl/sh013-r1-b2-lifecycle`） |
+| `main` 父提交 | 第一父 `340fe9043db71e7d475e52471060930901c54d12`（PR #3 R1-B1 合并）；第二父 `fe505dbee4ee8c4bdbf8c41a0dfb24b783aa5466`（PR #4 B2 最终 head） |
+| 本次 docs 分支基点 | 文档分支 `docs/sh013-r1-c-plan`，从 `github/main` `801862abb7e3325f0f7c9c1647317a02bc4d74b5` 创建 |
+| 工作区状态 | 核对时 `git status --porcelain=v1` 仅 3 个既有未跟踪文件：`docs/SH-013-E3-PLAN.md`、`docs/adr/ADR-MEM-CONSOLIDATION-002.md`、`soul-harness-backup.bundle`（均不纳入提交）；本次仅修改 `docs/SH-013-E7-R1-PLAN.md` |
+| Migration 实际最新 | `0001`–`0015`；`0014_memory_key_ledger.sql` blob `d0ab4a824a54ec2d039fdb2439fb1db2254f4ac9`；`0015_factual_key_exclusivity.sql` blob `e261cb04f3e682fb9af738e23095c3f7a2909021` |
+| 关键文档 blob（main） | R1 计划（本次修订前）`385eaf915636b90c3dd71e045d16affec8f0e1c5`；P3 `9e1026fe3e801bbd30a11c177c60cf14666e29a0`（已含 B2 OD-9=A §4.3 修订）；E7 `73a5fa9aa48dba3378d02686001bb9e7c6cfaf8a`；B2-P0 审计 `49e01a51dcf8f25fea9b2e5e8773f433d6264bfd` |
+
+**PR 合并状态（GitHub API 核对；4 个 PR 均为 `closed` 且 `merged=true`）**
+
+| PR | 标题/分支 | merge commit | 最终 head | base |
+| :--- | :--- | :--- | :--- | :--- |
+| #1 | SH-013 E7.R1-A: Event 遗忘代际绑定 | `d48367a6fc5671a4df4cd3005eb88135e4a85c0a` | `c587a45d541a712e93befe21eff24d914c312d6a` | `66b9791023be6479dfae76e564fbc36834ae6919` |
+| #2 | docs(sh013-e7): align R9 plan with merged R1-A | `d8ed2c01213f2de224665818ad5bd23f452418bf` | `3975b1158c0f84f2f1ef6a50d85a938a00d38702` | `d48367a6fc5671a4df4cd3005eb88135e4a85c0a` |
+| #3 | feat(sh013-e7): implement R1-B1 key ownership and destruction protocol | `340fe9043db71e7d475e52471060930901c54d12` | `9ea121dd871a991d876424e17cf3c54e054d2b33` | `d8ed2c01213f2de224665818ad5bd23f452418bf` |
+| #4 | SH-013 E7.R1-B2 — 内容生命周期统一接入（OD-6=A / OD-9=A / OD-13=A） | `801862abb7e3325f0f7c9c1647317a02bc4d74b5` | `fe505dbee4ee8c4bdbf8c41a0dfb24b783aa5466` | `340fe9043db71e7d475e52471060930901c54d12` |
+
+**R1-B1（PR #3，`d8ed2c0..9ea121d`）提交**：`1c20c80b79a81e38a4d53b3aa4899a12b2f59598`（0014 迁移）、`4aee8ad19905a2082326ce8f912e446549341ff5`（staged 激活与 persona 隔离）、`33406eba2426756189a2b9abe9950f0840bd27ac`（key ledger/aftercare worker）、`9ea121dd871a991d876424e17cf3c54e054d2b33`（D3 独立尝试修正）。
+
+**R1-B2（PR #4，`340fe90..fe505db`）提交**：
+```
+390d8438b83ba8f4f92725726d9d22e7fadffbcc feat(persistence): retire content keys in-transaction and add factual per-row key exclusivity (SH-013 E7.R1-B2, OD-6=A/OD-9=A)
+11ef533c622d7924584c22f087dd80008aba4acb feat(memory-graph): unified content lifecycle with fail-closed ledger transitions; factual pointer reuse rejection (SH-013 E7.R1-B2)
+d5d8552ac45cb040a949588ec00a66b0037e329d test(sh013-e7): R1-B2 lifecycle/exclusivity/cache regression suites and consumer-check contract sync
+6186fd016cc04965af40aa8b19abd2e82c2e5e10 docs(sh013-e7): R1-B2 delivery status, P3 §4.3 per-row key pointer revision (OD-9=A), READMEs, B2-P0 audit report
+e53e6750f694fff7d840af4e0dc290332fc57e35 test(factual-record): per-row key pointers in E4 fixtures (SH-013 E7.R1-B2, OD-9=A)
+04a058fe88a08f19c56da3ce213d6f91559366d5 fix(persistence): evaluate CAS preconditions before key activation; deleteById reports the actually-retired key pointer (SH-013 E7.R1-B2.R1)
+26daba008a8d8d7911c660b47ffdf24ecffaa1d5 fix(memory-graph): deleteNode invalidates the key identity retired by the delete transaction, not a pre-read snapshot (SH-013 E7.R1-B2.R1)
+6c72ca580687a05142f4987d9a12e6c179a9a294 test(sh013-e7): R1-B2.R1 regressions for CAS-miss orphan keys and delete invalidation race; README sync
+56031b161a5d3074655dc9f2ec819a111f4865b9 fix(persistence): updateCas returns the retired key pointer; fix(memory-graph): replacement paths invalidate the transaction-retired identity (SH-013 E7.R1-B2.R2)
+d89371832e2c8286f7153965f1aeb608a23e5bca test(sh013-e7): R1-B2.R2 replacement invalidation-target regressions (two-connection races, CAS-miss no-op, spy provider assertions); contract docs
+fe505dbee4ee8c4bdbf8c41a0dfb24b783aa5466 test(sh013-e7): deterministic service-internal race tests for replacement invalidation target (SH-013 E7.R1-B2.R2.R3)
+```
+
+**CI 与存量审计事实（必须保留，不写成全绿）**：R1-B2 最终 head `fe505db` 的 CI 中 `verify` 仅 `Studio E2E (real daemon)` job 失败，签名 `e2e/e2-persona-independence.spec.ts:135 M2`（约 15.5s 超时），M4 因 M2 失败跳过；同签名失败在历史 run 中重复出现（PR run `51779265722`、push run `51779260907` 均为 `failure`）。B2-P0 存量审计结论保持 **NOT_VERIFIED**；未来出现真实存量数据库时，迁移或写入前必须重新只读审计，不得将测试库审计结果写成 CLEAN。
 
 ---
 
@@ -729,60 +772,182 @@ AND (next_attempt_at IS NULL OR next_attempt_at <= now)
 
 ---
 
-## 6. R1-C — 遗忘后处理与故障恢复
+## 6. R1-C — 遗忘后处理与故障恢复（R10 计划修订）
 
-### 6.1 范围与文件
+> R10 状态：本节基于最新 `main` `801862abb7e3325f0f7c9c1647317a02bc4d74b5` 只读复核后修订；**本次仅修订计划，尚未获 R1-C 实施授权**。标【设计建议】的内容不是 Owner 已批准决策；需要 Owner 先裁决的事项集中在 §10.3.3（OD-18–OD-21）。R1-C 不得重新设计或削弱 B1 已合并的状态机（`memory_key_ledger` 七状态、claim/lease/`claim_generation` fencing、aftercare 直接 CAS DELETE），不得新增 Migration/Schema（除非 Owner 单独授权），不扩大 ledger domain 至 factual 域。
 
-- `packages/memory-dynamics/src/service.ts` `forgetPersona` 后处理重写；
-- `forgetPersonaRecordsInTx`（[erasure-tombstones.ts L157-L241](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/erasure-tombstones.ts#L157-L241)）：删除前收集该 persona 全部主观 `key_id`，同一事务把对应账本行转 `pending_destroy`（复用 R1-B1）；
-- 启动对账入口（daemon 内部，不新增公开路由/错误协议）；
-- 真实 derived invalidator 接入评估（§6.4）；
-- 文档：`memory-dynamics/README.md` 修正旧顺序与“重复遗忘幂等”表述。
+### 6.0 R1-C 代码现状调查结论（R10 核对）
 
-### 6.2 后处理顺序与确定性错误映射（【设计建议】，依 D3 与审查意见 5）
+分类约定：✅ 已实现且有测试证明；🟡 已实现但缺关键测试；⬜ 计划有描述但代码尚未接入；⚠️ 当前代码与旧计划/要求冲突；❓ 需 Owner 决策。
 
-提交后独立尝试顺序：**密钥失效 → 派生索引失效 → WAL checkpoint**；任一步失败不跳过其余步骤；每步结果 `{step, ok, internalErrorCode?}` 全量记录。
+| # | 调查项 | 最新 main 代码事实（证据） | 分类 | R1-C 动作/修订 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `forgetPersonaRecordsInTx` 及全部调用路径 | 单事务删除 edges/fragments/nodes、清 `activation_states`、逐节点写 `memory_erasure_tombstones`、persona `epoch+1`/`version+1`（CAS 失败抛 `persona_version_conflict`）；函数 [erasure-tombstones.ts L162-L241](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/erasure-tombstones.ts#L162-L241)，输入/输出契约 L139-L155。调用方仅生产路径 `memory-dynamics/src/service.ts` 的 `forgetPersona`（[service.ts L94-L224](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/service.ts#L94-L224)）及测试（`packages/persistence/test/r1a-event-epoch.test.ts`、`packages/runtime/test/r1a-event-epoch.test.ts`、`apps/soul-daemon/test/r1a-event-epoch.test.ts` 使用等价语句组、`packages/memory-dynamics/test/memory-dynamics.test.ts L444-L500` 直接调用）。**当前不收集 `key_id`、不转 ledger `pending_destroy`、不写入 aftercare** | ⬜（旧目标一致但未接入） | §6.1 事务内采集 key → `retireContentKeyInTx` fail-closed → `enqueueAftercareInTx` 原子提交；保持墓碑/epoch/version/重复遗忘语义 |
+| 2 | `memory_forget_aftercare` 仓储 | `enqueueAftercareInTx`（[memory-forget-aftercare.ts L211-L234](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/memory-forget-aftercare.ts#L211-L234)）、`claimNext` 统一租约+退避谓词（L275-L326）、`renew`（L328-L350）、`clearStep`（L352-L381）、`complete` 直接 fenced CAS DELETE（L384-L404）、`fail` 持久退避（L406-L455）；DDL 不变量见 `0014_memory_key_ledger.sql` L71-L89；B1 测试 `packages/persistence/test/r1b1-aftercare.test.ts`（含 renew L137、claim 共享 L337） | ✅ 仓储已实现且有测试；⬜ 生产入队/消费未接 | 复用，不改协议；R1-C 补 worker 侧 `renew` 语义与测试（§6.4/§6.6） |
+| 3 | `memory_key_ledger` 仓储 | 七状态 + `destruction_origin ∈ {content, orphan}` + owner/claim CHECK 完整（0014 L1-L69）；`activateStagedKeyInTx`（[memory-key-ledger.ts L270-L363](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/memory-key-ledger.ts#L270-L363)）、`markKeyPendingDestroyInTx`（L366-L421）、`retireContentKeyInTx`（L433-L460，fail-closed 抛 `key_ledger_transition_rejected`）；`claimDestroy`/`claimReclaiming`/`acquireOrphanReclaim`/`completeReclaiming`/`failReclaiming`/`completeDestroying`/`failDestroying`（L614-L920）；无 DELETE 入口 `MEMORY_KEY_LEDGER_DELETE_ENTRY=null`（L927-L928）；B1 测试 `r1b1-key-ledger.test.ts`、迁移/回填 `r1b1-key-ledger-migration.test.ts` | ✅ 已实现且有测试；⚠️ forget 事务尚未调用；旧计划未处理 `renew`/hook 风险 | 复用；forget 事务用 `retireContentKeyInTx`；不重设计状态机 |
+| 4 | 密钥销毁 Worker | `createKeyLedgerWorker`（[maintenance.ts L122-L367](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/maintenance.ts#L122-L367)）：覆盖 staged/abandoned→reclaiming（过期接管）、pending_destroy 与过期 destroying 的 claim→invalidate→destroyed、失败回退 pending_destroy 并写 `attempt_count/last_error_code`、`scanHealth` counts/longTermFailures/blockedStaged（L210-L246）；包级测试 `r1b1-maintenance.test.ts L174-L403`（含启动隔离、reclaim 接管、destroy/fencing、health）；Daemon 未创建/未启动/未做启动对账（daemon.ts 无引用） | ✅ worker 已实现且有包级测试；⬜ Daemon 接入/启动恢复未接；🟡 缺 Daemon 生命周期与崩溃重启 E2E | §6.6 接入真实 Daemon；启动对账组合 key ledger + aftercare；补真实重启/租约过期/旧 worker fencing E2E |
+| 5 | Aftercare Worker | `createAftercareWorker`（maintenance.ts L419-L731）：D3 key→derived→checkpoint、每步独立尝试、完整失败集合日志、`invalidateKeys` 缺省记 `not_responsible`（L512-L527）、`keyRecoveryInLedger`、成功后条件清位/最后一步直接 CAS DELETE、失败持久退避与 fencing、health（L687-L700）；`runStartupReconciliation`（L740-L742）只包装 aftercare worker；`scheduleStartupReconciliation`（L744-L759）仅 setTimeout；**worker 从未调用 `renew`**（grep 仅仓储实现与 persistence 测试；maintenance.ts 只调用 `claimNext`/`clearStep`/`complete`/`fail`）；包级测试 `r1b1-maintenance.test.ts L404-L830` | ✅ 协议实现且有包级测试；⬜ Daemon 装配/启动对账/周期调度未接；🟡 worker 无 `renew` 调用与测试；⚠️ 若用 `invalidateDomain` hook 存在延迟重试误伤新钥风险（OD-19） | §6.6 接入；补 renew 调用语义/测试；不削弱 B1 协议；key hook 按 OD-19 裁决 |
+| 6 | D3 后处理顺序与错误映射 | `memory-dynamics/src/service.ts` 实际为提交后 **checkpoint（L169-L181）→ `keyProvider.invalidateDomain`（L183-L195）→ derivedIndexes（L197-L209）**，任一步 throw 即中止后续；`derivedIndexes` 缺省 `[]`（L127）；响应固定为 `{checkpoint, invalidatedKeys, invalidatedDerivedIndexes}`（L211-L223）；`memory-forget.ts` 映射 `memory_dynamics_checkpoint_failed`→503 `unavailable`，其余→500 `internal_error`（[memory-forget.ts L52-L68](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/routes/memory-forget.ts#L52-L68)）；内部错误码集合见 [errors.ts L1-L7](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/errors.ts#L1-L7) | ⚠️ 与旧计划/任务 D3 顺序及"前一步失败不阻断后续"直接冲突；⬜ 持久清位/恢复未接 | §6.2 重写 `forgetPersona` 提交后流程；复用同一 D3 协议；补失败组合/部分成功测试 |
+| 7 | 派生索引真实读写/失效/重建 | 真实读路径 `memoryReadService` 每请求直接 `memoryGraph.listNodes/getFragment` 并重检 persona epoch/version（[read-service.ts L1-L19](file:///f:/6/Soul_Harness_2.0/packages/runtime/src/memory/read-service.ts#L1-L19)、L177-L220、L354-L395、L436），**无缓存、无向量/词法索引**；`createVolatileVectorIndexCache`（[vector-index.ts L379-L471](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/src/index/vector-index.ts#L379-L471)，`get` L464-L467、`invalidatePersona` L468-L471、`refresh` L436-L463、`drop` L428-L433）与临时词法会话 `openLexicalIndexSession`（[lexical-index.ts L225-L326](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/src/index/lexical-index.ts#L225-L326)）**仅 API/测试/consumer-check 使用，Daemon 未实例化、`derivedIndexes` 未传入**（daemon.ts L985-L989）；迁移 0001–0015 无任何持久派生表；cache `drop` 先 `session.close()` 后 `delete`（L428-L433），无 I-K7 隔离标志/健康计数；OD-13=A 测试 `r1b2-cache-consistency.test.ts` 只覆盖缓存 API 与 `service.getNode`，非 Daemon 真实读路径 | ⬜/❓：无真实生产派生对象；旧计划 OD-8 未收口；I-K7 未实现 | §6.4 记录审计结论；不以 spy 为证据；按 OD-18 裁决范围；补真实读路径 E2E 与 cache 失效/重建/隔离证明 |
+| 8 | WAL checkpoint 与恢复 | `walCheckpointTruncate` 事务外 `PRAGMA wal_checkpoint(TRUNCATE)`，busy 抛 `wal_checkpoint_busy`（[wal-checkpoint.ts L29-L74](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/db/wal-checkpoint.ts#L29-L74)）；`forgetPersona` 当前在 key/derived 前调用（L169-L181）；[pragmas.ts L42-L50](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/db/pragmas.ts#L42-L50) 未设置 `wal_autocheckpoint`（SQLite 默认 1000 页仅兜底）；aftercare 表有 `checkpoint` 位（0014 L71-L89）但生产 `enqueue` 未调用、无持久 pending 标记落库 | ⬜ 持久 pending 标记/恢复未接；⚠️ 当前顺序与 D3 冲突 | §6.2/§6.8 事务内入队（含 checkpoint 位）；提交后最后尝试；成功清位/失败保留退避；崩溃启动续跑；不回滚已提交遗忘；不夸大 WAL TRUNCATE 保证 |
+| 9 | Daemon 装配与生命周期 | `#assembleReady` 创建 `memoryDynamics({store,keyProvider,now})`（[daemon.ts L943-L1290](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/daemon.ts#L943-L1290)，memoryDynamics 在 L985-L989，未传 `derivedIndexes`、未创建 worker）；`#recover`（L1358-L1437）仅 persona/runtime/notification/retention recovery，无账本/aftercare 对账；`#readiness`（L386-L407）只看 phase/store/lock/recovery/api；`#shutdown`（L602-L679）停 ingress/scheduler/notifications/api 后关 store，无维护 worker；`#releaseAll`（L727-L748）同理；`STARTUP_STEPS`（[phases.ts L39-L120](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/phases.ts#L39-L120)）无维护步骤；默认 `keyProvider = createEmptyKeyProvider()`（daemon.ts L309） | ⬜ 计划有描述但代码未接入 | §6.6 定义装配、启动（不阻塞 readiness）、运行、关闭、异常/重复启动资源生命周期；运行期与启动对账共用同一 claim 协议 |
+| 10 | 日志、错误码与健康暴露 | B1 worker 定义 `MemoryMaintenanceLogger` 与 `KeyLedgerHealth`/`AftercareHealth`（maintenance.ts L33-L56、L399-L407、L687-L700），Daemon 未装配；Daemon Logger 默认拒绝：key 白名单 [logger.ts L63-L180](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/logger.ts#L63-L180)、event 白名单 L191-L297、未知 key 丢弃 L620、未知 event→`invalid_event` L182，**当前均无维护事件/字段**（缺 `memory_key_*`/`memory_aftercare_*` 事件及 `keyPointer`/`claimGeneration`/`errorCode`/`origin`/`lastErrorCode`/`total` 等；`state` 白名单 L421-L495 不含账本/aftercare 状态）；`/v1/status` 走严格 allowlist `StatusView`（[daemon-api.ts L69-L82、L182-L197](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/daemon-api.ts#L69-L82)）；`/v1/health/ready` 仅 readiness（[health.ts L12-L27](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/routes/health.ts#L12-L27)） | ⬜ 接入/暴露未实现；⚠️ logger 白名单缺口 | §6.6 补 logger 白名单（仅元数据、格式校验、无密钥/正文）与内部健康对象；公开 `/v1/status` 字段变更按 OD-20 裁决 |
+| 11 | B1/B2 迁移、仓储契约与测试 | 0014 `0014_memory_key_ledger.sql`（blob `d0ab4a824a54ec2d039fdb2439fb1db2254f4ac9`，账本七状态/aftercare/唯一索引/回填）；0015 `0015_factual_key_exclusivity.sql`（blob `e261cb04f3e682fb9af738e23095c3f7a2909021`，factual 行级唯一索引 `ux_factual_persona_key`）；`expected-schema.ts` 已登记 0014/0015（L305-L307、L383-L388）；migrator 对 0015 前置 factual 审计 fail-closed（`migrator.ts` L212，错误文案含 `migration_legacy_key_audit_failed`）；B2 仓储/服务契约：`memoryNodes.updateCas` 返回 `{updated, retiredKeyPointer}`（`memory-nodes.ts` L471-L587）、`deleteById` 返回 `{deleted, retiredKeyPointer}`（L597-L633）、`memoryFragments.forgetByNodeId`（`memory-fragments.ts` L211-L259）、ledger fail-closed 包装（`memory-key-ledger.ts` L433-L460）；B2 测试见 §1.4 与 `r1b2-key-retirement.test.ts`、`r1b2-factual-migration.test.ts`、`r1b2-lifecycle.test.ts`、`r1b2-cache-consistency.test.ts`、`r1b2r3-race.test.ts`；B2-P0 存量审计结论 NOT_VERIFIED（`docs/SH-013-E7-R1-B2-P0-AUDIT.md` blob `49e01a51dcf8f25fea9b2e5e8773f433d6264bfd`） | ✅ 已合并；⬜ R1-C 接线未做 | 不改 schema、不扩大 ledger domain/factual 范围；真实存量库前重新只读审计，不得写成 CLEAN |
 
-- 失败组合的固定对外映射（不新增公开错误码；沿用 [memory-forget.ts L52-L68](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/routes/memory-forget.ts#L52-L68)）：
+分类汇总：主体是 ⬜ 未接入（遗忘事务 key/aftercare、D3 重写、Daemon 装配/启动对账、持久 checkpoint 位、日志/健康/续租）；⚠️ 明确冲突为 `forgetPersona` 当前顺序与短路失败、延迟 aftercare 若走 `invalidateDomain` 的新钥误伤风险、旧计划"derived/OD-8 已闭合或可 no-op"的假设；❓ Owner 决策见 §10.3.3。
 
-| 失败组合 | 对外返回 | HTTP |
+### 6.1 范围与文件（R10 修订）
+
+**实施范围（仅列 R1-C 开工后允许触碰的代码范围，本任务不实施）**：
+
+- [erasure-tombstones.ts L162-L241](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/erasure-tombstones.ts#L162-L241) `forgetPersonaRecordsInTx`：同一 `withWrite`（`BEGIN IMMEDIATE`）事务内增加 key 采集、账本转 `pending_destroy`、aftercare 入队；保持删除/墓碑/epoch/version/缺失 persona 行为；
+- [service.ts L94-L224](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/service.ts#L94-L224) `forgetPersona`：提交后 D3 独立尝试、完整失败集合、确定性错误映射、响应字段兼容；不新增公开响应字段/错误码；
+- [maintenance.ts](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/maintenance.ts)（仅接线/编排层，不改 B1 状态机；如补 `renew` 调用或 persona 定向 claim 参数，须证明与全局 `claimNext` 使用完全相同领取谓词与 fencing 语义）；
+- [daemon.ts](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/daemon.ts) 装配、启动对账、周期调度、关闭清理、内部健康状态；[logger.ts](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/logger.ts) 白名单扩展（仅元数据）；
+- 可选（取决于 OD-18）：[vector-index.ts](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/src/index/vector-index.ts) 的 I-K7 隔离/健康与真实读取路径测试；**不新增持久派生表**；
+- 测试与必要文档同步：`memory-dynamics/README.md`（旧顺序与"重复遗忘幂等"表述）、`apps/soul-daemon/test/e7-memory-forget.test.ts`、`r1a-event-epoch` 相关测试（若其硬编码语句/旧顺序需对齐，须说明理由且不放宽断言）、`tools/consumer-check/run.mjs`（若导出/契约变化）；
+- **禁止**：修改 B1/B2 已合并的 ledger 状态机/迁移、扩大 ledger domain 到 factual、新增公开 HTTP API/Contracts/错误码、自动迁移真实存量库、修改 P3/E7 冻结文档或 ADR。
+
+#### 6.1.1 事务边界与原子提交（【设计建议】，OD-21 待裁决点已标出）
+
+单事务 `withWrite` 内固定顺序（所有步骤在同一 SQLite 事务；任一步抛错整体回滚）：
+
+1. 读取 persona 当前 `epoch/version`；不存在则返回 `null`（不写 ledger/aftercare/tombstone，service 映射 `persona_not_found`）。
+2. **删除前采集**：读取该 persona 的 `memory_nodes(id, key_id)` 与 `memory_fragments(id, key_id)`（`key_id IS NOT NULL`），保留节点 id 用于墓碑；同时以账本 `listByPersona(personaId)`/表内查询核对现有 `active` 行（避免漏采）。
+3. 按现有语义删除 `memory_edges`、`memory_fragments`、`memory_nodes`、`activation_states`，逐节点写 `memory_erasure_tombstones`（`ON CONFLICT DO NOTHING`，使用本次 `eraseEpoch`）。
+4. **同事务密钥退役**：对每个被删除内容行调用 `retireContentKeyInTx(tx, { personaId, keyPointer, ownerKind: 'node_payload' | 'fragment', ownerId: rowId }, { now })`（即 fail-closed 包装 `markKeyPendingDestroyInTx`，要求存在且为 `active`、owner 匹配，转 `pending_destroy`；内部错误 `key_ledger_transition_rejected`）。**同一 `now` 采样**同时传入 ledger/aftercare 的 `now` 选项与删除/墓碑时间字段，避免事务内多次取时钟。owner 行已在本事务删除，但 ledger 的 `owner_id` 无 FK 且保留原 owner 身份，满足 0014 的 `pending_destroy` CHECK。
+5. **账本一致性检查（OD-21）**：在采集完成并搬迁后，断言该 persona 下不再存在 `state='active'` 的主观账本行；若存在（例如 active 行无对应内容行，或内容行缺 active 账本行导致 `retireContentKeyInTx` 失败），按 OD-21 裁决处理。**建议（A）**：fail-closed 抛错回滚整事务（不删除、不写墓碑、不递增 epoch、不入队 aftercare），保持 I-K4 不安全态显式暴露；**备选（B）**：对无内容行的 active 行保守转 `pending_destroy` 后继续（仍安全销毁但掩盖不一致）；**不接受（C）** 静默继续。
+6. **同事务 aftercare 入队**：调用 `enqueueAftercareInTx(tx, { personaId, eraseEpoch: nextEpoch, stepsPending }, { now })`；`stepsPending` 按 OD-18 裁决（建议 K-A 无持久派生索引时为 `'checkpoint'`，存在真实持久派生索引时 `'derived,checkpoint'`；不增加 `key` 位，key 由账本状态机承载）。`erase_epoch` 必须是本次提交的 `nextEpoch`，与墓碑/epoch 代际一致；若入队失败（PK/FK/CHECK）整事务回滚，保证**提交成功必然有 aftercare 任务，回滚必然无孤立 aftercare 任务**。
+7. 更新 persona `epoch = nextEpoch, version = previous+1, updated_at = now`（保持当前 CAS 语义：预期版本失配抛 `persona_version_conflict` → 回滚全部内容/账本/aftercare 变更）。
+8. 返回结果（内部可增加 `retiredKeyPointers`/`eraseEpoch` 等字段供 `forgetPersona` 后处理校验，公开响应字段不变）。
+
+**语义与边界**：
+
+- 保持既有重复遗忘语义：每次 `forgetPersona` 都 `epoch+1`、`version+1`；第二次起节点已删，`tombstonesWritten` 可为 0；每次生成新 `erase_epoch` 的 aftercare 行（PK `(persona_id, erase_epoch)` 不冲突）。**不承诺请求幂等**：客户端重试会再次递增 epoch；清理任务续跑 ≠ 重复 forget。`memory-dynamics/README.md` 旧"重复遗忘幂等"表述应在 R1-C 实现时修正。
+- 旧 epoch 的 aftercare 待处理行不被本次 forget 删除或合并（B1 协议无 supersede 语义）；derived/checkpoint 幂等且安全，由 worker 按退避/租约继续处理（如 Owner 要求合并/删除旧行，需另裁决）。
+- `staged`/`abandoned` 账本行不由 forget 事务改写（DDL 与 B1 状态机不允许原地转 `pending_destroy`）；它们继续由 key ledger worker 的 orphan reclaim 协议（lease 过期 → `reclaiming` → `destroyed`）处理，forget 不等待其完成。
+- factual 域不在本事务中变更：`forgetPersonaRecordsInTx` 不删除/不改写 `factual_records`，不触碰 factual ledger 语义；B2 OD-9=A 的 factual 每行指针唯一索引与写路径不可削弱，R1-C 不扩展 ledger domain。
+- 原子性结论：提交成功 ⇒ 内容删除、墓碑、persona epoch/version、被删内容 key 的 `pending_destroy`、aftercare 行同时可见；事务回滚 ⇒ 以上全部不可见，不留下孤立 aftercare 任务或半退役账本状态；key 实际销毁为提交后步骤（失败不改变已提交遗忘事实）。
+
+### 6.2 后处理顺序与确定性错误映射（R10 修订，【设计建议】）
+
+**提交后（事务外）独立尝试顺序**：**密钥失效 → 派生索引失效 → WAL checkpoint**。三步骤必须各自独立尝试；前一步失败不阻断后续步骤；每步结果记 `{step, status: ok|failed|not_applicable|not_responsible, internalErrorCode?, count?}`，收集**完整失败集合**。
+
+- **key invalidation**：Persona 遗忘的 key 失效通过 B1 账本状态机执行（`pending_destroy` → `claimDestroy`（或过期 `claimReclaiming`/`destroying` 接管）→ `KeyProvider.invalidate` 精确 pointer → `completeDestroying` 转 `destroyed`；失败 `failDestroying` 回 `pending_destroy` 写 `attempt_count/last_error_code` 并释放 claim）。复用 `createKeyLedgerWorker`（[maintenance.ts L122-L367](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/maintenance.ts#L122-L367)）的 claim/lease/generation fencing 协议，不绕过仓储直接改状态；本次 forget 提交的 key pointers 全部到达 `destroyed` 才算 key 步成功，仍有非终态（如 `pending_destroy`/`destroying`）则记为失败并保留账本行供 worker/启动对账重试。**不得使用 domain 级 `invalidateDomain` 作为延迟重试路径**（OD-19：会误伤同 persona 在遗忘后新 epoch 写入的新密钥）；aftercare worker 的 `invalidateKeys` hook 按 OD-19 裁决（建议不提供，令其 `not_responsible`，由账本 worker 负责 key）。运行期触发与后台/启动对账必须使用同一 key ledger worker 实现与同一 claim 谓词。
+- **derived invalidation**：对已注册且真实存在的派生索引失效器逐个独立尝试（不因一个失败跳过其余），收集失败集合；每个失效器接口必须幂等且支持重建前读取安全（§6.4）。K-A 下若 OD-18=A（无持久派生索引、无生产缓存装配），该步为 `not_applicable`/不执行并如实记录，**不得以 no-op 伪造 `ok`**；aftercare 行不携带 `derived` 位，避免默认 `'derived,checkpoint'` 在无 invalidator 时永远失败（当前 repository 默认见 [memory-forget-aftercare.ts L218](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/repositories/memory-forget-aftercare.ts#L218)，R1-C 必须显式传 `stepsPending`）。
+- **WAL checkpoint**：最后执行 `walCheckpointTruncate(store)`（事务外原语，[wal-checkpoint.ts L29-L74](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/db/wal-checkpoint.ts#L29-L74)）；失败（含 `wal_checkpoint_busy`）保留 checkpoint 位并按退避恢复，不回滚已提交遗忘（§6.8）。
+- **持久清位**：成功步骤持久清位（aftercare `clearStep` 或最后一步同一事务直接 fenced CAS `complete` DELETE；key 成功由 ledger 行转 `destroyed` 持久体现）；失败步骤保留位并持久退避；不得把部分成功报为全部成功。
+- **对外错误映射（不新增公开错误码/信封，沿用 [memory-forget.ts L52-L68](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/routes/memory-forget.ts#L52-L68)）**：
+
+| 内部失败集合 | 对外返回 | HTTP |
 | :--- | :--- | :--- |
-| 全部成功 | 成功 | 200 |
-| 仅 checkpoint 失败（key/derived 均成功） | `unavailable` | 503 |
+| 全部适用步骤成功（含按 OD-18/OD-19 的 `not_applicable`/`not_responsible` 明确记录） | 成功（保持既有响应字段） | 200 |
+| 仅 checkpoint 失败（key/derived 均成功） | `unavailable`（`memory_dynamics_checkpoint_failed`） | 503 |
 | key 或 derived 任一失败（checkpoint 无论成败） | `internal_error` | 500 |
-| 多项失败 | 同上行优先级：`internal_error` 优先于 `unavailable`；**完整内部失败集合**写结构化日志，不得只报第一个错误 | 500 |
+| 多项失败 | 同上一行优先级：`internal_error` 优先于 `unavailable`；**完整内部失败集合**写结构化日志（不得只报第一个错误） | 500 |
 
-- 结构化元数据日志：personaId、epoch、每步 ok/内部错误码、账本 pending 数量；不含正文/密钥/密文/路径。
-- **只有全部后置步骤成功才返回 200**；数据删除/epoch 已提交是事实，不因后处理失败回滚。
-- R3 补充：checkpoint/derived 失败的对外映射不变，但恢复**不再依赖"下一次 forget"**——forget 事务内已写 `memory_forget_aftercare` 持久标记（§5.3.6），启动对账必然续跑；对外信封与字段零新增（OD-12），对账续跑只在内部日志与元数据中体现。
-- R4 补充（响应复审问题 B）：启动对账/恢复流程与运行期后处理遵守**同一 D3 顺序**（key → derived → checkpoint），不因进入恢复流程改变步骤优先级（OD-7 批准条件，§6.3 已统一）。
+- **`key`/`derived`/`checkpoint` 失败组合必须逐项断言**：即使 key 失败仍执行 derived 与 checkpoint；即使 derived 失败仍执行 checkpoint；完整失败集合出现在结构化日志/内部结果中；对外仅按上表映射，不新增错误码/字段（OD-12）。
+- **响应字段兼容**：保留 `ForgetPersonaResult` 的 `checkpoint`、`invalidatedKeys`、`invalidatedDerivedIndexes` 语义；`invalidatedKeys` 计数语义须在实现时明确并与既有测试对齐（当前测试期望见 [memory-dynamics.test.ts L230-L442](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/test/memory-dynamics.test.ts#L230-L442) 与 [e7-memory-forget.test.ts L133-L192](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/test/e7-memory-forget.test.ts#L133-L192)）；建议以本次实际从 provider 移除/账本销毁成功的计数为准并在计划实现前确认是否允许保留旧计数口径（属于响应语义一致性检查，不改公开字段）。
+- R3/R4 既有补充仍适用：checkpoint/derived 失败恢复不依赖"下一次 forget"，而是依赖事务内写入的 aftercare 持久标记 + 账本行 + 启动对账；运行期后处理与启动对账遵守同一 D3 顺序（key → derived → checkpoint），不因进入恢复流程改变优先级。
+- 结构化日志字段仅元数据：personaId、eraseEpoch、每步 ok/内部错误码、账本 pending/destroyed 数量、aftercare attempts/claimGeneration；不得包含正文、密钥、密文、密文路径或可还原内容。
 
-### 6.3 启动对账边界（R4 修订，响应复审阻断项 3 问题 A/B 与 aftercare 并发缺口）
+### 6.3 启动对账边界（R10 修订，响应 B1 现状与 R4 要求）
 
-- 启动对账**不阻塞 Daemon readiness**：对账为后台步骤；启动日志输出 pending/destroying/reclaiming/staged/abandoned 账本行与 aftercare 残留行计数。
-- 对账职责清单（R4 修订）：
-  1. 账本 `pending_destroy`/`destroying`/`reclaiming` 行续跑（claim → invalidate → destroyed，`claim_generation` fencing CAS）；
-  2. `abandoned` 行与 `staged` 行回收：经 `reclaiming` 取得独占回收权（§5.3.2/§5.3.3 持久事实核查），满足前置条件才回收，否则保留并暴露；
-  3. `memory_forget_aftercare` 残留行：按 **D3 顺序**处理——先 B 类 derived，后 checkpoint TRUNCATE（事务外原语）；每步成功后条件清位（仍有步骤→CAS 更新为非空剩余集合；**R7：最后一步→同一事务内直接 CAS DELETE，禁止先清空再删行**）；
-  4. 账本/KeyProvider 不一致检测与暴露（§5.3.9，fail-closed，不自愈）。
-- **aftercare 租约与持久退避（R7 协议化，§5.3.11）**：全部写入口携带 generation CAS；**`now` 为取得写锁后的事务内采样**（R7）；统一领取条件 `(claimed_by IS NULL OR claimed_at < now - lease_duration) AND (next_attempt_at IS NULL OR next_attempt_at <= now)`（首次领取与过期接管共用同一谓词、同一仓储函数）；续租、清位、失败释放均 CAS 本代＋本人；**最后一步完成同一事务直接 CAS DELETE（R7）**；失败释放同事务写 `attempts/last_error_code/last_failed_at/next_attempt_at` 并保留步骤位；成功清位不计失败。**启动对账规则**：(1) 不阻塞 Daemon readiness；(2) 只领取满足租约与退避条件的任务；(3) 尊重 `next_attempt_at`——未到重试时间的任务保留 pending 状态等待到期；(4) 到期后可重新领取（generation 前进）；(5) 重启不重置 `attempts/claim_generation/last_error_code/next_attempt_at`。运行期 forget 后处理与启动对账经同一 claim 谓词互斥，旧处理者任何写入被拒。
-- checkpoint 时序：在 D3 顺序下位于最后（先 derived 后 checkpoint）；对账不阻塞 readiness；TRUNCATE 失败（busy）按退避重试，持续失败按 §5.3.9 暴露。
-- A 类缓存隔离的跨重启语义：隔离标志随进程消失；重启后缓存为空、重建以权威库为准，天然恢复；进程存活期由 I-K7 闭环覆盖（§5.3.6）。
-- 清理任务持续失败：按 §5.3.2/§5.3.9 阈值升级日志级别并暴露内部健康状态；**不静默忽略 pending 销毁任务**。
-- 对账重试幂等：invalidate（I-K3）、B 类 derived（幂等接口）、checkpoint（事务外可重跑）、aftercare 清位（CAS 本代的条件更新）。
-- 重试 ≠ 请求幂等：清理任务续跑不重复 bump epoch；再次调用 `forgetPersona` 仍会 `epoch+1`（既有 D4 口径不变，§5.3.8）。
+- **现状缺口**：B1 `runStartupReconciliation`（maintenance.ts L740-L742）只创建并运行 aftercare worker，**不包含 key ledger worker**；Daemon `#recover`（daemon.ts L1358-L1437）未调用任何维护 worker。R1-C 启动对账必须显式覆盖**账本 + aftercare 两者**，且先 key ledger、后 aftercare（保持 D3 顺序）：
+  1. key ledger worker `runOnce()`：续跑 `pending_destroy`/过期 `destroying`、`reclaiming`、`staged`/`abandoned`（orphan reclaim）等全部需恢复状态（复用 B1 worker 现有覆盖，[maintenance.ts L122-L367](file:///f:/6/Soul_Harness_2.0/packages/memory-dynamics/src/maintenance.ts#L122-L367)）；
+  2. aftercare worker `runOnce()`：按同一 `claimNext` 谓词、租约/退避/fencing 处理残留行；`derived`/`checkpoint` 位按 OD-18 与真实注册索引一致；`invalidateKeys` hook 按 OD-19（建议不提供→`not_responsible`，key 由第 1 步负责）；最后一步直接 CAS DELETE。
+- **不阻塞 readiness**：对账在 Daemon 进入 RUNNING / API 可服务后以异步调度（如 `setImmediate`/`setTimeout(0)`）启动；`/v1/health/ready` 的 `#readiness()` 条件（[daemon.ts L386-L407](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/daemon.ts#L386-L407)）不等待对账完成；启动日志输出 pending/destroying/reclaiming/staged/abandoned 账本行与 aftercare 残留行计数（`KeyLedgerHealth`/`AftercareHealth` 内部对象 + 日志）。对账失败/长期失败不把 readiness 置 false，但必须暴露内部健康计数与告警日志（不静默忽略 pending 销毁任务）。
+- **共享恢复协议**：
+  - 全部写入口携带 generation CAS；`now` 为取得写锁后事务内采样；统一领取条件 `(claimed_by IS NULL OR claimed_at < now - lease_duration) AND (next_attempt_at IS NULL OR next_attempt_at <= now)`（首次领取与过期接管共用同一谓词/仓储函数）；
+  - 续租、清位、失败释放 CAS 本代 + 本人；**最后一步完成同一事务直接 CAS DELETE**（B1 已实现，不得改为先清空再删除）；失败释放同事务写 `attempts/last_error_code/last_failed_at/next_attempt_at` 并保留步骤位；成功清位不计失败；
+  - 启动对账规则：(1) 不阻塞 readiness；(2) 只领取满足租约与退避条件的任务；(3) 尊重 `next_attempt_at`，未到期保留等待；(4) 到期后可重新领取（generation 前进）；(5) 重启不重置 `attempts/claim_generation/last_error_code/next_attempt_at`；
+  - 运行期 forget 后处理与启动/周期对账经同一 claim 谓词与同一状态机互斥，旧处理者任何写入被拒（fencing）；不存在两套并行状态机。
+- **`renew` 现状与要求**：仓储 `renew`（L328-L350）已实现并有测试（`r1b1-aftercare.test.ts L137`），但 worker `processOne` 目前不调用 `renew`；原因是 B1 步骤 hook 为同步执行、单次 claim→steps→complete/fail 在同一同步调用内完成。R1-C 必须明确：若步骤保持同步无 await，则单次处理时长须受限在 lease 内并以测试验证（含租约过短/并发接管场景），或在进入下一步骤前调用 `renew`（CAS 本代）并在失败时按 `fail` 释放；无论哪种方式，**不得移除/绕过 renew 仓储协议或 generation 检查**，并补 worker 级续租/过期测试。
+- A 类缓存隔离跨重启语义：隔离标志随进程消失；重启后缓存为空、以权威库重建恢复；进程存活期由 I-K7 覆盖（§6.4）。
+- 对账重试幂等：invalidate（I-K3：absent/false 视为已失效）、derived（幂等失效）、checkpoint（事务外可重跑）、aftercare 清位（CAS 本代条件更新）；重试 ≠ 请求幂等：续跑不重复 bump epoch；再次调用 `forgetPersona` 仍 `epoch+1`（§5.3.8）。
 
-### 6.4 派生索引真实接入验证（OD-8，响应审查“不能只用 spy”）
+### 6.4 派生索引真实读取安全（OD-8 收口；OD-18 待 Owner 裁决）
 
-【代码事实】daemon 未传 `derivedIndexes`（no-op）；memory-graph 易失向量索引支持 `invalidatePersona`。
+**R10 审计事实**：
 
-R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结论），再决定接入方式；E2E 必须以**真实读取行为**断言遗忘后不再返回旧内容（读取结果为空/不可解），spy 仅作为失败注入的辅助手段，不作为唯一证据。若 K-A 下确无持久缓存需要注册，如实记录该事实并以真实 E2E 读取路径证据替代。
+1. **真实生产读路径**：Daemon 的 memory read 经 `createMemoryReadService`（[read-service.ts L127-L220](file:///f:/6/Soul_Harness_2.0/packages/runtime/src/memory/read-service.ts#L127-L220)）每请求直接调用 `memoryGraph.listNodes/listEdges/getFragment` 读取权威 SQLite 行并逐次解密（无缓存）；返回前重检 persona `epoch/version`（L354-L395），过期返回空 baseline 而非旧 epoch 明文（L386-L395、L532）。因此遗忘事务提交后，即使无 derived 缓存失效步骤，真实读路径也不会返回已删除内容（这是"无缓存"事实，不是"invalidate 已实现"）。
+2. **进程内易失缓存**：`createVolatileVectorIndexCache`（vector-index.ts L379-L471）与 `openLexicalIndexSession`（lexical-index.ts L225-L326）仅存在于 memory-graph API/测试/consumer-check；Daemon `#assembleReady` 未创建缓存、未向 `createMemoryDynamics` 传 `derivedIndexes`（daemon.ts L985-L989），生产读路径不查询它们。缓存 API 当前行为：`refresh` 按 `graphFingerprint`（baseEpoch + 节点 `nodeId:contentEpoch:lifecycle` + 活跃片段 `[fragmentId@ordinal,…]`，不包含 payload 文本，OD-13=A）决定是否重建；`invalidatePersona`/`drop` 先 `session.close()` 再 `entries.delete`（L428-L433）；`get` 直接返回现有 session（L464-L467）；**没有 I-K7 失败隔离标志、没有健康计数、`close()` 抛错时旧条目可能残留**。
+3. **持久派生索引**：main 迁移 `0001`–`0015` 中不存在任何持久派生索引表/迁移；B1 aftercare schema 仅保留 `derived` 步骤位；没有任何生产注册者。不得把 `aftercare` 的 `derived` 位或测试用缓存描述成"持久派生索引已存在/已验证"。
 
-### 6.5 R1-C 测试与验收
+**R1-C 验收要求（按对象区分，禁止仅 spy 证明 `invalidate()` 被调用）**：
 
-- 失败注入矩阵：key/derived/checkpoint 单步失败、两/三项同时失败、提交后崩溃（事务提交后、各步骤前后）、A 类缓存隔离（I-K7）触发与解除；断言每步均被独立尝试、失败集合全量记录、对外映射符合 §6.2、金丝雀零命中。
-- 重启恢复：pending/destroying/reclaiming 账本行续跑至 destroyed；aftercare 按 **D3 顺序**续跑且 claim fencing 生效（旧处理者清位被拒）；数据/epoch 不重复变更；§5.3.3 各窗口覆盖。
-- 真实 Daemon HTTP E2E（真实 Store/SQLite/Migration/HTTP）；不把单元通过等同于生产级真实遗忘通过。
+- **真实 Daemon 读路径证据（必选，无论 OD-18 选项）**：真实 Daemon（真实 Store/SQLite/Migration/HTTP）中先创建并读取记忆内容（金丝雀可见）→ 调用 forget 使事务提交 → 通过真实读路由/读服务断言：旧内容不再返回（空/不可解/新 epoch baseline）、旧 key 无法解出旧密文、金丝雀不出现在响应/日志/缓存；不是仅断言 mock `invalidate` 被调用。若读路径存在缓存/重建窗口，还须证明失效失败或重建中读取不会返回旧派生数据。
+- **进程内易失缓存（若 OD-18 选 B 或保留为 R1-C 交付物）**：必须补真实读取路径证据：构建真实 `VolatileVectorIndexCache`（底层真实 graph service + 真实 SQLite）→ `get`/检索返回旧结果 → 执行真实 forget 事务并触发失效 → `get` 返回 `null`、旧 session 已关闭/清零、新 `refresh` 结果不含旧片段；注入 `invalidatePersona`/`close`/`openVectorIndexSession`/`keyProvider` 失败：fail-closed 隔离（`get` 绝不返回旧 session/fragment，直到成功重建解除隔离），并暴露隔离/失败计数；重建失败期间真实读取服务仍只返回权威库（无旧数据）；重建成功后恢复。当前代码无隔离状态，属 R1-C 待实现/待测试项，不得以现状测试通过声称已满足。
+- **持久派生索引**：当前无注册者，**不虚构测试通过**；若未来引入持久派生索引，必须在新 Migration/OD 中定义写入/读取/失效/重建协议，并在 forget 事务内原子写入 `derived` 待处理位、重建完成前读取降级到权威库或返回不可用、健康暴露重建状态；属未来批次，不在 R1-C 擅自新增。
+- **OD-18 选项**（详 §10.3.3）：A（建议）K-A 不装配易失缓存、aftercare 仅持久 `checkpoint` 位、以真实读路径 E2E 证明无旧读取；B 将易失缓存真正接入 Daemon 读/检索路径并实现 I-K7 与上述全部真实读取证据；C 用 no-op invalidate 冒充成功（不可接受）。
+
+### 6.5 R1-C 测试矩阵、验收标准与停止条件（R10 修订）
+
+**测试矩阵（全部使用真实 SQLite/Migration；涉及 HTTP 时使用真实 Daemon；失败注入用 hook/并发连接，不以 spy 作为唯一证据）**：
+
+| 编号 | 场景 | 断言要点 |
+| :--- | :--- | :--- |
+| C-01 | Persona 遗忘正常路径（多节点/片段/带 key） | 单事务提交；内容行删除、每节点墓碑、`epoch+1`/`version+1`；每个被删 key 的账本行 `active→pending_destroy` 且 owner 保留；aftercare 行与本次 `erase_epoch` 原子存在；事务内使用同一 `now` |
+| C-02 | 账本不一致/缺 active 行/owner 不匹配（OD-21 A 建议） | `retireContentKeyInTx` 抛 `key_ledger_transition_rejected`；整事务回滚：内容/墓碑/epoch/aftercare 均无变化，不留孤立任务 |
+| C-03 | aftercare 入队失败（PK/FK/CHECK 注入） | 整事务回滚，内容仍在、epoch 不变、无墓碑、无部分账本转换 |
+| C-04 | 提交前崩溃/回滚模拟（删除后、ledger 后、入队后各窗口） | 重启后事务全部不可见，无孤立 aftercare/半退役状态 |
+| C-05 | persona 不存在 | 返回 `null`/`persona_not_found`；不写账本/aftercare/墓碑 |
+| C-06 | 重复遗忘 | 每次调用 `epoch+1`、`version+1`、新 aftercare 行；旧 aftercare 行按原协议保留；第二次 `tombstonesWritten` 可为 0；明确不做请求幂等 |
+| C-07 | staged/abandoned ledger 行与事实域 | forget 不改写 staged/abandoned；factual 行/指针独占不受影响；账本无 active 残留（OD-21） |
+| C-08 | D3 顺序与独立尝试 | 注入 key 失败后 derived/checkpoint 仍被尝试执行；derived 失败后 checkpoint 仍执行；每步结果/完整失败集合被记录；成功后对应位清除/最后一步 CAS DELETE；失败位保留 |
+| C-09 | 对外错误映射/部分成功 | 仅 checkpoint 失败→503 `unavailable`；key/derived 失败→500 `internal_error`；多项失败→500 且日志含完整集合；部分成功不返回 200；响应字段无新增；已提交删除/epoch 不回滚 |
+| C-10 | key 销毁 Worker 状态机（复用 B1 + Daemon 接线） | pending_destroy/destroying/reclaiming/staged/abandoned 均可由运行期/启动对账处理；崩溃在 invalidate 后 complete 前重启可续跑且幂等；租约过期接管 generation 前进，旧 worker 写被拒；持续失败进入 longTermFailures 健康/告警；无 DELETE 账本入口 |
+| C-11 | aftercare Worker 协议 | claim 租约/退避谓词、renew（worker 级）、fail 持久退避、`clearStep`/`complete` generation fencing、旧代写入被拒、过期接管；最后一步直接 CAS DELETE；重启不重置 `attempts/claim_generation/last_error_code/next_attempt_at` |
+| C-12 | 运行期与启动对账共用协议 | 同一条 aftercare/ledger 任务在运行期处理与启动 `#recover` 后对账互斥；启动只领取到期任务并尊重退避；对账可续跑不阻塞 `/v1/health/ready`（就绪先于对账完成） |
+| C-13 | Daemon 生命周期 | 启动装配 worker 一次；重复 `start()` 不重复创建/调度 worker；失败启动/`#releaseAll` 清理 timer/worker；正常/异常退出后重启可恢复；关闭后无 timer 再访问已关闭 store；内部健康对象计数符合预期 |
+| C-14 | 提交后、checkpoint/derived/key 前崩溃恢复 | 真实进程/重新打开 Store：aftercare 持久位与 ledger 行驱动启动对账续跑至完成；已提交遗忘事实不变、不再 bump epoch；无丢失销毁任务 |
+| C-15 | 真实读路径（derived，必选） | 真实 Daemon HTTP/读服务：遗忘前可读内容→遗忘后真实读取不返回旧内容/旧 epoch 明文/金丝雀；无缓存绕过；日志/响应金丝雀零命中 |
+| C-16 | 易失缓存读取安全（OD-18=B 或保留交付时必选） | 真实 graph + cache：失效后 `get=null`、旧 session 关闭、refresh 不含旧片段；`invalidate`/`close`/`build` 失败时 I-K7 隔离，旧 session/fragment 不返回；重建失败期间无旧读取；成功重建解除；健康计数暴露 |
+| C-17 | 延迟 aftercare/账本重试不误伤新钥（OD-19 证明） | 遗忘 E+1 后同 persona 新 epoch 写入新内容/新 key；延迟重试旧 aftercare 行与 key ledger worker：仅旧 `pending_destroy` pointer 被销毁，新内容仍可读/解密；禁止 domain-wide invalidate 误杀 |
+| C-18 | WAL checkpoint 恢复 | 提交后、checkpoint 前崩溃/重启→aftercare checkpoint 位驱动重启 checkpoint；checkpoint busy（竞争连接）→失败位保留、退避后可重试、不回滚已提交遗忘；重复 checkpoint 幂等；不宣称备份/所有磁盘副本物理不可恢复 |
+| C-19 | 日志/健康暴露 | Daemon logger 白名单允许维护事件/元数据字段并格式校验，未知字段丢弃/事件不降级为 `invalid_event`；不含正文/密钥/密文/路径；内部健康对象对 long-term pending/failure 可见；公开 `/v1/status` 不新增未批准字段 |
+| C-20 | 回归与契约 | B1/B2 全部既有测试仍通过（除按 R1-C 必要语义对齐且有理由的测试更新）；R1-A epoch 测试、`e7-memory-forget.test.ts`、`r1b2-cache-consistency.test.ts`、`r1b2r3-race.test.ts` 通过；consumer-check 通过；`tools/consumer-check` 若更新须说明契约依据 |
+
+**验收标准（R1-C 实施阶段）**：C-01–C-20 全部通过且为真实 SQLite/Daemon 证据；不存在仅 spy 证明 `invalidate()` 的用例；Owner 对 OD-18–OD-21 有明确裁决并记录；不新增 Migration/Schema（复用 0014/0015）、不扩大 ledger/factual 域、不新增公开 API/Contracts/错误码；B1 状态机与 B2 生命周期/独占契约未被削弱；现有已知 Studio E2E M2 失败事实继续如实记录（除非该失败在独立任务中修复并给出证据，不写成全绿）；B2-P0 存量审计仍为 NOT_VERIFIED，未对真实存量库执行任何迁移/写入。
+
+**R1-C 停止条件（开工后遇到即停并提交 Owner/审查）**：需要新增 Migration/Schema 或扩大 ledger domain/factual range；需要修改 B1 状态机/claim/lease/fencing/直接 CAS DELETE 语义；需要新增公开 HTTP API、Contracts、错误码或响应字段；需要修改 P3/E7 冻结文档或 ADR；Owner 未对 OD-18–OD-21 给出裁决；发现真实存量数据库但未完成只读审计；发现无法在不破坏 D3 独立尝试/不误伤新钥的前提下实现；任何部分成功被映射为 200 或伪造 step `ok`。
+
+### 6.6 Daemon 装配与资源生命周期（R10，【设计建议】）
+
+- **装配点**：在 `#assembleReady`（daemon.ts L943-L1290）创建 key ledger worker 与 aftercare worker（复用 `createKeyLedgerWorker`/`createAftercareWorker`），传 `store`、`now`、logger 适配器（扩展 daemon logger 白名单，见 §6.0 #10）、`keyProvider`（默认 `createEmptyKeyProvider()` 时 `invalidate` 恒 `false`，按 I-K3 视为已失效；真实生产密钥提供者由上层注入，本批不引入外部 KMS/主密钥托管）；aftercare hooks：`invalidateDerived` 仅注册真实索引（按 OD-18）、`invalidateKeys` 按 OD-19、`checkpoint: (tx?) => walCheckpointTruncate(store)`（事务外调用）。`createMemoryDynamics` 的 `derivedIndexes` 仅传真实注册失效器（K-A 默认空，按 OD-18）。
+- **启动顺序**：`#boot`（L441-L600）→ `#recover`（L1358-L1437）→ `#assembleReady` → API 开始服务/进入 RUNNING；维护 worker 创建后可先不调度。进入 RUNNING 后以 `setImmediate`/`setTimeout(0)` 异步启动启动对账（key ledger `runOnce()` → aftercare `runOnce()`），**不 await、不阻塞 readiness/StartReport**；对账单次有上限（`maxItemsPerRun`/`maxTasksPerRun` 复用 B1 worker 默认/参数），避免同步长任务长时间阻塞事件循环；对账异常仅记录/健康暴露，不让 Daemon 启动失败或 readiness 变 false。
+- **运行期**：`forgetPersona` 的提交后 D3 可立即触发同一 worker/protocol（与后台/启动共用 claim 谓词与 fencing，互斥不冲突；建议复用 worker `runOnce` 或带 persona/eraseEpoch 过滤的同谓词 claim，过滤仅收窄选择集，不改变状态机）；周期调度器（间隔/批量大小为【设计建议】常量，未新增配置项；如新增公开配置须先获授权）按租约/退避领取到期任务，持续处理长期失败并升级日志级别。
+- **关闭/异常**：`#shutdown`（L602-L679）与 `#releaseAll`（L727-L748）在关闭 store 前清除维护 timer、阻止新调度、停止接受新任务，并将清理结果纳入 `StopReport` 步骤结果（保持既有失败语义）；B1 worker 的 `runOnce` 为同步调用，不能在单次同步过程中被关闭打断；若未来引入异步 hook，必须先 drain/停止调度并在 store 关闭前等待完成。进程崩溃/异常退出不依赖内存定时器，恢复由持久账本/aftercare + 下次启动对账保证。
+- **重复启动/生命周期不变量**：`start()` 已缓存同一 Promise，重复调用不得重复创建 worker/timer；`stop()` 后在 FAILED/STOPPED 状态的重复调用幂等；启动失败路径必须清理已创建的 worker/timer（与 `#releaseAll` 一致）；`keyProvider` 销毁/清零由既有 owner 负责，不由 worker 越权 `destroyAll`。
+- **健康暴露**：Daemon 内部维护 `maintenance: { keyLedger: KeyLedgerHealth, aftercare: AftercareHealth, derived?: { ... } }`（经扩展后的 `DaemonStatus` 可被测试/内部读取；**不新增 `/v1/status` 公开字段**，除非 OD-20 选择 B）；`/v1/health/ready` 语义不变（仅 readiness）。日志事件/字段仅元数据，禁止正文/密钥/密文/路径/密文指针原文以外的敏感值；`keyPointer` 仅作为不透明标识且需格式校验，日志白名单需显式列出并配金丝雀测试。
+
+### 6.7 R1-C 故障窗口与恢复矩阵（R10 新增）
+
+| 窗口 | 持久状态 | 进程重启/下次启动后的恢复 | 断言 |
+| :--- | :--- | :--- | :--- |
+| 遗忘事务提交前任意失败/崩溃 | 无任何新状态（事务回滚） | 无任务/无删除/无 epoch 变化 | 原子性（C-02/C-03/C-04） |
+| 事务提交后、key 销毁前崩溃 | 内容已删/墓碑/epoch、ledger `pending_destroy`、aftercare 残留 | key ledger worker + aftercare 启动对账按 D3 顺序续跑；旧处理者 fencing 失效 | C-10/C-14/C-17 |
+| key `invalidate` 成功但 `completeDestroying` 前崩溃 | ledger `destroying`（租约到期可接管） | 重新 claim→`invalidate`（absent/false 视为成功）→`destroyed`；幂等 | C-10 |
+| key 销毁失败/租约过期/旧 worker 恢复 | ledger `pending_destroy`/`destroying` + `attempt_count/last_error_code/next_attempt_at`；旧 `claim_generation` | 到期后 claim generation 前进；旧代清位/complete/fail 被拒；持续失败暴露健康 | C-10/C-11 |
+| derived 失效失败/重建失败 | 若 OD-18=B：缓存隔离标记 + 失败计数；aftercare derived 位保留（若有持久派生）；真实读路径回退权威库/不可用 | 隔离期间 `get` 不返回旧数据；worker/对账重试成功重建后解除；失败不阻断 checkpoint | C-08/C-15/C-16 |
+| checkpoint 前崩溃（提交后） | aftercare 行 checkpoint 位持久存在 | 启动对账重跑 checkpoint；已提交遗忘事实不回滚；重复 checkpoint 幂等 | C-14/C-18 |
+| checkpoint busy/失败 | aftercare 位保留 + attempts/next_attempt_at；数据仍已删 | 退避到期重试；不报全成功（503 若仅此项失败）；`wal_autocheckpoint` 默认兜底不作为恢复依据 | C-09/C-18 |
+| 启动对账中崩溃 | ledger/aftercare 租约与 generation 持久化 | 租约过期接管；重启不重置 attempts/generation；不阻塞 readiness | C-11/C-12/C-13 |
+| 重复 start/stop/异常退出 | 定时器仅内存；持久任务在 SQLite | 无重复 worker/timer；关闭后不访问已关 store；重启从持久状态续跑 | C-13 |
+
+### 6.8 WAL checkpoint 恢复语义（R10 新增）
+
+- **持久标记**：遗忘事务内写入 aftercare 行（按 OD-18 显式 `stepsPending`，至少含 `'checkpoint'`）；事务提交后 checkpoint 是最后一步。成功则按 B1 协议清位（若仅剩 checkpoint 则同一事务直接 CAS DELETE 整行；若仍有 derived 位则 `clearStep` CAS 本代）；失败调用 `fail` 持久化 `attempts/last_error_code/last_failed_at/next_attempt_at` 并保留位；不存在"只在内存记失败"的路径。
+- **崩溃窗口**：事务提交后、checkpoint 前崩溃：aftercare 行持久存在（含 checkpoint 位），重启后 key ledger/aftercare 启动对账按 D3 续跑并执行 checkpoint；已提交删除与 epoch 不回滚、不重复递增；`wal_autocheckpoint`（SQLite 默认 1000 页，[pragmas.ts L42-L50](file:///f:/6/Soul_Harness_2.0/packages/persistence/src/db/pragmas.ts#L42-L50) 未显式设置）只是 SQLite 自动兜底，不是 R1-C 恢复依据。
+- **失败语义**：checkpoint 失败（`wal_checkpoint_busy`、其他 `db_error`）**不回滚已提交遗忘事务**；对外按 §6.2 映射（仅 checkpoint 失败→503 `unavailable`；与其他失败并存→500 `internal_error` 且完整集合日志）；重复执行幂等（`PRAGMA wal_checkpoint(TRUNCATE)` 可重跑）。
+- **边界声明（不得夸大）**：WAL `TRUNCATE` checkpoint 仅将当前 WAL 内容回写主库并截断 WAL 文件，**不是备份**，不保证不被备份/快照/文件系统/磁盘副本/已导出的旧页保留；`secure_delete=ON`/truncate 只能减少 SQLite 文件/WAL 中的残留，不改变"密钥销毁后密文不可解"这一根本安全边界；不得写成"所有磁盘副本上的物理不可恢复保证"。
+- 仅当 OD-18 选择真实派生索引时才需要 derived 清理；checkpoint 仍为全局库级维护操作（对账/运行期共用原语），不按 persona 区分，但响应/日志必须准确反映本次调用结果，不把全局成功/失败误报为部分成功。
+
+### 6.9 文档同步（R1-C 实施阶段，非本任务）
+
+- 修正 `memory-dynamics/README.md` 中 `forgetPersona` 旧顺序（checkpoint→invalidate→derived）与"重复遗忘幂等"表述，使其与本计划及实际实现一致；
+- 更新 `apps/soul-daemon/README.md`/`memory-graph/README.md` 的装配、启动对账、健康与 derived 边界（如涉及）；
+- 不修改 `docs/P3-MEMORY-PLAN.md`、`docs/SH-013-E7-PLAN.md`、ADR 或 B2-P0 审计报告；不把本计划【设计建议】写成 Owner 已批准决策。
 
 ---
 
@@ -796,8 +961,8 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | 批量编码 | 写事务内复核 persona/event/TTL/节点 | ＋ accepted_epoch 校验（R1-A）＋ 账本 staged→active ＋ 唯一性校验（R1-B1/B2） |
 | replaceNodeContent | updateCas 独立事务 → 后置 invalidate | 更新＋旧 key pending_destroy 同事务；新 key staged→active；销毁由账本续跑（R1-B2） |
 | forgetFragment(s) | 逐条独立删除 → 统一 invalidate | 单事务原子删除＋账本转移（R1-B2） |
-| forgetPersona | 单写事务删除/墓碑/epoch；后处理 throw 短路 | 事务内＋账本 pending_destroy；提交后独立尝试 key→derived→checkpoint（R1-C） |
-| 密钥销毁执行 | 无恢复 | 账本状态机 reclaiming/claim（`claim_generation` fencing，先取回收权再 invalidate）/invalidate/destroyed ＋ aftercare（claim fencing，D3 顺序）＋ 启动对账（R1-B1/C） |
+| forgetPersona | 单写事务删除/墓碑/epoch；后处理顺序 checkpoint→invalidateDomain→derivedIndexes 且 throw 短路；不入队 aftercare、不转账本状态（R10 代码事实） | 同一 `BEGIN IMMEDIATE` 事务：内容删除/墓碑/epoch ＋ 被删 key 转 `pending_destroy`（fail-closed）＋ aftercare 入队，原子提交；提交后独立尝试 key→derived→checkpoint、失败集合完整记录、不回滚已提交遗忘（R1-C，§6.1/§6.2） |
+| 密钥销毁执行 | 无恢复；B1 worker/仓储能力已合并但 Daemon 未装配（R10 代码事实） | 账本状态机 reclaiming/claim（`claim_generation` fencing，先取回收权再 invalidate）/invalidate/destroyed ＋ aftercare（claim fencing，D3 顺序）＋ 启动对账同时覆盖 ledger 与 aftercare（R1-B1 已实现库能力，R1-C 负责 Daemon 装配与真实 E2E） |
 
 ### 7.2 并发与锁语义
 
@@ -809,6 +974,7 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 ### 7.3 错误协议边界
 
 - 既有公开信封码（【代码事实】：`conflict` 409、`internal_error`、`unavailable`、`invalid_request`、`not_found`、`rate_limited` 等，[errors.ts](file:///f:/6/Soul_Harness_2.0/apps/soul-daemon/src/api/errors.ts#L17-L45)）；R1-A 拒绝复用 `conflict`；R1-B/B2/C 对外仅用既有码映射；内部错误码新增（如 key 所有权冲突、pending 不可重用拒绝）受 OD-12 约束：**可新增内部码，不得新增公开 API 错误码或信封字段**。
+- R10 核对与 R1-C 边界：B2 已将账本内部码 `key_ledger_transition_rejected` 映射既有公开码 `memory_key_scope_mismatch`；R1-C 计划继续沿用 `memory-forget.ts L52-L68` 的既有映射（仅 `memory_dynamics_checkpoint_failed` → 503 `unavailable`，key/derived 及其他 → 500 `internal_error`），不新增公开错误码/响应字段；worker 内部错误码（如 `memory_key_ledger_*`）仅用于结构化日志/内部结果，日志白名单需扩展且只含元数据（§6.2/§6.6/OD-20）。
 
 ### 7.4 R8 全局一致性复核清单（逐项可验证 SQL / 约束）
 
@@ -828,21 +994,23 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | 12 | P3 冻结的生产级真实遗忘边界没有变化 | 账本/aftercare 声明为 K-A 非生产权威（§5.3.7）；D1 外部密钥状态/恢复对账/生产化范围未变（§11）；未修改 P3 或其他冻结文档 | §5.3.7/§11 |
 | 13 | aftercare 最后一步完成原子语义（R7） | 仍有剩余步骤：`UPDATE ... SET steps_pending=<非空剩余> WHERE persona_id=? AND erase_epoch=? AND claim_generation=? AND claimed_by=?`；最后一步：**同一事务直接** `DELETE FROM memory_forget_aftercare WHERE persona_id=? AND erase_epoch=? AND claim_generation=? AND claimed_by=?`，无空集合 UPDATE（DDL `CHECK (steps_pending IN ('derived','checkpoint','derived,checkpoint'))` 拒绝空值）；DELETE 0 行 = CAS 失败安全放弃；DELETE 事务抛错回滚后行与步骤位原样保留可重试；旧代 0 行命中 | §5.3.1/§5.3.11/§5.4 |
 | 14 | 全系统 `now` 采样点一致（R8） | 账本激活/回收的 `now` 在取得 `BEGIN IMMEDIATE` 写锁、完成锁内读取与非时间资格检查后立即采样一次（§5.3.3 严格顺序第 4 步），租约判断与 CAS（含 `updated_at`/`claimed_at`）使用同一值；aftercare 领取/续租/失败释放的 `now` 在取得写锁后、执行条件 UPDATE 前采样一次（§5.3.11）；全部来自同一注入同步时钟源；不存在使用等待锁前、读取前或资格检查前旧时间的路径；不存在租约判断与 CAS 之间重新采样 | §5.3.3/§5.3.11/§7.2 |
+| 15 | R10 状态与 R1-C 代码事实复核（新增） | 上表 1–14 为 R8 历史复核记录，保留不改写；R10 核对：R1-A/B1/B2 已合并 main（§1.4），B1/B2 契约与测试已落地；R1-C 未接入项/冲突项/待 Owner 裁决项见 §6.0；OD 当前状态与新增 OD-18–OD-21 见 §10.3/§10.3.3/§13.9 | §6.0/§10.3/§13.9 |
 
 ---
 
 ## 8. Migration 与旧数据兼容策略
 
-### 8.1 Migration 顺序与编号（【待 OD 批准】）
+### 8.1 Migration 顺序与编号（R10 已落地状态对齐；历史候选/审批记录保留在 §1.4/§13.8/§13.9）
 
-| 顺序 | 候选文件 | 内容 | 归属批次 |
+| 顺序 | 文件 | 内容 | 归属批次/状态 |
 | :--- | :--- | :--- | :--- |
-| 1 | `0013_events_accepted_epoch.sql` | `events.accepted_epoch` 可空列（**R9：已应用并合并 main `d48367a`**） | R1-A（已完成） |
-| 2 | `0014_memory_key_ledger.sql` | `memory_key_ledger` ＋ `memory_forget_aftercare` ＋ `ux_nodes_persona_key`/`ux_fragments_persona_key` | R1-B1（未开始；编号已核对与 0001–0013 无冲突） |
-| 3 | （可选 `0015`） | 仅当 R1-B2/C 审计后确需独立结构，另行裁决 | R1-B2/C |
+| 1 | `0013_events_accepted_epoch.sql` | `events.accepted_epoch` 可空列 | R1-A（已完成并合并 main `d48367a`） |
+| 2 | `0014_memory_key_ledger.sql` | `memory_key_ledger`（七状态）＋ `memory_forget_aftercare` ＋ `ux_nodes_persona_key`/`ux_fragments_persona_key` 等部分唯一索引＋旧内容回填（blob `d0ab4a824a54ec2d039fdb2439fb1db2254f4ac9`） | R1-B1（已完成并合并 main `340fe90`） |
+| 3 | `0015_factual_key_exclusivity.sql` | `ux_factual_persona_key (persona_id, enc_key_id)`；migrator 前置 `auditFactualKeyPointers` fail-closed（`migration_legacy_key_audit_failed`）；`expected-schema.ts` 已登记（blob `e261cb04f3e682fb9af738e23095c3f7a2909021`） | R1-B2（OD-9=A，已完成并合并 main `801862a`） |
+| 4 | （无） | R1-C 不新增 Migration/Schema；复用 0013–0015（如需独立结构，另行 Owner 裁决并停止） | R1-C（未开始） |
 
-- 全部 additive；支持空库重放/0012→0013→0014 升级/幂等/checksum；同步 `expected-schema.ts`；不修改已提交 migration。
-- `0014` 索引创建前**必须先做重复数据只读审计**（同表及跨表 `(persona_id,key_id)`）；存在重复时不得静默清洗，策略（阻止/清理/重加密/豁免）由 Owner 裁决（§8.2）。
+- 全部 additive；支持空库重放/0012→0013→0014→0015 升级/幂等/checksum；同步 `expected-schema.ts`；不修改已提交 migration。当前最新版本为 **0015**（`expected-schema.ts` 已登记 0014/0015）。
+- `0014`/`0015` 迁移前审计要求（历史设计保留）：同表/跨表 `(persona_id,key_id)` 与 factual 重复/非法指针；存在重复时不得静默清洗，策略由 Owner 裁决（§8.2）。B2-P0 存量审计结论为 **NOT_VERIFIED**（`docs/SH-013-E7-R1-B2-P0-AUDIT.md`），未来真实存量数据库前必须重新只读审计，不得将测试库审计写成 CLEAN。
 
 ### 8.2 旧数据兼容（R3 扩充：审计清单、回填与停止条件，响应复审完善项 4）
 
@@ -856,6 +1024,7 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 - **异常停止条件汇总**：上述 1/2/4 任一命中 → 迁移**中止**、不建唯一索引、不静默清洗——处置策略（阻止升级/人工清理/重加密拆分/豁免登记）由 Owner 逐案裁决；回填事务失败完整回滚（additive 迁移既有约定）。
 - R1-A：NULL fail-closed（§4.6）。R1-B1/B2：E3 既有共享 pointer 测试契约将变更（OD-4）；E5 正常数据按 fragment 唯一，预期无冲突但需实测。
 - R1-C：无破坏性迁移；账本/aftercare/墓碑对账兼容旧库。
+- **R10 核对记录**：`0014`/`0015` 已随 R1-B1/B2 合并 main；B2-P0 存量审计结论仍为 **NOT_VERIFIED**；未来出现真实存量数据库时，在迁移或写入前必须重新只读审计；R1-C 不自动迁移、拆分、重加密或删除任何真实存量数据，不扩大 ledger domain 至 factual，不得将测试库审计结果写成 CLEAN。
 
 ### 8.3 factual_records 范围声明（响应审查意见 OD-10）
 
@@ -864,6 +1033,7 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
   2. factual 域有独立的 KeyProvider 域与闸门路径（`factual-record` 包），所有权语义需独立设计；
   3. 账本 DDL `domain CHECK IN ('subjective')` 显式收窄，防止误扩。
 - **风险声明**：若 factual 域存在共享 `enc_key_id`，理论上存在同 S2 的误销毁风险；本轮不修复、不宣称覆盖，登记为已知限制，归后续批次/D1 统一裁决。不得因本声明宣称 factual 域“安全”。
+- **R10 更新（保留上述历史理由，不重写历史）**：B2 已按 Owner B2 指令与 OD-9=A 落地 `factual_records` 行级独占：`0015` 唯一索引 `ux_factual_persona_key` ＋ migrator 前置审计 fail-closed ＋ `factual-records.ts insert` 预检查 `key_pointer_occupied`（服务映射 `factual_invalid_argument`）；**账本 domain 仍仅为 `subjective`**，factual 销毁账本/worker 契约未扩展；R1-C 不触碰 factual 域、不削弱 0015 行级独占约束、不扩大 ledger domain；B2-P0 存量审计 NOT_VERIFIED，不得写成 CLEAN。
 
 ---
 
@@ -878,6 +1048,7 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 7. 文档事实同步（`P3-MEMORY-PLAN.md`、`SH-013-E7-PLAN.md`、相关 README）；冻结文本修订仅按 OD-9 批准执行；
 8. 单元通过 ≠ 生产级真实遗忘通过。
 9. **R8 时间线性化必测验收项（§5.3.3/§5.4）**：**T-R8-1** 等待写锁期间租约过期 → 获锁后采样 → 激活拒绝（不得用等待前旧时间）；**T-R8-2** 取得写锁时有效、读取 ledger / 完成非时间资格检查期间租约过期 → 完成非时间检查后采样 → 激活拒绝，且测试须证明采样发生在 ledger 读取与非时间检查之后（非仅断言返回值）；**T-R8-3** 完成非时间检查后采样有效、CAS/提交前现实时间越过到期时刻 → 激活仍成功；**T-R8-4** `reservation_expires_at === now` → 按 `>=` 边界允许激活（不得改为严格大于）。
+10. **R10 补充（R1-C）**：真实派生读取证据不得只看 spy（§6.4）；不得把部分成功报为全部成功或伪造 step `ok`（§6.2）；checkpoint 失败不回滚已提交遗忘，WAL TRUNCATE 不是备份/所有磁盘副本物理不可恢复保证（§6.8）；B1/B2 合并测试已落地但 R1-C 新增矩阵尚未实施（§6.5）；CI 已知 Studio E2E M2 失败事实保留、不写成全绿（§1.4/§10.5）。
 
 各批测试矩阵：R1-A §4.7（A-01–A-17）；R1-B1 §5.4；R1-B2 §5b.2；R1-C §6.5。
 
@@ -889,18 +1060,20 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 
 1. **R1-A**：**已完成**——实现、独立审查修正、验收通过并合并 main `d48367a`（0013 已进入 main，§1.3）。
 2. **R1-B1**：**已完成**——实现、独立审查修正、验收通过并合并 main `340fe90`（PR #3，0014 账本/aftercare/worker 库能力已进入 main；Daemon 尚未装配 worker/启动对账，见 §10.5）。
-3. **R1-B2**：**已实施，待独立审查**——内容生命周期统一接入（replace/forget/update/delete/直接仓储/E5）＋ OD-9 factual 行级独占（0015）；交付状态与边界见 §10.5。
-4. **R1-C**：Persona 遗忘后独立后处理与恢复（复用 0014）。**尚未开始**。
+3. **R1-B2**：**已完成并合并 main `801862a`**——PR #4（最终 head `fe505db`，含 B2.R1/R2/R3 修正）；内容生命周期统一接入（replace/forget/update/delete/直接仓储/E5）＋ OD-9 factual 行级独占（0015）；交付/合并记录与边界见 §10.5；CI 已知 Studio E2E M2 失败事实保留，不写成全绿。
+4. **R1-C**：Persona 遗忘后独立后处理与恢复（复用 0014）。**尚未开始**；R10 仅完成只读调查与本计划修订（§6），开工前须解决 §10.3.3 的 Owner Decision（OD-18–OD-21）并获实施授权。
 
 不在单个大批次内同时改变密钥分配规则、数据库约束、内容生命周期与恢复机制。
 
 ### 10.2 风险与回滚策略（要点保留）
 
 - 0013 NULL fail-closed 的升级行为需文档说明；0014 迁移前重复审计，失败完整回滚；E3 契约破坏经 OD-4 批准并同步测试；账本仅存指针/元数据；K-A 重启丢钥不得作为生产级销毁证明；后处理失败时数据已提交、错误返回不回滚、清理可续跑；forward-only migration，不写回滚 SQL、不改已应用 migration。
+- R1-C 风险（R10）：D3 部分成功不得报 200；延迟 aftercare 的 domain invalidate 可能误伤遗忘后新钥（OD-19）；无真实派生索引时不得伪造 derived 成功（OD-18）；checkpoint 失败不回滚已提交遗忘，WAL TRUNCATE 不是备份/所有磁盘副本物理不可恢复保证（§6.8）。
 
-### 10.3 Owner Decision 清单（R9 按 R1-A 合并后实际状态更新；其余 OD 原状保留）
+### 10.3 Owner Decision 清单（R10 对齐 R1-A/B1/B2 合并后实际状态；新增 OD-18–OD-21）
 
-> R9 说明：本节仅更新实施状态，不改变任何 OD 的批准范围。R1-A 合并（main `d48367a`）不自动批准其他 OD；**R8 文档/技术审查通过不等于 Owner 已批准账本方案**。R1-B1 开工门槛见 §10.3.1。
+> R9 说明（历史保留）：本节仅更新实施状态，不改变任何 OD 的批准范围。R1-A 合并（main `d48367a`）不自动批准其他 OD；**R8 文档/技术审查通过不等于 Owner 已批准账本方案**。R1-B1 开工门槛见 §10.3.1。
+> R10 说明：本表在 R9 基础上仅追加合并事实与新增待裁决事项；R1-A/B1/B2 的合并记录见 §1.4/§10.5，**合并事实不等于对 R1-C 或 P3 D1 的批准**；R1-C 开工前须 Owner 裁决 §10.3.3 的 OD-18–OD-21。原 R9 状态文本保留在行内历史与 git 历史中。
 
 | 编号 | 事项 | 当前状态（R9） |
 | :--- | :--- | :--- |
@@ -908,19 +1081,23 @@ R1-C 验收要求：先审计真实读取路径的缓存构成（含 §5b.3 结�
 | **OD-2** | Event/forget 并发语义 | **已按批准原则实施并合并（R9 记录）**：R1-A 按“admission 捕获 epoch＋提交事务内二次确认、不一致即拒绝”（§4.3）实现并合并 main `d48367a`（PR #1）；语义仍为“同代际跨越”，未升级为 SQLite 默认线性化；该结论仅限 R1-A，不扩大为整个 R1 完成 |
 | **OD-3** | 密钥所有权粒度 A | **原则批准（R3 复审意见）**：最终依赖销毁协议（R1-B1/R4）闭合验收 |
 | **OD-4** | 收紧 E3 共享 pointer；替换必须新 key | **原则批准（R3 复审意见）**：最终依赖销毁协议闭合；同步旧数据审计与兼容契约修订 |
-| **OD-5** | 新增 cleanup 任务表 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R6 新增 `destruction_origin` 双销毁来源（`content`/`orphan`）使 `reclaiming → destroyed` 终态可达且不虚构 owner（§5.3.1/§5.3.2）、租约线性化语义（§5.3.3）、aftercare 持久退避字段（§5.3.1/§5.3.11）；终态记录 K-A 不清理（保留不可重用证据，清理归 D1，§5.3.1/§11）；R7 激活/回收 `now` 改为取得写锁后采样（§5.3.3）、aftercare 最后一步直接 CAS DELETE（§5.3.11）；R8 已关闭 R7 审查意见：采样顺序统一为「取锁 → 读行 → 非时间资格检查 → 采样唯一 `now` → 租约判断 → CAS」（§5.3.3）、§7.4 第 11 项同步更新（§7.4）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准账本及 aftercare 表设计（`memory_key_ledger`＋`memory_forget_aftercare`＋I-K1–I-K8，§5.3）后方可开工 R1-B1（§10.3.1）；R8 文档审查通过 ≠ Owner 已批准账本方案** |
-| **OD-6** | `updateNode`/`deleteNode` 生命周期 | **Owner 已批准 A（统一事务生命周期）并随 R1-B2 实施（§10.5）**：内容变更与旧 key 账本迁移同事务、fail-closed；`deleteNode` 遇 fragments/edges 保留既有 FK 拒绝；contentEpoch/缓存一致性审计结论 A（无旧明文/旧向量返回路径），不改变 E3 语义（§5b.3） |
-| **OD-7** | R1-C 独立尝试与失败汇总 | **原则批准（R3 复审意见）**：D3 既定顺序（key→derived→checkpoint）＋既有错误协议（§6.2 映射表）；**启动恢复流程必须遵守相同 D3 顺序**（R4 §6.2/§6.3 已统一） |
-| **OD-8** | daemon 派生索引失效 | **保持待验证（R3 复审意见）**：先审计真实读取路径（§6.4、§5b.3），再决定实际 invalidator 接入方式 |
-| **OD-9** | P3 §4.3 密钥粒度修订 | **Owner 已批准 A（每个加密内容行独占 keyPointer）并随 R1-B2 实施（§10.5）**：P3 §4.3 已按 §10.4 草案正式修订；B2-P0 存量审计结论 NOT_VERIFIED（无真实存量库），共享指针发现时逐案裁决不自动迁移 |
-| **OD-10** | `factual_records.enc_key_id` | **行级独占已随 R1-B2 落地（Owner B2 指令）**：0015 唯一索引＋fail-closed 迁移审计＋仓储/服务校验（§10.5）；factual 销毁账本/worker 契约接入仍不在本轮，另行裁决 |
+| **OD-5** | 新增 cleanup 任务表 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R6 新增 `destruction_origin` 双销毁来源（`content`/`orphan`）使 `reclaiming → destroyed` 终态可达且不虚构 owner（§5.3.1/§5.3.2）、租约线性化语义（§5.3.3）、aftercare 持久退避字段（§5.3.1/§5.3.11）；终态记录 K-A 不清理（保留不可重用证据，清理归 D1，§5.3.1/§11）；R7 激活/回收 `now` 改为取得写锁后采样（§5.3.3）、aftercare 最后一步直接 CAS DELETE（§5.3.11）；R8 已关闭 R7 审查意见：采样顺序统一为「取锁 → 读行 → 非时间资格检查 → 采样唯一 `now` → 租约判断 → CAS」（§5.3.3）、§7.4 第 11 项同步更新（§7.4）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准账本及 aftercare 表设计（`memory_key_ledger`＋`memory_forget_aftercare`＋I-K1–I-K8，§5.3）后方可开工 R1-B1（§10.3.1）；R8 文档审查通过 ≠ Owner 已批准账本方案**；**R10：已随 R1-B1 实施并合并 main `340fe90`（PR #3，§1.4/§10.5），原待批准记录保留作历史，不扩大为 P3 D1 或 R1-C 批准** |
+| **OD-6** | `updateNode`/`deleteNode` 生命周期 | **Owner 已批准 A（统一事务生命周期）并随 R1-B2 实施并合并 main `801862a`（R10 记录，§10.5）**：内容变更与旧 key 账本迁移同事务、fail-closed；`deleteNode` 遇 fragments/edges 保留既有 FK 拒绝；contentEpoch/缓存一致性审计结论 A（无旧明文/旧向量返回路径），不改变 E3 语义（§5b.3）；R10 注：该结论针对真实读路径/API 缓存回归，不表示持久派生索引已验证（OD-18） |
+| **OD-7** | R1-C 独立尝试与失败汇总 | **原则批准（R3 复审意见；R10 记录实施进展）**：D3 既定顺序（key→derived→checkpoint）＋既有错误协议（§6.2 映射表）；**启动恢复流程必须遵守相同 D3 顺序**（R4 §6.2/§6.3 已统一）；R10：B1 worker 已实现 D3 独立尝试（包级测试），但 `forgetPersona` 生产路径仍为旧顺序/短路、Daemon 未装配，真实接入与完整证据归 R1-C（§6.2/§6.5/§6.0 #6） |
+| **OD-8** | daemon 派生索引失效 | **保持待验证，R10 转 R1-C OD-18**：R10 只读审计确认 Daemon 真实读路径无缓存/无持久派生索引、易失向量缓存/词法会话未装配且 I-K7 未实现（§6.0 #7、§6.4）；实际 invalidator 接入方式与 `derived` 位语义须 Owner 裁决 **OD-18**（§10.3.3） |
+| **OD-9** | P3 §4.3 密钥粒度修订 | **Owner 已批准 A（每个加密内容行独占 keyPointer）并随 R1-B2 实施并合并 main `801862a`（R10 记录，§10.5）**：P3 §4.3 已按 §10.4 草案正式修订（main blob `9e1026fe3e801bbd30a11c177c60cf14666e29a0`）；B2-P0 存量审计结论 NOT_VERIFIED（无真实存量库），共享指针发现时逐案裁决不自动迁移，不得写成 CLEAN |
+| **OD-10** | `factual_records.enc_key_id` | **行级独占已随 R1-B2 落地并合并 main `801862a`（R10 记录，Owner B2 指令）**：0015 唯一索引＋fail-closed 迁移审计＋仓储/服务校验（§10.5）；factual 销毁账本/worker 契约接入仍不在 R1-C/本轮，另行裁决；R1-C 不扩大 ledger domain、不削弱 0015 独占 |
 | **OD-11** | 批次验收流程 | **可批准**：A/B1/B2/C 分批、分提交、分审查、分验收；安全相关 CI 不允许跳过 |
 | **OD-12** | 内部错误码 | **可批准**：可新增内部错误码；不得新增公开 API 错误码或错误信封字段 |
-| **OD-13（新增）** | `updateNode` contentEpoch 与缓存一致性（若 §5b.3 审计发现不一致） | **Owner 已批准 A（保留现有 contentEpoch 语义）并随 R1-B2 落地（§10.5）**：不引入 payload 替换 epoch bump；§5b.3 审计确认无旧明文/旧向量返回路径；组合回归测试已补 |
-| **OD-14（R8 更新）** | staged reservation：身份/租约/存活判定＋`reclaiming` 独占回收权＋激活锁内线性化＋严格顺序时间采样（I-K5） | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R8 已关闭 R7 审查意见：严格顺序「取写锁 → 锁内读 ledger → 完成全部非时间资格检查 → 立即采样唯一 `now` → 用该 `now` 判租约（`>=` 允许/`<` 拒绝）→ 同一 `now` 执行 CAS → 同事务提交」；**线性化点 = 持写锁且完成非时间检查后取得 `now` 的时刻**（不再写成检查完成时/CAS 成功时）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步；时钟契约与 T-R8-1–T-R8-4 验收测试入计划（§5.3.2/§5.3.3/§5.4/§7.2/§7.4/§9）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）** |
+| **OD-13（新增）** | `updateNode` contentEpoch 与缓存一致性（若 §5b.3 审计发现不一致） | **Owner 已批准 A（保留现有 contentEpoch 语义）并随 R1-B2 落地并合并 main `801862a`（R10 记录，§10.5）**：不引入 payload 替换 epoch bump；§5b.3 审计确认真实读路径/缓存 API 无旧明文/旧向量返回路径；组合回归测试已补（`r1b2-cache-consistency.test.ts`）；R10 注：不包含持久派生索引（不存在）或 Daemon 真实缓存装配（OD-18） |
+| **OD-14（R8 更新）** | staged reservation：身份/租约/存活判定＋`reclaiming` 独占回收权＋激活锁内线性化＋严格顺序时间采样（I-K5） | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R8 已关闭 R7 审查意见：严格顺序「取写锁 → 锁内读 ledger → 完成全部非时间资格检查 → 立即采样唯一 `now` → 用该 `now` 判租约（`>=` 允许/`<` 拒绝）→ 同一 `now` 执行 CAS → 同事务提交」；**线性化点 = 持写锁且完成非时间检查后取得 `now` 的时刻**（不再写成检查完成时/CAS 成功时）；禁止锁前/读前/资格检查前采样、禁止租约判断与 CAS 间重新采样、禁止多时间值混用、禁止采样后插入 IO/异步；时钟契约与 T-R8-1–T-R8-4 验收测试入计划（§5.3.2/§5.3.3/§5.4/§7.2/§7.4/§9）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）**；**R10：已随 R1-B1 实施并合并 main `340fe90`（PR #3，§1.4/§10.5），原待批准记录保留作历史** |
 | **OD-15（R4 修订）** | 销毁租约 fencing：`claim_generation` 单调递增＋销毁侧全部状态写入 CAS（I-K6） | **原则批准（R3 复审意见）**：claim_generation 方案保留；R4 补齐全状态写入口覆盖证明（attempt/错误/回退/完成/异常全带本代 CAS）与 abandoned/staged 回收路径区分（§5.3.2） |
-| **OD-16（R8 更新）** | `memory_forget_aftercare` 完整租约与持久退避协议＋最后一步原子 DELETE＋锁后采样＋A 类隔离闭环（I-K7）＋D3 顺序统一 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R7 的最后一步直接 CAS DELETE 协议保持原样未改；R8 仅同步 aftercare 的 `now` 采样口径为「取得写锁后、执行条件 UPDATE 前采样一次」（与 §5.3.3 同一时钟源/一致边界；§5.3.11/§7.4 第 7/8/14 项）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）** |
-| **OD-17（新增，R5）** | KeyProvider keyPointer 命名空间：**Persona 隔离（方案 B）**；唯一索引维持 `(persona_id, domain, key_pointer)`；迁移审计删除"跨 persona 即共享"口径 | **仍需 Owner 正式批准（R9 记录）**：【代码事实】provider 复合键三元组＋`memory_key_scope_mismatch`＋invalidate/invalidateDomain persona 前缀作用域（§5.3.10）；附跨 persona 隔离测试证明要求；R1-A 合并不改变本项状态；批准后方可开工 R1-B1 并按 §8.2 审计口径执行 |
+| **OD-16（R8 更新）** | `memory_forget_aftercare` 完整租约与持久退避协议＋最后一步原子 DELETE＋锁后采样＋A 类隔离闭环（I-K7）＋D3 顺序统一 | **暂不批准（Owner 正式批准仍待；R9 记录）**：R3 暂不批准；R7 的最后一步直接 CAS DELETE 协议保持原样未改；R8 仅同步 aftercare 的 `now` 采样口径为「取得写锁后、执行条件 UPDATE 前采样一次」（与 §5.3.3 同一时钟源/一致边界；§5.3.11/§7.4 第 7/8/14 项）；**R8 技术审查意见已关闭，但仍须 Owner 正式批准后方可开工 R1-B1（§10.3.1）**；**R10：aftercare 仓储/worker 已随 R1-B1 实施并合并 main `340fe90`（PR #3）；I-K7 缓存隔离仍未实现、worker 未调用 renew、Daemon 未装配（§6.0 #5/#7/#9、§10.3.3 OD-18/19）** |
+| **OD-17（新增，R5）** | KeyProvider keyPointer 命名空间：**Persona 隔离（方案 B）**；唯一索引维持 `(persona_id, domain, key_pointer)`；迁移审计删除"跨 persona 即共享"口径 | **仍需 Owner 正式批准（R9 记录）**：【代码事实】provider 复合键三元组＋`memory_key_scope_mismatch`＋invalidate/invalidateDomain persona 前缀作用域（§5.3.10）；附跨 persona 隔离测试证明要求；R1-A 合并不改变本项状态；批准后方可开工 R1-B1 并按 §8.2 审计口径执行；**R10：相关账本唯一索引/persona 作用域已随 R1-B1 合并 main `340fe90`（§1.4），原待批准记录保留作历史** |
+| **OD-18（新增，R10）** | `derived` 步骤在 K-A 的真实对象/持久位语义（OD-8 收口） | **待 Owner 裁决（详 §10.3.3）**：R10 审计确认无持久派生索引、真实读路径无缓存、易失缓存未装配；A（建议）K-A 不伪造 derived 成功；B 接入易失缓存并实现 I-K7；C no-op 伪造成功不可接受 |
+| **OD-19（新增，R10）** | Persona 级密钥失效执行路径与 aftercare `invalidateKeys` hook | **待 Owner 裁决（详 §10.3.3）**：延迟 aftercare 使用 `invalidateDomain` 可能误伤遗忘后新钥；A（建议）key 仅走 key ledger worker 精确 pointer 协议、aftercare 不提供 domain hook；B 修改 B1 hook/KeyProvider 需另立批次；C 不安全 |
+| **OD-20（新增，R10）** | 运维健康暴露边界（内部健康/日志 vs `/v1/status` 公开字段） | **待 Owner 裁决（详 §10.3.3）**：A（建议）仅内部 `DaemonStatus` + 扩展 logger 白名单元数据，不改公开 allowlist；B 需 Owner 特别批准新增公开字段；C 仅日志弱化验收 |
+| **OD-21（新增，R10）** | forget 事务内账本不一致/无内容行 active 行处理 | **待 Owner 裁决（详 §10.3.3）**：A（建议）整事务 fail-closed 回滚；B 无内容行 active 行保守转 `pending_destroy` 继续；C 静默继续不可接受；staged/abandoned 保持 B1 orphan reclaim |
 
 #### 10.3.1 R1-B1 开工门槛（R9 明确）
 
@@ -941,24 +1118,46 @@ R1-A 合并（main `d48367a`）**不自动批准**任何其他 OD。R1-B1 开工
 - 其他 OD 按 §10.3 原有状态保留，不因 R1-A 合并而自动批准。
 - **“R8 文档/技术审查通过”不等于“Owner 已批准账本方案”**；在 OD-5、OD-14、OD-16、OD-17 获得 Owner 正式批准前，不得开始 R1-B1 实施（不新增迁移 `0014`、不修改源码/测试/配置）。
 
-### 10.4 P3 §4.3 与 E3 契约的正式修订方案（响应审查意见 10，【设计建议】，需 OD-9 批准后随实施批次提交）
+> R10 记录：本小节为 R9 历史开工门槛记录，保留不改写。R1-A（`d48367a`）、R1-B1（`340fe90`）、R1-B2（`801862a`）均已合并 main（§1.4/§10.5）；R1-C 的开工前 Owner Decision 见 §10.3.3（OD-18–OD-21），未获裁决与 R1-C 实施授权前不得开始 R1-C。
+
+#### 10.3.2 R10 状态更新记录（不重写 R9 历史）
+
+- R1-A（`d48367a`，PR #1）、R1-B1（`340fe90`，PR #3）、R1-B2（`801862a`，PR #4）均已合并 main（§1.4）；OD-5/OD-14/OD-16/OD-17 所列 B1 设计已随 PR #3 落地，OD-6/OD-9/OD-10/OD-13 已随 PR #4 落地；上述记录仅陈述合并/实施事实，不扩大为 R1-C 或 P3 D1 的批准。
+- OD-8 仍未收口；R1-C 新增 OD-18–OD-21（§10.3.3），**均待 Owner 裁决**；未裁决前停留在计划阶段，不开始 R1-C 实施。
+- B2 CI 已知 Studio E2E M2 失败、B2-P0 存量审计 NOT_VERIFIED 事实保留（§1.4/§10.5）。
+
+#### 10.3.3 R1-C 开工前 Owner Decision 清单（R10 新增，OD-18–OD-21；均【待 Owner 裁决】）
+
+| 编号 | 冲突/事项 | 可选决策 | 影响/建议 | 状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **OD-18** | `derived` 步骤在 K-A 的真实对象与 aftercare 持久位语义（OD-8 收口）。旧计划要求 daemon 注册真实 derived invalidator、事务内持久 `derived` 位并按 D3 恢复；R10 事实：Daemon 未传 `derivedIndexes`（daemon.ts L985-L989），真实读路径 `memoryReadService` 无缓存（read-service.ts L1-L19/L177-L220），易失向量缓存/词法会话仅 API/测试使用且未装配（vector-index.ts L379-L471、lexical-index.ts L225-L326），无任何持久派生表（0001–0015）；aftercare 仓储默认 `'derived,checkpoint'`（memory-forget-aftercare.ts L218），但无 `invalidateDerived` 时 worker 会失败（maintenance.ts L552-L558） | **A（建议）**：K-A 不虚构 derived 成功——aftercare 入队显式仅持久 `checkpoint` 位；不装配易失缓存；以真实读路径 E2E 证明无旧内容，保留未来持久派生索引的 `derived` 位；若保留 cache API 则补 I-K7/真实读取测试。<br>**B**：R1-C 将易失向量缓存真正接入 Daemon 读/检索路径，并实现 I-K7 隔离、健康计数与真实读取恢复测试（范围/读行为/内存变化）。<br>**C**：no-op invalidate 冒充成功（不可接受，违反"不得将部分成功报告为全部成功"/真实证据） | A 最小且安全、符合 K-A 边界；B 满足更强派生缓存但扩大 R1-C 范围且需定义读路径；C 拒绝。未裁决前不得开始 R1-C 实施 | **待 Owner 裁决** |
+| **OD-19** | Persona 级密钥失效执行路径与 aftercare `invalidateKeys` hook。B1 aftercare worker 可选 `invalidateKeys(personaId)`（maintenance.ts L369-L376、L512-L527）注释为 domain invalidation；`KeyProvider.invalidateDomain` 按 persona+domain 全量清除（key-provider.ts L206-L226）。aftercare 行按 `(persona_id, erase_epoch)` 持久化并可能延迟重试；若延迟用 `invalidateDomain`，在遗忘 E+1 后同 persona 已写入新 epoch 内容时，会把新内容密钥一并销毁（旧计划未覆盖）；ledger `pending_destroy` 精确 pointer 销毁（I-K1 不可重用）延迟重试安全 | **A（建议）**：R1-C 装配 aftercare worker 时不提供 `invalidateKeys` hook（B1 已支持 `not_responsible` L512-L518）；key 失效仅走 key ledger worker 精确 pointer 状态机（事务内 `pending_destroy` + 运行期/启动/周期 worker claim→invalidate→destroyed）；遗忘响应 key 失败以本次 key pointers 是否全部 destroyed 判定。<br>**B**：修改 B1 hook/KeyProvider 使失效按 erase_epoch/pointer 范围（需 schema/API 变更、改动 B1 已审查协议，超出 R1-C 既有授权）。<br>**C**：仅立即同步使用 domain invalidate 且禁止 aftercare 重试 key 步（与持久恢复/不丢任务冲突） | A 不修改 B1 状态机且消除误伤新钥风险，需 Owner 确认；B 须另立批次与迁移；C 存在安全性/恢复缺口 | **待 Owner 裁决** |
+| **OD-20** | 运维健康暴露边界。旧计划 §5.3.9 要求内部健康计数、不新增公开 API；B1 已有 `KeyLedgerHealth`/`AftercareHealth`（maintenance.ts L43-L56、L399-L407、L687-L700）但未装配；`/v1/status` 经严格 allowlist `StatusView`（daemon-api.ts L69-L82、L182-L197）；新增公开字段属新公开 API，违反任务排除项/OD-12；Daemon logger 白名单缺维护事件/字段（logger.ts L63-L180、L191-L297、L620） | **A（建议）**：仅内部 `DaemonStatus` 维护健康对象与结构化日志（扩展 logger 白名单，仅元数据、格式校验、金丝雀测试），`/v1/status` allowlist 不变；<br>**B**：经 Owner 特别批准在 `/v1/status` 新增公开字段（需更新公开协议/测试/版本）；<br>**C**：仅日志不设内部健康对象（长期失败难以测试断言） | A 满足可观测且不改公开契约；B 需另走公开协议审批；C 弱化验收 | **待 Owner 裁决** |
+| **OD-21** | forget 事务内账本不一致/无内容行 active 行处理。B2 后内容行与 ledger active 应一一对应；forget 采集内容行 key 并调用 `retireContentKeyInTx` fail-closed；若出现 active 账本行无对应内容行、或内容行 key 缺 active 账本行/owner 不匹配 | **A（建议）**：整事务 fail-closed 回滚（不删除/不写墓碑/不增 epoch/不入队 aftercare），保持 I-K4 不安全态显式暴露；<br>**B**：无内容行的 active 行保守转 `pending_destroy` 后继续遗忘（仍安全销毁但掩盖不一致）；<br>**C**：记录告警并继续（不可接受，违反 fail-closed/I-K4） | A 最严格且与 B2 fail-closed 一致；B 提高 forget 可用性但隐藏数据不一致；staged/abandoned 行不由 forget 改写，保持 B1 orphan reclaim 协议（建议） | **待 Owner 裁决** |
+
+**R1-C 开工门槛**：Owner 对 OD-18、OD-19、OD-20、OD-21 给出明确裁决（或书面指定其他方案），并单独给出 R1-C 实施授权；在此之前停在计划阶段，不开始任何 R1-C 源码、测试、Migration、Schema 或配置实施。
+
+### 10.4 P3 §4.3 与 E3 契约的正式修订方案（响应审查意见 10，历史草案，已于 B2 OD-9=A 落地）
 
 - **P3 §4.3 增补块（草案）**：
   > 后续增补 · 内容密钥粒度定案（E7.R1，20XX-XX-XX；Owner OD-3/OD-9 批准后生效）：主观记忆域内容密钥采用**每个加密内容行独占**（memory node payload 与每个 content fragment 分别独占 keyId）；§4.3 原表述“内容密钥按批次/记录”按本决议修订为“按加密内容行”；keyId 单一内容所有权为持久化不变式，由内容表唯一索引与密钥账本共同强制；keyId 一经进入销毁流程即永久不可重用。本修订不降低 §4.3/§11.4 生产级密钥要求；生产密钥托管仍归 D1。
 - **E3 契约修订要点**：`MemoryPayloadInput.keyPointer` 由“调用方任意合法指针”修订为“未被账本 pending_destroy/destroyed 占用且未被其他内容行占用的唯一指针”；`replaceNodeContent` 强制新旧 keyId 不同；`updateNode` payload 变更纳入密钥生命周期；`deleteNode` 遇 fragments 拒绝；同步 E3 README/错误码说明与受影响测试清单（含 [forgetting.test.ts L203-L217](file:///f:/6/Soul_Harness_2.0/packages/memory-graph/test/forgetting.test.ts#L203-L217) 共享用例改造）。
 - 修订文本随对应批次 PR 提交，不在本计划任务内改动 P3/E7 文档。
+- **R10 记录**：B2 已按 OD-9=A 将 §10.4 草案落入 `docs/P3-MEMORY-PLAN.md` §4.3（main blob `9e1026fe3e801bbd30a11c177c60cf14666e29a0`）；本小节草案与历史说明保留，不再代表当前待实施状态；R1-C 本次不修改 P3/E7/ADR。
 
-### 10.5 R1-B2 交付状态（实施批次记录）
+### 10.5 R1-B2 交付与合并状态（实施批次记录，R10 更新）
 
-**已交付（本次批次，待独立审查）**：
+**已交付（B2 批次；已合并 main `801862a`，PR #4，最终 head `fe505db`）**：
 
 1. **OD-6=A 统一生命周期事务**：`memoryNodes.updateCas`/`deleteById`、`memoryFragments.deleteById`/`forgetByNodeId` 在同一 `BEGIN IMMEDIATE` 事务内完成内容变更与旧 key `active → pending_destroy`（`retireContentKeyInTx` fail-closed 原语，内部码 `key_ledger_transition_rejected` → 公开码 `memory_key_scope_mismatch`）；服务层 `replaceNodeContent`/`updateNode`/`deleteNode`/`forgetFragment`/`forgetNodeFragments` 全部经仓储事务路径，无旁路；`forgetNodeFragments` 改为单事务批量原子（任一 ledger 不一致整体回滚，无部分删除）；提交后 Provider invalidate 为即时卫生措施，非账本销毁替代。
 2. **OD-4/OD-9 收紧**：`replaceNodeContent` 与 `updateNode` payload 变更强制新指针（同指针复用拒绝，`memory_invalid_argument`）；跨行/跨表复用由 ledger 占用＋唯一索引拦截并测试证明；`deleteNode` 保留既有 FK 拒绝边界（fragments/edges）。
 3. **OD-9=A factual 行级独占**：0015 迁移 `ux_factual_persona_key`（前置只读审计 `auditFactualKeyPointers`，同 Persona 重复/非法指针 fail-closed 回滚）；仓储插入预检查（内部码 `key_pointer_occupied`）＋服务层映射 `factual_invalid_argument`；`expected-schema.ts` 同步登记。
 4. **OD-13=A**：`contentEpoch` 语义不变（payload 替换不 bump）；新增组合回归测试（payload 替换后读取、缓存 refresh/get 一致性、lifecycle/fragment 元数据/persona epoch 指纹覆盖）。
 5. 文档：P3 §4.3 已按 OD-9=A 修订；本节为 B2 交付记录。
+6. **R10 合并记录**：PR #4 已合并（`merged=true`，merge `801862abb7e3325f0f7c9c1647317a02bc4d74b5`，最终 head `fe505dbee4ee8c4bdbf8c41a0dfb24b783aa5466`，base `340fe9043db71e7d475e52471060930901c54d12`）；包含 B2.R1（CAS 前置校验先于密钥激活；`deleteById` 返回 `{deleted, retiredKeyPointer}`）、B2.R2（`updateCas` 返回 `{updated, retiredKeyPointer}`；`updateNode`/`replaceNodeContent` 以事务退役身份 invalidate）、B2.R2.R3（`r1b2r3-race.test.ts` 确定性并发交错与反向验证）；相关提交见 §1.4。
+7. **R10 CI 记录（不写成全绿）**：最终 head `fe505db` 的 CI `verify` 仅 `Studio E2E (real daemon)` job 失败，签名 `e2e/e2-persona-independence.spec.ts:135 M2`（约 15.5s 超时），M4 因 M2 失败跳过；PR run `51779265722` / push run `51779260907` 均 `failure`；同签名历史 run `51661343432`/`51644325246`/`51732462794`/`51740063354`/`51764244056`。其他 lint/typecheck/build/unit/consumer-check 本地通过不等于 CI 全绿；Studio E2E M2 根因仍未调查/修复。
 
-**尚未完成的边界（诚实声明）**：
+**尚未完成的边界（诚实声明；R10 核对后仍成立）**：
 
 1. **`forgetPersonaRecordsInTx`（E7 遗忘事务）不转账本状态**：persona 级遗忘仍直接删除内容行、ledger 行残留 `active`，属 R1-C 范围（§6.1），本批未触碰。
 2. **Daemon 未装配 key destruction/aftercare worker 与启动对账**：ledger 行止于 `pending_destroy`，实际密钥销毁（Provider 层）由请求路径 invalidate 即时完成，账本终态推进归 R1-C/D1 装配后由 worker 完成。
@@ -993,6 +1192,7 @@ R1-A 合并（main `d48367a`）**不自动批准**任何其他 OD。R1-B1 开工
 - `memory_forget_aftercare` 的粒度（persona×erase_epoch 单行、步骤位字符串）与清理语义需 OD-16 批准；
 - 回填规则假定 0012 库内容表 `key_id` 均为主观域 fragment/payload 指针；跨域或异常 key_id 归入"无法归属"类，由 Owner 逐案处置（§8.2）；
 - 本任务（R8 修订）仅修改本计划文档；不改源码、Migration、Schema、测试、配置或其他文档；按版本管理规则在 `feature/sh013-e7-memory-dynamics` 对本文件创建普通 commit；不 push、不建 PR、不 merge、不开始 R1-A/B1/B2/C 实施。
+- **R10 核对更新（覆盖上述 R9 时点假设，原条目保留为历史）**：① 真实/生产库审计—B2-P0 已做只读审计，结论 **NOT_VERIFIED**（无真实存量库）；未来真实存量库迁移/写入前必须重新只读审计，测试库结果不得写成 CLEAN；② OD-13 审计已完成（`r1b2-cache-consistency.test.ts`），cache 指纹包含 contentEpoch/lifecycle/fragment ordinal，不包含 payload 文本；但**无持久派生索引/无 Daemon 缓存装配**，I-K7 未实现（§6.4/OD-18）；③ B1/B2 测试矩阵已落地并运行（仅 CI 已知 Studio E2E M2 失败，其他本地 lint/typecheck/build/unit/consumer-check 通过；不写成 CI 全绿）；④ 最新 migration 为 `0015`；⑤ R1-C 测试矩阵/并发/故障注入为 R10 新修订计划（C-01–C-20），尚未实施/运行；⑥ 租约/阈值参数仍为计划值，实施前需测试校准；⑦ `memory_forget_aftercare` 的 OD-16 方案已随 R1-B1 合并（历史待批准记录保留），R1-C 仍需 OD-18–OD-21 裁决；⑧ R1-C 任务仅修改本计划文档；按任务要求从 `github/main` 创建文档分支 `docs/sh013-r1-c-plan`，普通 commit、push、创建 Open PR（不合并），不开始任何 R1-C 源码/测试/Migration/Schema/配置实施。
 
 ---
 
@@ -1089,3 +1289,24 @@ R1-A 合并（main `d48367a`）**不自动批准**任何其他 OD。R1-B1 开工
 | Owner Decision 状态 | OD-1/OD-2 记录 R1-A 已按批准原则实施并合并（不扩大为整个 R1 完成）；OD-5/OD-14/OD-16 R8 技术审查意见已关闭但仍需 Owner 正式批准；OD-17 仍需 Owner 正式批准；OD-15 保留既有原则批准；其他 OD 原状保留，不因 R1-A 合并自动批准；明确“R8 文档审查通过”不等于“Owner 已批准账本方案”（§10.3） |
 | R1-B1 开工门槛 | 新增 §10.3.1：开工前至少须 Owner 明确批准 OD-5、OD-14、OD-16、OD-17；OD-3/OD-4/OD-15 已有原则批准按原文保留不扩大；OD-9/OD-6/OD-13 继续按各自审批门槛处理，不提前假定已批准 |
 | 历史与范围保护 | 保留 R8 全部历史修订记录及审查依据（§1.1/§1.2、§13.1–§13.7 原文不改）；不重写 ADR、不改 P3/E7 冻结文档；不改源码/Migration/Schema/测试/配置或其他文档；不自行裁决未批准 OD；未发现 R8 设计与 R1-A 合并后实际代码存在新的冲突 |
+
+### 13.9 R9 → R10（R1-B2 合并后状态对齐 + R1-C 只读调查与计划修订）
+
+> 本批只修改 `docs/SH-013-E7-R1-PLAN.md`：不实施 R1-C、不改源码/测试/Migration/Schema/配置，不改 P3/E7 冻结文档或 ADR，不合并 PR。R1-A/B1/B2 历史决策与审查记录（§13.1–§13.8 等）原样保留。
+
+| 修订项 | 状态变化/修订理由 | 代码/提交证据 | 落实位置 |
+| :--- | :--- | :--- | :--- |
+| 基线与合并状态对齐 | main 由 R9 `d48367a` 前进至 `801862a`（经 `git fetch` 核对）；R1-B1（PR #3 `340fe90`，head `9ea121d`）与 R1-B2（PR #4 `801862a`，head `fe505db`）均 merged；Migration 最新 `0015`；PR #1–#4 均 closed+merged | GitHub Pulls API；`git log --first-parent`；`git rev-parse github/main`；blob `d0ab4a824a54ec2d039fdb2439fb1db2254f4ac9`/`e261cb04f3e682fb9af738e23095c3f7a2909021`/`385eaf915636b90c3dd71e045d16affec8f0e1c5`/`9e1026fe3e801bbd30a11c177c60cf14666e29a0`/`73a5fa9aa48dba3378d02686001bb9e7c6cfaf8a`/`49e01a51dcf8f25fea9b2e5e8773f433d6264bfd` | §1.4、§8.1、§10.1、§10.5 |
+| R1-B2 合并记录与修正 | B2 已由"待独立审查"更新为"已合并 main `801862a`（PR #4）"；补 B2.R1/R2/R3 修正与提交清单；CI 仅 Studio E2E M2 失败、不写成全绿 | 提交 `04a058f`/`26daba0`/`6c72ca5`（R1）、`56031b1`/`d893718`（R2）、`fe505db`（R3）；`memory-nodes.ts` L471-L587/L597-L633、`memory-fragments.ts` L211-L259、`r1b2r3-race.test.ts` | §1.4、§10.5 |
+| `forgetPersonaRecordsInTx` 现状 | 旧计划目标（采集 key→ledger `pending_destroy`→aftercare 同事务）未接入：当前仅删除/墓碑/epoch，不碰 ledger/aftercare；调用路径仅 service + 测试 | `erasure-tombstones.ts` L139-L241；`service.ts` L94-L224；测试引用见 §6.0 #1 | §6.0 #1、§6.1/§6.1.1 |
+| `forgetPersona` D3 顺序冲突 | 当前实际 checkpoint→invalidateDomain→derivedIndexes 且 throw 短路，与 D3（key→derived→checkpoint）和"前一步失败不阻断后续"直接冲突；计划重写为提交后独立尝试 + 完整失败集合 + 既有映射 + 持久清位 | `service.ts` L127、L169-L209、L211-L223；`memory-forget.ts` L52-L68 | §6.0 #6、§6.2 |
+| Daemon 装配/启动对账缺口 | 旧计划要求启动对账覆盖 ledger+aftercare；实际 `runStartupReconciliation` 只包装 aftercare，Daemon 未装配任何 worker/对账/`derivedIndexes`，readiness/shutdown/releaseAll 均无维护资源；新增生命周期与不阻塞 readiness 要求 | `maintenance.ts` L122-L367/L419-L759；`daemon.ts` L386-L407/L441-L600/L602-L679/L727-L748/L943-L1290/L1358-L1437；`phases.ts` L39-L120 | §6.0 #4/#5/#9、§6.3、§6.6 |
+| Worker `renew` 与 aftercare hook 风险 | B1 worker 未调用 `renew`（仓储已实现并有测试）；若 aftercare `invalidateKeys` 用 `invalidateDomain`，延迟重试会误伤遗忘后新 epoch 新钥——新增 OD-19 待 Owner 裁决；R1-C 不削弱 B1 状态机 | `maintenance.ts` L460-L700；`memory-forget-aftercare.ts` L328-L455；`key-provider.ts` L206-L226；`r1b1-aftercare.test.ts` L137 | §6.0 #5、§6.3、§6.7、§10.3.3 OD-19 |
+| 派生索引/OD-8 收口 | 真实读路径无缓存、无持久派生索引；易失向量缓存/词法会话未装配，I-K7 未实现；旧 OD-13 审计只覆盖缓存 API/`service.getNode`，不是 Daemon 读路径；旧计划不能以 no-op/spy 通过 → 新增 OD-18；真实读路径 E2E 必选，缓存 I-K7 按裁决 | `read-service.ts` L1-L19/L127-L220/L354-L395/L436；`vector-index.ts` L379-L471；`lexical-index.ts` L225-L326；`daemon.ts` L985-L989；`r1b2-cache-consistency.test.ts`；迁移 0001–0015 | §6.0 #7、§6.4、§10.3.3 OD-18 |
+| WAL checkpoint 持久位/恢复 | aftercare schema/worker 已有 checkpoint 位，但生产 enqueue 未接入、无持久 pending 标记；`wal_autocheckpoint` 未设置；明确 checkpoint 失败不回滚已提交遗忘、WAL TRUNCATE 非备份/非所有磁盘副本不可恢复 | `wal-checkpoint.ts` L29-L74；`pragmas.ts` L42-L50；`memory-forget-aftercare.ts` L211-L234；`0014_memory_key_ledger.sql` L71-L89；`maintenance.ts` L559-L566 | §6.0 #8、§6.8 |
+| 日志/健康/错误映射 | Daemon logger 白名单缺维护事件/字段（未知 event→`invalid_event`、未知 key 丢弃）；B1 health 未装配；`/v1/status` 为严格 allowlist；新增 OD-20 决定内部健康 vs 公开字段；错误映射保持既有 | `logger.ts` L63-L180/L182/L191-L297/L620；`daemon-api.ts` L69-L82/L182-L197；`health.ts` L12-L27；`memory-forget.ts` L52-L68 | §6.0 #10、§6.2、§6.6、§10.3.3 OD-20 |
+| 账本不一致策略 | 旧计划未定义 forget 遇到 active 行无内容行/内容行缺 active 账本行时策略；新增 OD-21（建议整事务 fail-closed）；staged/abandoned 保持 B1 orphan reclaim；factual 域不扩大 ledger、0015 不可削弱 | `memory-key-ledger.ts` L270-L460/L614-L920/L927-L928；`0014` DDL；`0015_factual_key_exclusivity.sql`；`memory-nodes.ts`/`memory-fragments.ts` B2 契约 | §6.1.1、§6.0 #1/#3/#11、§8.3、§10.3.3 OD-21 |
+| Migration/范围声明更新 | §8.1 由"候选 0013/0014/可选 0015"更新为实际 0001–0015；0014 B1 合并、0015 B2 OD-9 factual 行级独占合并；R1-C 不新增迁移；B2-P0 审计 NOT_VERIFIED 保留 | 0013/0014/0015 文件；blob `d0ab4a824a54ec2d039fdb2439fb1db2254f4ac9`/`e261cb04f3e682fb9af738e23095c3f7a2909021`；`expected-schema.ts` L305-L307/L383-L388；`migrator.ts` L212；`SH-013-E7-R1-B2-P0-AUDIT.md` | §8.1、§8.2、§8.3、§1.4 |
+| R1-C 实施计划重写 | 新增/扩展：现状调查分类表、事务边界与原子性、D3/错误映射、启动对账、派生真实读取安全、C-01–C-20 测试矩阵与验收/停止条件、Daemon 生命周期、故障窗口恢复矩阵、WAL checkpoint 语义、文档同步；新增 R1-C 分支/停止说明 | 见 §6.0–§6.9 | §6、§7.1、§9 第 10 条 |
+| Owner Decision | 新增 OD-18–OD-21（均待 Owner 裁决）；OD-5/14/16/17 追加 B1 合并记录但保留历史待批准记录，不宣称扩大批准；OD-6/9/10/13 追加 B2 合并记录；OD-8 转 OD-18；不把设计建议写成已批准 | §10.3/§10.3.2/§10.3.3 | §10.3、§10.3.3 |
+| 历史与只读保护 | 保留 R1-A/B1/B2 历史决策/审查记录与 R9 原文；未修改 P3/E7/ADR 或任何源码/测试/Migration/Schema/配置；仅修订本计划文档，分支 `docs/sh013-r1-c-plan`，普通 commit，Open PR 不合并 | `git status`/`git diff --stat`（提交时）；P3 blob `9e1026fe3e801bbd30a11c177c60cf14666e29a0`、E7 blob `73a5fa9aa48dba3378d02686001bb9e7c6cfaf8a` 未改 | 本次提交证据 |
