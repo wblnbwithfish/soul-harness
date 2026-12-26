@@ -152,9 +152,10 @@ interface LockedForgetTransaction {
  * Holds a real write lock while running the same single forget transaction as
  * `forgetPersonaRecordsInTx` on an independent SQLite connection:
  * delete edges/fragments/nodes/activation_states, write tombstones for the
- * removed node ids, and CAS-bump persona epoch/version. The fork is still open
- * (uncommitted) while the HTTP admission reads the old snapshot, then commits
- * while the admission's commit transaction waits for the write lock.
+ * removed node ids, retire deleted content keys in the ledger, enqueue the
+ * checkpoint aftercare task, and CAS-bump persona epoch/version. The fork is
+ * still open (uncommitted) while the HTTP admission reads the old snapshot,
+ * then commits while the admission's commit transaction waits for the write lock.
  */
 function holdWriteLockAndRunForget(
   dbFile: string,
@@ -173,10 +174,12 @@ function holdWriteLockAndRunForget(
     const previousEpoch = Number(p.epoch);
     const previousVersion = Number(p.version);
     const nextEpoch = previousEpoch + 1;
-    const nodeIds = db
-      .prepare('SELECT id FROM memory_nodes WHERE persona_id = ? ORDER BY id ASC')
-      .all(workerData.personaId)
-      .map((row) => row.id);
+    const nodeRows = db
+      .prepare('SELECT id, key_id FROM memory_nodes WHERE persona_id = ? ORDER BY id ASC')
+      .all(workerData.personaId);
+    const fragmentKeyRows = db
+      .prepare('SELECT id, key_id FROM memory_fragments WHERE persona_id = ? AND key_id IS NOT NULL ORDER BY id ASC')
+      .all(workerData.personaId);
     db.prepare('DELETE FROM memory_edges WHERE persona_id = ?').run(workerData.personaId);
     db.prepare('DELETE FROM memory_fragments WHERE persona_id = ?').run(workerData.personaId);
     db.prepare('DELETE FROM memory_nodes WHERE persona_id = ?').run(workerData.personaId);
@@ -186,9 +189,30 @@ function holdWriteLockAndRunForget(
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (persona_id, node_id) DO NOTHING\`,
     );
-    for (const nodeId of nodeIds) {
-      insertTombstone.run(workerData.personaId, nodeId, nextEpoch, workerData.now, 'user_request');
+    for (const node of nodeRows) {
+      insertTombstone.run(workerData.personaId, node.id, nextEpoch, workerData.now, 'user_request');
     }
+    const retire = db.prepare(
+      "UPDATE memory_key_ledger SET state = 'pending_destroy', destruction_origin = 'content', reservation_owner = NULL, reservation_expires_at = NULL, claimed_by = NULL, claimed_at = NULL, updated_at = ? WHERE persona_id = ? AND domain = 'subjective' AND key_pointer = ? AND state = 'active' AND owner_kind = ? AND owner_id = ?",
+    );
+    for (const node of nodeRows) {
+      if (node.key_id === null || node.key_id === undefined) continue;
+      if (Number(retire.run(workerData.now, workerData.personaId, node.key_id, 'node_payload', node.id).changes) !== 1) {
+        throw new Error('node ledger retirement rejected in forget worker');
+      }
+    }
+    for (const fragment of fragmentKeyRows) {
+      if (Number(retire.run(workerData.now, workerData.personaId, fragment.key_id, 'fragment', fragment.id).changes) !== 1) {
+        throw new Error('fragment ledger retirement rejected in forget worker');
+      }
+    }
+    const leftover = db
+      .prepare("SELECT key_pointer FROM memory_key_ledger WHERE persona_id = ? AND domain = 'subjective' AND state = 'active' LIMIT 1")
+      .get(workerData.personaId);
+    if (leftover) throw new Error('active orphan ledger row in forget worker');
+    db.prepare(
+      "INSERT INTO memory_forget_aftercare (persona_id, erase_epoch, steps_pending, claimed_by, claimed_at, claim_generation, attempts, next_attempt_at, last_error_code, last_failed_at, created_at, updated_at) VALUES (?, ?, 'checkpoint', NULL, NULL, 0, 0, NULL, NULL, NULL, ?, ?)",
+    ).run(workerData.personaId, nextEpoch, workerData.now, workerData.now);
     const updated = Number(
       db
         .prepare(
