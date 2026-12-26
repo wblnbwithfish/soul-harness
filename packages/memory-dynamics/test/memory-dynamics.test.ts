@@ -285,6 +285,27 @@ describe('memory-dynamics — real forgetting transaction (E7)', () => {
     expect(result.tombstonesWritten).toBe(2);
     expect(result.invalidatedKeys).toBe(3);
     expect(result.invalidatedDerivedIndexes).toBe(2);
+    expect(Object.keys(result).sort()).toStrictEqual([
+      'checkpoint',
+      'clearedActivationStates',
+      'deletedEdges',
+      'deletedFragments',
+      'deletedNodes',
+      'epoch',
+      'invalidatedDerivedIndexes',
+      'invalidatedKeys',
+      'personaId',
+      'tombstonesWritten',
+      'version',
+    ]);
+    expect(JSON.stringify(result)).not.toContain('subjective:');
+
+    // R1-C.1: the same transaction retired the deleted content keys in the B1
+    // ledger and enqueued the checkpoint-only aftercare task.
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A1)?.state).toBe('pending_destroy');
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A2)?.state).toBe('pending_destroy');
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA_A, KEY_A3)?.state).toBe('pending_destroy');
+    expect(fx.repos.memoryForgetAftercare.get(PERSONA_A, 2)?.stepsPending).toBe('checkpoint');
 
     const after = fx.repos.personas.getById(PERSONA_A);
     expect(after?.epoch).toBe(2);
