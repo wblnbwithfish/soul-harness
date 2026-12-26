@@ -1,33 +1,39 @@
-# `@soul-harness/memory-dynamics` — 记忆动力学（SH-013 E7）
+# `@soul-harness/memory-dynamics` — 记忆动力学（SH-013 E7 / E7.R1-C）
 
 - **地位**：P3 记忆网络 L2 认知包（`MODULES` §3 允许依赖 `contracts` + `persistence` + `memory-graph`；零第三方运行时依赖）。
-- **当前状态**：**真实遗忘事务已落地（E7）+ `replaceNodeContent` contentEpoch 栅栏（承接 OPEN-SH013-E3-01）**。
-- **不声称**：记忆功能完整、遗忘完成、认知循环完成、睡眠巩固已实现。**睡眠巩固事务行为规格尚未冻结，本包不提供空壳实现**（见 §4）；不涉及梦境本体 / P7、编织渲染 / P5、持续多焦点联想 / P4、Archive / Action / P8、适配器集成 / E8、生产文件主密钥/包裹/轮换。
+- **当前状态**：**真实遗忘事务（E7）+ 提交后 D3 闭环（R1-C.2～C.4）**：C.1 单事务遗忘与密钥退役/aftercare 入队；C.2 精确密钥销毁；C.3 aftercare 精确领取、worker 级续租、持久退避与结算；C.4 key → derived → checkpoint 独立编排与确定性错误映射。
+- **不声称**：记忆功能完整、遗忘完成、认知循环完成、睡眠巩固已实现。**睡眠巩固事务行为规格尚未冻结，本包不提供空壳实现**（见 §4）；不涉及梦境本体 / P7、编织渲染 / P5、持续多焦点联想 / P4、Archive / Action / P8、适配器集成 / E8、生产文件主密钥/包裹/轮换、Daemon 后台生命周期/周期调度/启动对账（R1-C.5～C.7）。
 
 ## 1. 交付内容
 
-- **`createMemoryDynamics({ store, keyProvider, now?, derivedIndexes? })`**：
-  - `forgetPersona({ personaId, reasonCode?, now? })`：按 persona 执行真实遗忘事务。
-    1. 单个 `withWrite` 事务内（同步、无 IO）：删除该 persona 的 `memory_edges` → `memory_fragments` → `memory_nodes`，清空 `activation_states`，为每个被删节点写 `erasure_tombstones`（`persona_id, node_id, erase_epoch, erased_at, reason_code`；`erase_epoch`＝遗忘后的新 epoch，主键冲突幂等），并将 `personas.epoch + 1`、`version + 1`；通过 `forgetPersonaRecordsInTx` 复用 persistence 的仓储原语，不在本包直接写 SQL。
-    2. **事务提交后同一调用流程同步**：`walCheckpointTruncate(store)`（事务外，SQLite 要求）；`keyProvider.invalidateDomain({ personaId, domain: 'subjective' })`；依次调用注入的 `derivedIndexes[i].invalidatePersona(personaId)`。
-    3. 返回固定结构计数与 `checkpoint` 结果；不含正文、密钥、密文、路径或节点内容。
-  - 固定错误（`MemoryDynamicsError`）：`memory_dynamics_invalid_argument`、`memory_dynamics_persona_not_found`、`memory_dynamics_checkpoint_failed`、`memory_dynamics_key_invalidation_failed`、`memory_dynamics_derived_invalidation_failed`；不回显底层异常文本/内容。
-- **持久化 additive**：
-  - migration `0012_erasure_tombstones.sql`（`expected-schema.ts` 同步；不改 0001–0011）；
-  - `persistence` 导出 `forgetPersonaRecordsInTx` 与 `repos.erasureTombstones` 仓储（`insert`/`getById`/`listPageByPersona`）。
+- **`createMemoryDynamics({ store, keyProvider, now?, derivedIndexes?, logger?, workerId? })`**：
+  - `keyProvider` 只要求精确 `invalidate({ personaId, domain, keyPointer })` 能力；**不调用 `invalidateDomain`**（Persona 遗忘禁止 domain-wide 失效）。
+  - `forgetPersona({ personaId, reasonCode?, now? })`：按 persona 执行真实遗忘事务与提交后 D3。
+    1. **C.1 单事务（`withWrite`，同步、无 IO）**：调用 `forgetPersonaRecordsInTx` 删除 `memory_edges` → `memory_fragments` → `memory_nodes`、清空 `activation_states`、写 `erasure_tombstones`、将本 Persona 被删内容的密钥在 B1 账本中 `active → pending_destroy`（`retireContentKeyInTx` fail-closed）、同事务入队 checkpoint-only `memory_forget_aftercare(personaId, eraseEpoch)`、`personas.epoch + 1`、`version + 1`。缺失 Persona 返回 404 语义；账本不一致/持久化/事务错误整体回滚并按内部失败返回（`memory_dynamics_transaction_failed`，HTTP 500），**不再误分类为请求参数非法**。
+    2. **C.4 提交后 D3（SQLite 事务外，各阶段独立尝试、互不短路）**：`key → derived → checkpoint`。
+       - **key（C.2）**：仅消费事务返回的 `retiredKeyPointers`（不重扫内容、不调用 `invalidateDomain`、不按全局 worker 计数推断）。通过 key ledger worker 精确领取每个 `(personaId, domain=subjective, keyPointer)`，复用 B1 状态机（`pending_destroy → destroying → destroyed / pending_destroy`、租约过期接管、`claimGeneration` CAS、fencing）。Provider 调用在写事务外；`invalidate` 返回 `false`（已不存在）按幂等成功结算且移除计数为 0；单个目标失败继续其余目标。`invalidatedKeys` 只统计本次操作 Provider 实际移除的目标密钥数量。
+       - **derived（C.4）**：每个注册的 `derivedIndexes[i]` 独立尝试，单个失败不阻断其余 invalidator，也不阻断 checkpoint；无注册对象时为 `not_applicable`（K-A 生产语义）。
+       - **checkpoint（C.3）**：aftercare worker 按 `(personaId, eraseEpoch)` 精确领取本次任务（不借用其它任务结果、不绕过退避/有效租约），在写事务外执行真实 `walCheckpointTruncate(store)` 并保留其返回值；worker 在外部步骤前后执行 fencing `renew`，失败即放弃旧 claim 且不清位/不删除/不覆盖；成功按 B1 契约清位，最后一步直接 CAS DELETE；失败持久化 `attempts`/`lastErrorCode`/`lastFailedAt`/`nextAttemptAt` 并按协议释放 claim，后续恢复依赖持久任务而非再次调用 forget。
+    3. **结果与错误**：全部适用步骤成功才返回 200 固定结构（`invalidatedKeys`、`invalidatedDerivedIndexes`、真实 `checkpoint` 等，字段与 E7 兼容）；key/derived 失败 → 500 `internal_error`；仅 checkpoint 失败 → 503 `unavailable`；多项失败保留完整内部失败集合并按 key → derived → checkpoint 优先级映射。日志只记录经校验的元数据（计数、稳定错误码、失败步骤集合），不含正文、密钥材料、密文、路径或原始异常对象；日志实现异常不影响维护结果。
+  - 固定错误（`MemoryDynamicsError`）：`memory_dynamics_invalid_argument`、`memory_dynamics_persona_not_found`、`memory_dynamics_checkpoint_failed`、`memory_dynamics_key_invalidation_failed`、`memory_dynamics_derived_invalidation_failed`、`memory_dynamics_transaction_failed`（新增内部错误分类，HTTP 映射仍为既有 500 `internal_error`；未新增公开错误码/响应字段）。
+- **持久化 additive（R1-C 无新 Migration/Schema）**：
+  - `memory-key-ledger`：`claimDestroy` 支持可选精确目标过滤 `{ personaId, keyPointer }`（必须成对提供；与全局领取共用状态资格、锁内采样、租约判断、generation CAS）。
+  - `memory-forget-aftercare`：新增 `claimExact({ personaId, eraseEpoch, workerId, leaseMs? })`，与 `claimNext` 共用统一资格谓词、租约/退避判断与 CAS。
+  - `forgetPersonaRecordsInTx`、`repos.erasureTombstones`、`repos.memoryKeyLedger`、`repos.memoryForgetAftercare` 既有契约不变。
 - **`memory-graph.replaceNodeContent(input)`（additive）**：
   - 必须是内容替换：输入 `expectedContentEpoch` 与 `expectedStateVersion`；在 E2 CAS 内强制 `contentEpoch = expectedContentEpoch + 1`，旧 `keyId` 在新密文 CAS 成功后失效；
   - metadata-only 更新继续用 `updateNode`，**不 bump** `contentEpoch`；E3 既有行为/测试保持通过。
 - **Daemon 管理路由**：`POST /v1/memory/forget`（管理 Bearer；不加入 capability 豁免表、不改 contracts；daemon-local 固定错误信封）。
   - 请求 `{ personaId, reasonCode? }`；响应 `{ personaId, epoch, version, deletedNodes, deletedFragments, deletedEdges, clearedActivationStates, tombstonesWritten, checkpoint, invalidatedKeys, invalidatedDerivedIndexes }`；`Cache-Control: no-store`。
-  - 错误映射：缺失/错误管理 Bearer → server-wide 401 `unauthorized`；非法字段/类型 → 400 `invalid_request`；persona 不存在 → 404 `not_found`；checkpoint 失败 → 503 `unavailable`；其它内部失败 → 500 `internal_error`。
+  - 错误映射：缺失/错误管理 Bearer → server-wide 401 `unauthorized`；非法字段/类型 → 400 `invalid_request`；persona 不存在 → 404 `not_found`；checkpoint 失败 → 503 `unavailable`；key/derived/事务等内部失败 → 500 `internal_error`。
 
 ## 2. 顺序与失败语义（诚实记录）
 
-- SQL 删除/墓碑/epoch/activation_states 在同一 `withWrite` 事务中原子提交。`PRAGMA wal_checkpoint(TRUNCATE)` **不能在事务内执行**（SQLite 限制且 `walCheckpointTruncate` 强制 idle），因此在本流程中紧接事务提交后同步调用；任务书字面“checkpoint 在单事务内”已由方案稿 §4.1/§7-X1 披露，验收按本两阶段口径。
-- 提交后 checkpoint/密钥/缓存失效失败会返回固定错误，不伪称成功。此时 SQL 删除与 epoch 提升已持久化，旧缓存可凭 epoch/版本隔离；重试 `forgetPersona` 幂等（删除计数为 0、tombstones 主键不冲突、epoch 继续递增）。
-- 密钥销毁/内存缓存失效不是 SQLite 可回滚操作，本包不声称跨资源 ACID；执行顺序固定为：提交 SQL → checkpoint → 销毁密钥 → 同步失效派生索引。
-- 重复调用每次成功都会递增 epoch；没有后台定时遗忘任务。
+- SQL 删除/墓碑/epoch/activation_states/密钥退役/aftercare 入队在同一 `withWrite` 事务中原子提交。`PRAGMA wal_checkpoint(TRUNCATE)` **不能在事务内执行**，由提交后 D3 的 checkpoint 阶段（aftercare worker）在事务外执行；其结算（清位/删除 aftercare 行）是 checkpoint 之后的独立写事务，因此成功后 `-wal` 可能保留这些元数据帧（安全不变量是无明文金丝雀，见 §4）。
+- **提交后处理失败不回滚已提交遗忘事实**，也不短路后续独立步骤：key 失败仍执行 derived 与 checkpoint（恢复线索为 key ledger 行）；derived 失败仍执行 checkpoint；checkpoint 失败保留 aftercare 行与持久退避；物理 checkpoint 成功但持久结算失败按未完成处理并保留重试路径。
+- 提交前不得执行外部密钥销毁；事务提交失败整体回滚并返回内部错误。
+- 重复调用 `forgetPersona` 每次成功都会递增 epoch（不是请求幂等承诺）；清理/重试续跑走持久任务（key ledger / aftercare），不重新执行遗忘事务、不递增 epoch。
+- 没有后台定时遗忘任务；Daemon 周期调度、启动对账与易失缓存装配不在本批（C.5～C.7）。
 
 ## 3. 派生索引失效
 
@@ -41,16 +47,21 @@
 
 - **睡眠巩固事务未实现**：任务书草稿仅给“巩固/衰退/重构”范围，未给算法、参数、输入输出、调度接口与验收断言；按报告 R1 与方案稿 §4.3/§7-X5，**行为规格未冻结前不实现空壳**、不宣称“睡眠巩固已落地”。规格冻结后需另行实现/验收。
 - **生产密钥托管未交付**：密钥仍为注入式进程内存 `KeyProvider`（K-A）；进程重启/备份恢复后旧密钥不存在（失败关闭）。生产密钥文件、包裹、轮换、备份隔离不在 E7 扩围。
-- **金丝雀测试口径**：明文金丝雀本就不应写入密文库；测试同时验证：写入后库+WAL 扫描=0、删除后行/密钥不可用、`-wal` 大小=0、遗忘后备份恢复扫描=0 且行不存在/不可读。扫描=0 不能单独证明行删除，故与行/密钥断言合并。
-- **不涉及**：梦境本体/P7、编织渲染/P5、P4 联想、Archive/Action/P8、E8 适配器集成。
+- **金丝雀测试口径**：明文金丝雀本就不应写入密文库；测试同时验证：写入后库+WAL 扫描=0、删除后行/密钥不可用、遗忘后备份恢复扫描=0 且行不存在/不可读、成功响应与维护日志不含金丝雀/密钥指针。扫描=0 不能单独证明行删除，故与行/密钥断言合并。
+- **不涉及**：Daemon 后台生命周期/周期调度/启动对账（C.5～C.7）、I-K7 完整子系统、梦境本体/P7、编织渲染/P5、P4 联想、Archive/Action/P8、E8 适配器集成。
 
 ## 5. 真实测试
 
 - `test/memory-dynamics.test.ts`（真实 SQLite + 真 AEAD/KeyProvider + 真实 volatile vector cache/lexical session）：
-  - 单事务删除节点/片段/边 + 清 activation_states + 墓碑 + epoch/version 递增 + 提交后 checkpoint（`-wal` 大小=0）+ subjective 密钥失效 + factual/其它 persona 不受影响 + 派生索引失效 + 重复遗忘幂等；
+  - 单事务删除节点/片段/边 + 清 activation_states + 墓碑 + epoch/version 递增 + 提交后 D3 精确销毁密钥（账本 `destroyed`）与 aftercare 结算删除 + factual/其它 persona 不受影响 + 派生索引失效；
+  - 时钟口径：遗忘事务内单次持锁采样驱动事务时间戳；post-commit worker 各自在独立写事务内采样（不复用冻结时间），显式 `input.now` 只作用于事务；
   - **命门备份恢复证据**：遗忘前先 checkpoint 并留存含密文 BLOB 的备份；遗忘销毁密钥后恢复该遗忘前备份，断言密文行仍存在、旧密钥报 `memory_key_invalidated`、空 provider 报 `memory_key_not_found`、明文/金丝雀不可得；另覆盖“删除已提交但 checkpoint 前崩溃”残留：主库仍含密文页、进程崩溃丢钥后仍不可解；
   - 遗忘后备份恢复：行仍删除、墓碑仍在、扫描=0；
   - 固定参数/缺 persona 错误；
   - `replaceNodeContent`：metadata 不 bump；内容替换 1→2、旧 key 失效、错误 fence 不落写。
-- `apps/soul-daemon/test/e7-memory-forget.test.ts`：真实 store；管理 Bearer 鉴权/无豁免、body 校验、404 映射、成功响应与 DB 状态、响应无金丝雀/密钥。
+- `test/r1c2-key-destruction.test.ts`：K-01～K-12（精确销毁、无密钥/absent 幂等、单/多失败继续、Provider 成功但账本结算中断可恢复、过期接管与旧 generation fencing、新 epoch/跨 persona 隔离、>LIMIT 20 积压、有效租约不误报成功、禁止 `invalidateDomain` 且旧密文不可解）。
+- `test/r1c3-aftercare-worker.test.ts`：W-01～W-12（精确领取、历史 epoch 隔离、worker 级 renew、renew 失败/失去所有权安全行为、过期接管、旧 generation 全部写入拒绝、最后一步 CAS DELETE、真实 SQLite checkpoint busy 退避重试、重开 SQLite 保留 attempts/generation/退避、checkpoint 成功但结算失败可重试、legacy derived 缺少 invalidator 不假成功）。
+- `test/r1c4-post-commit.test.ts`：D-01～D-16（执行顺序、失败不短路、完整失败集合、错误映射、账本不一致回滚、公开字段兼容、日志/响应无敏感材料、显式时间与 worker 采样兼容、延迟恢复不误伤新内容）。
+- `apps/soul-daemon/test/r1c4-memory-forget-http.test.ts`：真实 HTTP 路由验证 503/500/400/404 映射、失败集合日志与敏感信息约束。
+- `packages/persistence/test/r1c-exact-claim.test.ts`：精确领取仓储原语与全局谓词/退避/租约/generation 一致性。
 - `tools/consumer-check`：按包名导入并跑真实 SQLite 遗忘/墓碑/epoch/checkpoint/金丝雀冒烟。
