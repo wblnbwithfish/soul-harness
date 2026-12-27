@@ -272,6 +272,14 @@ export function openVectorIndexSession(
   service: MemoryGraphService,
   input: OpenVectorIndexSessionInput,
 ): VectorIndexSession {
+  return buildVectorIndexSession(service, input, { skipUnavailable: true });
+}
+
+function buildVectorIndexSession(
+  service: MemoryGraphService,
+  input: OpenVectorIndexSessionInput,
+  options: { readonly skipUnavailable: boolean },
+): VectorIndexSession {
   if (typeof service !== 'object' || service === null) invalidArgument('service');
   assertPlainObject(input, 'input');
   assertPersonaId(input.personaId);
@@ -332,6 +340,7 @@ export function openVectorIndexSession(
             result = service.getFragment(personaId, fragment.fragmentId);
           } catch (error) {
             if (
+              options.skipUnavailable &&
               isMemoryGraphError(error) &&
               (error.code === 'memory_key_not_found' ||
                 error.code === 'memory_key_invalidated' ||
@@ -417,70 +426,139 @@ function graphFingerprint(
  * Volatile vector cache keyed by persona epoch + contentEpoch/fragment metadata
  * fingerprint. Any contentEpoch change, lifecycle change, fragment change or
  * persona epoch change closes the old session and rebuilds lazily on refresh.
- * Never persists anything; holds only vectors after close/evict zeroed.
+ * C-16: an interrupted rebuild must never put an invalidated session back.
+ * The factory exposes only aggregate health, without changing the existing
+ * cache interface required of callers or wiring a cache into the daemon.
  */
-export function createVolatileVectorIndexCache(): VolatileVectorIndexCache {
+export function createVolatileVectorIndexCache(): VolatileVectorIndexCache & {
+  health(): { readonly isolatedPersonas: number; readonly failures: number };
+} {
   const entries = new Map<
     PersonaId,
-    { baseEpoch: PersonaEpoch; fingerprint: string; session: VectorIndexSession }
+    { fingerprint: string; session: VectorIndexSession; revoke: () => void }
   >();
+  const isolated = new Set<PersonaId>();
+  const active = new Map<PersonaId, { invalidated: boolean }>();
+  let failures = 0;
 
-  const drop = (personaId: PersonaId): void => {
+  function drop(personaId: PersonaId): void {
     const existing = entries.get(personaId);
     if (existing === undefined) return;
-    existing.session.close();
+    // Detach first. A caller may retain the public session and wrap its close
+    // method. Keep the original, idempotent close available for forced cleanup.
     entries.delete(personaId);
-  };
+    try {
+      existing.session.close();
+    } catch {
+      throw new MemoryGraphError('memory_index_session_closed');
+    } finally {
+      existing.revoke();
+    }
+  }
+
+  function guarded<T>(personaId: PersonaId, work: (op: { invalidated: boolean }) => T): T {
+    if (active.has(personaId)) throw new MemoryGraphError('memory_index_session_closed');
+    const op = { invalidated: false };
+    active.set(personaId, op);
+    try {
+      return work(op);
+    } catch (error) {
+      failures++;
+      isolated.add(personaId);
+      drop(personaId);
+      // An embedder exception can contain the fragment it received.
+      if (isMemoryGraphError(error)) throw error;
+      throw new MemoryGraphError('memory_storage_failed');
+    } finally {
+      active.delete(personaId);
+    }
+  }
+
+  function invalidate(personaId: PersonaId): void {
+    const op = active.get(personaId);
+    if (op === undefined) return guarded(personaId, () => drop(personaId));
+    // A synchronous callback (e.g. embedding) can invalidate its own build.
+    op.invalidated = true;
+    drop(personaId);
+  }
 
   return {
+    health() {
+      return { isolatedPersonas: isolated.size, failures };
+    },
     refresh(input: VectorIndexCacheRefreshInput): VectorIndexSession {
       assertPlainObject(input, 'input');
-      if (typeof input.service !== 'object' || input.service === null) invalidArgument('service');
-      assertPersonaId(input.personaId);
-      if (
-        typeof input.baseEpoch !== 'number' ||
-        !Number.isSafeInteger(input.baseEpoch) ||
-        input.baseEpoch < 1
-      ) {
+      const { service, personaId, baseEpoch } = input;
+      if (typeof service !== 'object' || service === null) invalidArgument('service');
+      assertPersonaId(personaId);
+      if (typeof baseEpoch !== 'number' || !Number.isSafeInteger(baseEpoch) || baseEpoch < 1) {
         invalidArgument('baseEpoch');
       }
-      const fingerprint = graphFingerprint(input.service, input.personaId, input.baseEpoch);
-      const existing = entries.get(input.personaId);
-      if (existing !== undefined && existing.fingerprint === fingerprint) {
-        return existing.session;
-      }
-      drop(input.personaId);
-      const session = openVectorIndexSession(input.service, {
-        personaId: input.personaId,
-        ...(input.embeddingProvider === undefined
-          ? {}
-          : { embeddingProvider: input.embeddingProvider }),
-        ...(input.dimension === undefined ? {} : { dimension: input.dimension }),
-        ...(input.budget === undefined ? {} : { budget: input.budget }),
+      return guarded(personaId, (op) => {
+        const fingerprint = graphFingerprint(service, personaId, baseEpoch);
+        const existing = entries.get(personaId);
+        if (op.invalidated) throw new MemoryGraphError('memory_index_session_closed');
+        if (existing?.fingerprint === fingerprint && !existing.session.closed) {
+          return existing.session;
+        }
+        drop(personaId);
+        // Only a complete build can end isolation. A one-off E6 session can
+        // still skip unavailable keys, but a cache must not publish a partial one.
+        const { embeddingProvider, dimension, budget } = input;
+        const session = buildVectorIndexSession(
+          service,
+          {
+            personaId,
+            ...(embeddingProvider === undefined ? {} : { embeddingProvider }),
+            ...(dimension === undefined ? {} : { dimension }),
+            ...(budget === undefined ? {} : { budget }),
+          },
+          { skipUnavailable: false },
+        );
+        try {
+          const latest = graphFingerprint(service, personaId, baseEpoch);
+          if (latest !== fingerprint || op.invalidated) {
+            throw new MemoryGraphError('memory_index_session_closed');
+          }
+          entries.set(personaId, { fingerprint, session, revoke: session.close.bind(session) });
+          isolated.delete(personaId);
+          return session;
+        } catch (error) {
+          session.close();
+          throw error;
+        }
       });
-      entries.set(input.personaId, { baseEpoch: input.baseEpoch, fingerprint, session });
-      return session;
     },
     get(personaId: PersonaId): VectorIndexSession | null {
       assertPersonaId(personaId);
-      return entries.get(personaId)?.session ?? null;
+      if (active.has(personaId) || isolated.has(personaId)) return null;
+      const session = entries.get(personaId)?.session;
+      return session && !session.closed ? session : null;
     },
     invalidatePersona(personaId: PersonaId): void {
       assertPersonaId(personaId);
-      drop(personaId);
+      invalidate(personaId);
     },
     invalidateNode(personaId: PersonaId, nodeId?: MemoryNodeId): void {
       assertPersonaId(personaId);
       if (nodeId !== undefined) assertMemoryNodeId(nodeId, 'nodeId');
-      drop(personaId);
+      invalidate(personaId);
     },
     invalidateFragment(personaId: PersonaId, fragmentId?: MemoryFragmentId): void {
       assertPersonaId(personaId);
       if (fragmentId !== undefined) assertMemoryFragmentId(fragmentId, 'fragmentId');
-      drop(personaId);
+      invalidate(personaId);
     },
     close(): void {
-      for (const personaId of [...entries.keys()]) drop(personaId);
+      let failed = false;
+      for (const id of new Set([...entries.keys(), ...active.keys()])) {
+        try {
+          invalidate(id);
+        } catch {
+          failed = true;
+        }
+      }
+      if (failed) throw new MemoryGraphError('memory_index_session_closed');
     },
   };
 }

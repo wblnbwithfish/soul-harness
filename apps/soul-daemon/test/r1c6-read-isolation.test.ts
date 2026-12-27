@@ -9,7 +9,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MemoryNodeId, MemoryReadResponse, PersonaId } from '@soul-harness/contracts';
-import { createMemoryKeyProvider } from '@soul-harness/memory-graph';
+import {
+  createDeterministicEmbeddingProvider,
+  createMemoryGraphService,
+  createMemoryKeyProvider,
+  createVolatileVectorIndexCache,
+} from '@soul-harness/memory-graph';
 import {
   createRepositories,
   forgetPersonaRecordsInTx,
@@ -34,7 +39,15 @@ const OTHER = 'C6-独立人格-canary';
 const cleanup: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {
-  while (cleanup.length) await cleanup.pop()?.();
+  const errors: unknown[] = [];
+  while (cleanup.length) {
+    try {
+      await cleanup.pop()?.();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'C.6 cleanup failed');
 });
 
 interface Reader {
@@ -178,6 +191,7 @@ async function fixture() {
     expect(row?.state).toBe('active');
     return {
       node: proposal.nodeIds[0]!,
+      fragment: proposal.fragmentIds[0]!,
       key: { personaId, domain: 'subjective', keyPointer: row!.keyPointer } as const,
     };
   }
@@ -304,6 +318,53 @@ describe('C.6 real daemon read isolation', { timeout: 30_000 }, () => {
       'destroyed',
     );
     expect(f.repos.memoryForgetAftercare.get(a.personaId, 2)).toBeNull();
+    f.checkLogs();
+  });
+
+  it('C-16: a separate failed index cannot bypass the authoritative HTTP read', async () => {
+    const f = await fixture();
+    const a = await f.create('c6-index');
+    const old = await f.write(a, OLD);
+    // The test owns this index. It is deliberately never registered on the daemon.
+    const cache = createVolatileVectorIndexCache();
+    cleanup.push(() => cache.close());
+    const service = createMemoryGraphService({ store: f.store, keyProvider: f.provider });
+    const embedder = createDeterministicEmbeddingProvider();
+    const before = await f.read(a);
+    const input = { service, personaId: a.personaId, baseEpoch: before.activeSet.baseEpoch };
+    const retained = cache.refresh(input);
+    expect(retained.search(embedder.embed(OLD))[0]?.fragmentId).toBe(old.fragment);
+    expect(await f.forget(a.personaId)).toMatchObject({ epoch: 2, invalidatedDerivedIndexes: 0 });
+    // A stale standalone index exists until its owner invalidates it.
+    expect(retained.search(embedder.embed(OLD))[0]?.fragmentId).toBe(old.fragment);
+    expectEmpty(await f.read(a, old.node), a.personaId, 2, before.baseVersion + 1);
+    retained.close = () => {
+      throw new Error('injected close failure');
+    };
+    expect(() => cache.invalidatePersona(a.personaId)).toThrow();
+    expect(retained.closed).toBe(true);
+    const fresh = await f.write(a, NEW);
+    const next = { ...input, baseEpoch: (await f.read(a)).activeSet.baseEpoch };
+    expect(() =>
+      cache.refresh({
+        ...next,
+        embeddingProvider: {
+          ...embedder,
+          embed() {
+            throw new Error('build failed');
+          },
+        },
+      }),
+    ).toThrow();
+    expect(cache.get(a.personaId)).toBeNull();
+    expectEmpty(await f.read(a, old.node), a.personaId, 2, before.baseVersion + 1);
+    expectText(await f.read(a), NEW, 2);
+    expect(
+      cache
+        .refresh(next)
+        .search(embedder.embed(NEW))
+        .map((hit) => hit.fragmentId),
+    ).toEqual([fresh.fragment]);
     f.checkLogs();
   });
 
