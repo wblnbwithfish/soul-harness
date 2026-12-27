@@ -4,6 +4,7 @@ export const MEMORY_DYNAMICS_ERROR_CODES = [
   'memory_dynamics_checkpoint_failed',
   'memory_dynamics_key_invalidation_failed',
   'memory_dynamics_derived_invalidation_failed',
+  'memory_dynamics_transaction_failed',
 ] as const;
 
 export type MemoryDynamicsErrorCode = (typeof MEMORY_DYNAMICS_ERROR_CODES)[number];
@@ -11,6 +12,8 @@ export type MemoryDynamicsErrorCode = (typeof MEMORY_DYNAMICS_ERROR_CODES)[numbe
 export interface MemoryDynamicsErrorDetails {
   readonly field?: string;
   readonly causeCode?: string;
+  /** Stable internal failure-set summary (never sent over HTTP). */
+  readonly failedSteps?: string;
 }
 
 /**

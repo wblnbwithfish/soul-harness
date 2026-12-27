@@ -112,6 +112,18 @@ export interface ClaimKeyWorkInput {
   readonly leaseMs?: number;
 }
 
+/**
+ * Content-key destruction claim input. The optional exact target filter is
+ * only supported on the content-key `claimDestroy` path; orphan reclaim uses
+ * `ClaimKeyWorkInput` and does not accept target filters. `personaId` and
+ * `keyPointer` must be supplied together; when omitted the global pending
+ * queue is claimed as before. The claim predicate and CAS are identical.
+ */
+export interface ClaimDestroyInput extends ClaimKeyWorkInput {
+  readonly personaId?: PersonaId;
+  readonly keyPointer?: string;
+}
+
 export interface AcquireOrphanReclaimInput {
   readonly personaId: PersonaId;
   readonly keyPointer: string;
@@ -611,20 +623,49 @@ export function createMemoryKeyLedgerRepository(
      * row or one `destroying` row whose lease expired; the claim increments
      * claim_generation so any older worker immediately loses write rights.
      */
-    claimDestroy(input: ClaimKeyWorkInput): MemoryKeyLedgerRow | null {
+    claimDestroy(input: ClaimDestroyInput): MemoryKeyLedgerRow | null {
       assertNonEmptyToken(input.workerId, 'workerId');
       assertLeaseMs(input.leaseMs);
+      const hasPersona = input.personaId !== undefined;
+      const hasPointer = input.keyPointer !== undefined;
+      if (hasPersona !== hasPointer) {
+        invalidArgument('personaId', 'must be supplied together with keyPointer');
+      }
+      if (hasPersona) {
+        assertPersonaId(input.personaId);
+        assertKeyPointer(input.keyPointer);
+      }
       const leaseMs = input.leaseMs ?? DEFAULT_KEY_CLAIM_LEASE_MS;
+      const target = hasPersona
+        ? { personaId: input.personaId as PersonaId, keyPointer: input.keyPointer as string }
+        : null;
       return withWrite(store, (tx) => {
-        const candidates = allRows<Record<string, unknown>>(
-          tx.prepare(
-            `SELECT ${COLUMNS} FROM memory_key_ledger
-              WHERE state IN ('pending_destroy', 'destroying')
-              ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
-                       updated_at ASC, id ASC
-              LIMIT 20`,
-          ),
-        ).map(mapRow);
+        // Target-filtered claims narrow the candidate set only; the state
+        // eligibility, time sampling order, generation CAS and lease predicate
+        // are the same as the global claim below.
+        const candidates =
+          target === null
+            ? allRows<Record<string, unknown>>(
+                tx.prepare(
+                  `SELECT ${COLUMNS} FROM memory_key_ledger
+                    WHERE state IN ('pending_destroy', 'destroying')
+                    ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
+                             updated_at ASC, id ASC
+                    LIMIT 20`,
+                ),
+              ).map(mapRow)
+            : allRows<Record<string, unknown>>(
+                tx.prepare(
+                  `SELECT ${COLUMNS} FROM memory_key_ledger
+                    WHERE persona_id = ? AND domain = 'subjective' AND key_pointer = ?
+                      AND state IN ('pending_destroy', 'destroying')
+                    ORDER BY CASE state WHEN 'pending_destroy' THEN 0 ELSE 1 END,
+                             updated_at ASC, id ASC
+                    LIMIT 1`,
+                ),
+                target.personaId,
+                target.keyPointer,
+              ).map(mapRow);
         if (candidates.length === 0) {
           return null;
         }
