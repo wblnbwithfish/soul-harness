@@ -13,11 +13,10 @@
  * single-instance lock, opening SQLite, running migrations, verifying the
  * schema, normalizing crashed personas, `recoverRuntime`, an in-process
  * ingress, a capability-gated adapter HTTP route once the API is running, and
- * a scheduler with an empty handler map. Task dispatch, anonymous external
- * input, WebSocket and the health transport are not real. Recovery must finish
- * completely before those later components are created.
+ * a scheduler with the stimulus.encode handler. Forget maintenance starts
+ * asynchronously after RUNNING, separate from mandatory runtime recovery.
  *
- * Resource discipline: ingress is closed first, then `scheduler.stop()` is
+ * Resource discipline: stop maintenance before drain. Ingress is closed, then `scheduler.stop()` is
  * awaited, and only then is the store closed and the instance lock released.
  * `SOUL_SHUTDOWN_TIMEOUT_MS` is not a deadline. Cleanup failures are collected
  * and reported instead of being swallowed. A broken cleanup must never look
@@ -81,6 +80,13 @@ import { ensureDataDir } from './data-dir.js';
 import { DaemonError, isDaemonError } from './errors.js';
 import { acquireInstanceLock, type InstanceLock } from './lock.js';
 import type { Logger } from './logger.js';
+import {
+  createDaemonMaintenance,
+  logMaintenance,
+  type DaemonMaintenance,
+  type MaintenanceStatus,
+  type ScheduleMaintenance,
+} from './memory-maintenance.js';
 import { loadOrCreateApiToken, type ApiTokenVerifier } from './api/token.js';
 import { createDaemonApiFacade } from './api/daemon-api.js';
 import { createLocalApiServer, type LocalApiServer } from './api/server.js';
@@ -111,6 +117,8 @@ export interface DaemonOptions {
   readonly clock?: () => Date;
   /** Test seam / future assembly override; production uses the component factory. */
   readonly createNotifications?: typeof createDaemonNotifications;
+  /** Internal timer seam for deterministic lifecycle tests. */
+  readonly scheduleMaintenance?: ScheduleMaintenance;
   /**
    * E4 injected factual key provider (DP2 A). Production defaults to an empty
    * in-memory provider; no file/env key supply is read here (E7/Daemon).
@@ -217,6 +225,8 @@ export interface DaemonStatus {
   readonly personaLifecycleAssembled: boolean;
   readonly recovery: DaemonRecoverySummary | null;
   readonly scheduler: SchedulerStats | null;
+  /** Last background sample. Excluded from the public StatusView. */
+  readonly maintenance: MaintenanceStatus | null;
   readonly notifications: NotificationSubsystemStatus;
   readonly components: DaemonComponentSurface;
   readonly capabilities: RuntimeCapabilitySurface;
@@ -268,6 +278,8 @@ export class SoulDaemon {
   readonly #clock: () => Date;
   readonly #createNotifications: typeof createDaemonNotifications;
   readonly #keyProvider: KeyProvider;
+  readonly #scheduleMaintenance: ScheduleMaintenance | undefined;
+  #maintenance: DaemonMaintenance | null = null;
 
   #phase: DaemonPhase = 'BOOTING';
   #resources: Resource[] = [];
@@ -307,6 +319,7 @@ export class SoulDaemon {
     this.#clock = options.clock ?? ((): Date => new Date());
     this.#createNotifications = options.createNotifications ?? createDaemonNotifications;
     this.#keyProvider = options.keyProvider ?? createEmptyKeyProvider();
+    this.#scheduleMaintenance = options.scheduleMaintenance;
     // A shutdown rejection is reported to whoever awaits `whenStopped()`; this
     // handler only prevents an unhandled-rejection crash when nobody does.
     this.#shutdownDone.promise.catch(() => undefined);
@@ -329,6 +342,7 @@ export class SoulDaemon {
       personaLifecycleAssembled: this.#lifecycle !== null,
       recovery: this.#recovery,
       scheduler: this.#scheduler?.stats() ?? null,
+      maintenance: this.#maintenance?.status() ?? null,
       notifications: this.#notificationStatus(),
       components: this.#surface.components,
       capabilities: this.#surface.capabilities,
@@ -532,7 +546,7 @@ export class SoulDaemon {
       this.#skipUnimplemented('READY', skipped);
       await this.#boundary();
 
-      // Running. The scheduler is running and still has no handlers.
+      // Reconciliation is scheduled only after mandatory recovery and API startup.
       this.#enter('RUNNING');
       this.#startedAt = this.#clock().toISOString();
       try {
@@ -544,6 +558,7 @@ export class SoulDaemon {
           'notification components failed to start',
         );
       }
+      this.#maintenance?.start();
       const surface = this.#surface;
       this.#logger.info('daemon_running', {
         dataDir,
@@ -613,6 +628,7 @@ export class SoulDaemon {
 
     const ranForReal = this.#phase === 'RUNNING' || this.#phase === 'READY';
     const steps: StepOutcome[] = [];
+    this.#stopMaintenance(steps);
 
     if (ranForReal) {
       this.#enter('DRAINING');
@@ -726,6 +742,7 @@ export class SoulDaemon {
 
   async #releaseAll(): Promise<StepOutcome[]> {
     const outcomes: StepOutcome[] = [];
+    this.#stopMaintenance(outcomes);
     const apiCloseFailed = await this.#closeApi(outcomes);
     try {
       this.#keyProvider.destroyAll?.();
@@ -745,6 +762,22 @@ export class SoulDaemon {
       this.#releaseStoreAndLock(outcomes);
     }
     return outcomes;
+  }
+
+  #stopMaintenance(outcomes: StepOutcome[]): void {
+    const maintenance = this.#maintenance;
+    this.#maintenance = null;
+    if (maintenance === null) return;
+    try {
+      maintenance.stop();
+      outcomes.push({ step: 'memory_maintenance', status: 'ok' });
+    } catch {
+      outcomes.push({ step: 'memory_maintenance', status: 'failed', code: 'shutdown_failed' });
+      void logMaintenance(this.#logger, 'error', 'cleanup_failed', {
+        step: 'memory_maintenance',
+        code: 'shutdown_failed',
+      });
+    }
   }
 
   #closeIngress(outcomes: StepOutcome[]): void {
@@ -986,6 +1019,14 @@ export class SoulDaemon {
       store,
       keyProvider: this.#keyProvider,
       now,
+      logger: this.#logger,
+    });
+    this.#maintenance = createDaemonMaintenance({
+      store,
+      keyProvider: this.#keyProvider,
+      now,
+      logger: this.#logger,
+      ...(this.#scheduleMaintenance === undefined ? {} : { schedule: this.#scheduleMaintenance }),
     });
 
     let ingress: StimulusIngress;

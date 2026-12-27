@@ -32,7 +32,10 @@
 
 import { createHash } from 'node:crypto';
 
-import { isAdapterId, isSourceId } from '@soul-harness/contracts';
+import { isAdapterId, isPersonaId, isSourceId } from '@soul-harness/contracts';
+import { MEMORY_DYNAMICS_ERROR_CODES } from '@soul-harness/memory-dynamics';
+import { MEMORY_GRAPH_ERROR_CODES } from '@soul-harness/memory-graph';
+import { PERSISTENCE_ERROR_CODES } from '@soul-harness/persistence';
 
 import type { LogLevel } from './config.js';
 
@@ -183,12 +186,134 @@ const INVALID_EVENT = 'invalid_event';
 const MAX_DEPTH = 4;
 const MAX_ARRAY = 20;
 
+// Forget diagnostics have a narrower boundary than general lifecycle logs.
+// In particular, even paths from a child logger and opaque key pointers are
+// excluded. Never walk nested objects or accept arbitrary error-code strings.
+const MAINTENANCE_EVENTS = new Set([
+  'memory_key_destroy_failed',
+  'memory_key_destroy_lost_fencing',
+  'memory_key_destroy_settlement_failed',
+  'memory_key_destroyed',
+  'memory_key_orphan_reclaim_blocked',
+  'memory_key_long_term_failure',
+  'memory_aftercare_lost_fencing',
+  'memory_aftercare_step_failed',
+  'memory_aftercare_key_step_not_responsible',
+  'memory_aftercare_key_step_failed',
+  'memory_aftercare_settlement_failed',
+  'memory_aftercare_steps',
+  'memory_aftercare_long_term_failure',
+  'memory_forget_post_commit',
+  'memory_maintenance_run',
+  'memory_maintenance_failed',
+]);
+
+const MAINTENANCE_CODES = new Set<string>([
+  ...PERSISTENCE_ERROR_CODES,
+  ...MEMORY_GRAPH_ERROR_CODES,
+  ...MEMORY_DYNAMICS_ERROR_CODES,
+  'internal_error',
+  'key_invalidate_failed',
+  'derived_invalidation_failed',
+  'checkpoint_failed',
+  'provider_invalid_return',
+  'async_return_rejected',
+  'key_ledger_row_missing',
+  'key_ledger_unexpected_state',
+  'key_claim_unavailable',
+  'key_settlement_failed',
+  'key_claim_lost',
+  'aftercare_settlement_failed',
+  'aftercare_claim_unavailable',
+  'aftercare_row_missing',
+  'aftercare_claim_lost',
+  'checkpoint_settlement_failed',
+]);
+
+const MAINTENANCE_COUNTS = new Set([
+  'runs',
+  'pendingDestroy',
+  'destroying',
+  'reclaiming',
+  'staged',
+  'abandoned',
+  'aftercarePending',
+  'aftercareFailureCount',
+  'claimGeneration',
+  'eraseEpoch',
+  'attempts',
+  'failureCount',
+  'keyTargets',
+  'keyDestroyed',
+  'keyInvalidated',
+  'keyIncomplete',
+  'keyFailureCount',
+  'derivedOk',
+  'derivedFailureCount',
+  'aftercareClaimGeneration',
+]);
+const MAINTENANCE_ENUMS = new Map<string, ReadonlySet<string>>([
+  ['stage', new Set(['key', 'aftercare', 'key_health', 'aftercare_health', 'schedule'])],
+  ['origin', new Set(['content', 'orphan'])],
+  ['reason', new Set(['durable_check_or_content_reference'])],
+  ['state', new Set(['staged', 'reclaiming', 'pending_destroy', 'destroying'])],
+  ['keyStatus', new Set(['ok', 'failed', 'not_responsible'])],
+  ['derivedStatus', new Set(['ok', 'failed', 'not_pending', 'not_applicable'])],
+  ['checkpointStatus', new Set(['ok', 'failed', 'not_pending'])],
+  ['keyRecovery', new Set(['ledger', 'aftercare_retained', 'not_responsible', 'not_needed'])],
+  ['aftercareOutcome', new Set(['completed', 'failed', 'lost_fencing', 'not_claimed'])],
+  ['errorCode', MAINTENANCE_CODES],
+  ['keyErrorCode', MAINTENANCE_CODES],
+  ['derivedErrorCode', MAINTENANCE_CODES],
+  ['checkpointErrorCode', MAINTENANCE_CODES],
+  ['lastErrorCode', MAINTENANCE_CODES],
+]);
+
+function validFailedSteps(value: string): boolean {
+  if (value === '') return true;
+  if (value.length > 512) return false;
+  return value.split(',').every((entry) => {
+    const [step, code, extra] = entry.split(':');
+    return (
+      (step === 'key' || step === 'derived' || step === 'checkpoint') &&
+      extra === undefined &&
+      (code === undefined || MAINTENANCE_CODES.has(code))
+    );
+  });
+}
+
+function maintenanceFields(fields: LogFields): LogFields {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (MAINTENANCE_COUNTS.has(key)) {
+      result[key] =
+        value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+          ? value
+          : REDACTED;
+    } else if (key === 'personaId') {
+      result[key] = isPersonaId(value) ? value : REDACTED;
+    } else if (key === 'fencedWriteAccepted') {
+      result[key] = typeof value === 'boolean' ? value : REDACTED;
+    } else if (key === 'failedSteps') {
+      result[key] = typeof value === 'string' && validFailedSteps(value) ? value : REDACTED;
+    } else {
+      const allowed = MAINTENANCE_ENUMS.get(key);
+      if (allowed !== undefined) {
+        result[key] =
+          value === null || (typeof value === 'string' && allowed.has(value)) ? value : REDACTED;
+      }
+    }
+  }
+  return result;
+}
+
 /**
  * Events the daemon and the runtime emit. A regex-legal name that is not in
  * this set is not an event, even when it looks like `daemon_stopped`.
  * Kept here, not imported, so a caller cannot widen the set by passing a string.
  */
 const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
+  ...MAINTENANCE_EVENTS,
   'adapter_stimulus_accepted',
   'adapter_stimulus_denied',
   'boot_aborted',
@@ -383,6 +508,7 @@ const ALLOWED_PHASES: ReadonlySet<string> = new Set([
 ]);
 
 const ALLOWED_STEPS: ReadonlySet<string> = new Set([
+  'memory_maintenance',
   'config',
   'data_directory',
   'event_bus',
@@ -721,14 +847,17 @@ export function createLogger(options: LoggerOptions): Logger {
     if (LEVEL_WEIGHT[level] < LEVEL_WEIGHT[options.level]) {
       return;
     }
+    const maintenance = MAINTENANCE_EVENTS.has(event);
     const record: Record<string, unknown> = {
       ts: now().toISOString(),
       level,
       event: eventName(event),
-      ...sanitizeRecord(bindings, 0),
-      ...sanitizeRecord(fields ?? {}, 0),
+      ...(maintenance
+        ? { pid: process.pid, ...maintenanceFields(bindings) }
+        : sanitizeRecord(bindings, 0)),
+      ...(maintenance ? maintenanceFields(fields ?? {}) : sanitizeRecord(fields ?? {}, 0)),
     };
-    sink(JSON.stringify(record));
+    return sink(JSON.stringify(record));
   };
 
   const make = (bindings: LogFields): Logger => ({

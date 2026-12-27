@@ -87,20 +87,30 @@ BOOTING → MIGRATING → RECOVERING → READY → RUNNING
 
 失败即停止装配。Recovery incomplete、Ingress/Scheduler/API 启动失败都不会被报告成 `RUNNING`。Token 创建失败发生在 SQLite 打开之前。
 
+#### E7.R1-C.5 遗忘任务恢复
+
+Daemon 在 READY 装配密钥账本和遗忘后处理两个 worker。进入 RUNNING 后用一次性定时器异步启动首轮对账。`start()` 和 `/v1/health/ready` 均不等待积压任务排空。启动时的 Persona 归一与 Runtime 恢复仍须先完成。
+
+每轮先按账本领取精确指针，处理内容密钥和孤儿密钥，再独立处理 aftercare。K-A 仅配置事务外的 WAL TRUNCATE，没有域级销毁或空的派生索引回调。即时遗忘和后台续跑共用领取条件、租约、代次校验与持久退避。后台只重试已提交的任务，不会再执行遗忘事务或递增 epoch。
+
+- 每轮最多处理 32 个密钥和 1 条 aftercare 任务。正常轮询间隔为 30 秒。成功处理满批密钥或成功完成一条且仍有后处理积压时，下一轮间隔为 250 毫秒。遇到处理失败或丢失领取权时恢复正常间隔。数据库中的租约与退避时间仍然有效。
+- worker 同步执行。分批让出事件循环，单次 SQLite 操作仍可能等待锁。WAL TRUNCATE 与 Runtime 退出时的状态快照是独立操作。
+- 内部 `daemon.status.maintenance` 保存最近一轮的报告、健康采样、轮数、异常计数和定时器状态。装配前与清理后为 `null`，首轮前或相应采样失败时对应结果为 `null`。沿用 B1 的采样上限，账本按状态统计总数，每种状态最多扫描 500 条告警候选，aftercare 最多采样 500 条。连续失败达到 5 次的采样行会产生告警。排查先看 `memory_maintenance_run`、`memory_maintenance_failed` 及两类长期失败事件。若调度本身失败，`scheduled` 为 `false`，任务留在数据库中等待重启恢复。
+- 公开 `/v1/status` 不含维护状态。维护日志仅接收经过校验的元数据，丢弃路径、密钥指针、正文与原始异常。
+
 ### 2.2 关闭顺序
 
 ```text
 RUNNING/READY → DRAINING → CLOSING → STOPPED
 ```
 
-实际顺序：
+正常关闭按以下顺序释放资源。
 
-1. `API.beginDrain()`：拒绝新管理请求与 Upgrade，向已鉴权 WS 尽力发送 `shutting_down` 并关闭；
-2. `Ingress.close()`；
-3. `await Scheduler.stop()`；
-4. `API.close()`；
-5. `Store.close()`；
-6. `Lock.release()`。
+1. 停止遗忘维护调度并使迟到的回调失效。启动失败时 `#releaseAll` 也先完成此步骤。取消失败写入 `memory_maintenance` 步骤并报告 `shutdown_failed`。
+2. `API.beginDrain()` 拒绝新管理请求与 Upgrade，向已鉴权 WS 尽力发送 `shutting_down` 并关闭。
+3. 关闭 Ingress，等待 Scheduler 停止。
+4. 停止通知分发、保留清理与容量监控。
+5. 关闭 API 和 Store，最后释放实例锁。
 
 实际实现**不进入 `CHECKPOINTING`**；只记录 `checkpoint_skipped`。Runtime checkpoint 未实现，也不写 `runtime_state.checkpoint_json`。
 
@@ -212,7 +222,7 @@ API Token 语义：
 | POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
 | POST | `/v1/memory/propose` | Adapter capability (`memory:propose`) | E5 单次记忆编码提案；单 persona 绑定、独立限流；daemon-local 响应 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}` |
 | POST | `/v1/memory/read` | Adapter capability (`memory:read`) | E6 只读主观召回；单 persona 绑定、`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空集）或 opt-in `baseline`（确定性基线）；独立限流；响应 `truncated`/`fragmentBudget` additive 字段；`Cache-Control: no-store`；capability 缺失/过期/错 scope → 403 `untrusted_source`，管理 Bearer → 401 `auth_failed`，`schema_invalid` 400、`rate_limited` 429、`internal_error` 500 |
-| POST | `/v1/memory/forget` | Bearer | E7 真实遗忘事务（管理 Bearer only，无 capability 豁免）；body `{personaId, reasonCode?}`；单事务删节点/片段/边+墓碑+epoch+1+清 activation_states，提交后 WAL TRUNCATE、销毁 subjective 密钥、同步失效派生索引；`Cache-Control: no-store`；400 `invalid_request` / 404 `not_found` / 503 `unavailable`（checkpoint 失败）/ 500 `internal_error` |
+| POST | `/v1/memory/forget` | Bearer | 管理 Bearer 专用。请求体 `{personaId, reasonCode?}`。单事务删除内容、写墓碑、递增 epoch、清理激活状态、退役内容密钥并登记 aftercare。提交后依次尝试精确密钥销毁、已注册的派生失效、WAL TRUNCATE。返回 `Cache-Control: no-store`。错误为 400 `invalid_request` / 404 `not_found` / 503 `unavailable`（仅 checkpoint 失败）/ 500 `internal_error` |
 
 补充事实：
 
