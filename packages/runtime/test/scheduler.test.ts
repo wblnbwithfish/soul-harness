@@ -1310,6 +1310,65 @@ describe('lifecycle, stop and leases', () => {
 });
 
 describe('wake-ups and timers', () => {
+  it('keeps a retry that becomes due while replacing its timer', async () => {
+    const fixture = openFixture();
+    seedPersona(fixture, 1);
+    seedTask(fixture, 1, { channel: 'external' });
+    const scheduler = makeScheduler(fixture, {
+      policy: { maxAttempts: 2, retryBackoffMs: 10 },
+      handlers: { 'thought.run': () => Promise.reject(new Error('timeout')) },
+    });
+
+    scheduler.start();
+    await flushAll();
+    expect(taskRow(fixture, 1)).toMatchObject({
+      state: 'queued',
+      attempt: 1,
+      scheduledAt: NOW + 10,
+    });
+    expect(fixture.timers.delays()).toStrictEqual([10]);
+
+    // The scan just missed the retry. Its deadline passes as the old alarm is cleared.
+    fixture.clock.value = NOW + 9;
+    const clear = fixture.timers.clearTimeout.bind(fixture.timers);
+    fixture.timers.clearTimeout = (handle) => {
+      clear(handle);
+      fixture.clock.value = NOW + 10;
+    };
+    scheduler.wake();
+    await flushAll();
+    expect(fixture.timers.delays()).toStrictEqual([0]);
+    fixture.timers.fireNext();
+    await flushAll();
+    expect(taskRow(fixture, 1)).toMatchObject({ state: 'failed', attempt: 2 });
+    expect(fixture.timers.size).toBe(0);
+  });
+
+  it('rechecks a deadline crossed during the scan before sleeping until a later task', async () => {
+    const fixture = openFixture();
+    seedPersona(fixture, 1);
+    seedTask(fixture, 1, { channel: 'external', scheduledAt: NOW + 2 });
+    seedTask(fixture, 2, { scheduledAt: NOW + 100 });
+    seedTask(fixture, 3, { kind: 'missing.run', scheduledAt: NOW + 2 });
+    // The first channel is checked before its deadline, the last one after it.
+    const endOfScan = NOW + 4;
+    let time = NOW;
+    const scheduler = makeScheduler(fixture, {
+      now: () => Math.min(time++, endOfScan),
+    });
+    scheduler.start();
+    await flushAll();
+    expect(taskRow(fixture, 1)).toMatchObject({ state: 'queued', attempt: 0 });
+    expect(fixture.timers.delays()).toStrictEqual([0]);
+    fixture.timers.fireNext();
+    await flushAll();
+    expect(taskRow(fixture, 1)).toMatchObject({ state: 'done', attempt: 1 });
+    expect(taskRow(fixture, 2)).toMatchObject({ state: 'queued', attempt: 0 });
+    // An overdue unregistered task must not trigger a polling loop.
+    expect(taskRow(fixture, 3)).toMatchObject({ state: 'queued', attempt: 0 });
+    expect(fixture.timers.delays()).toStrictEqual([NOW + 100 - endOfScan]);
+  });
+
   it('schedules exactly one earliest-due timer and claims when it fires', async () => {
     const fixture = openFixture();
     seedPersona(fixture, 1);
@@ -1339,7 +1398,7 @@ describe('wake-ups and timers', () => {
     await flushAll();
 
     expect(fixture.timers.size).toBe(0);
-    expect(scheduler.tick()).resolves.toStrictEqual({
+    await expect(scheduler.tick()).resolves.toStrictEqual({
       personasVisited: 1,
       claimed: 0,
       dispatched: 0,
