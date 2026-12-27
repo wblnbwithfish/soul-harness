@@ -676,8 +676,7 @@ export function createScheduler(options: SchedulerOptions): TaskScheduler {
 
   const entryDone = new WeakMap<Inflight, Promise<void>>();
 
-  const claimOne = (personaId: PersonaId, channel: Channel): TaskRow | null => {
-    const now = clock();
+  const claimOne = (personaId: PersonaId, channel: Channel, now: number): TaskRow | null => {
     const runId = allocateRunId({
       now: () => now,
       ...(cfg.randomBytes === undefined ? {} : { randomBytes: cfg.randomBytes }),
@@ -740,14 +739,16 @@ export function createScheduler(options: SchedulerOptions): TaskScheduler {
     settleTimer = undefined;
   };
 
-  const scheduleDueTimer = (): void => {
+  const scheduleDueTimer = (earliestClaimAt?: number): void => {
     clearDueTimer();
     if (state !== 'running') {
       return;
     }
     try {
       const now = clock();
-      const due = repos.tasks.nextDueAt({ after: now });
+      // A deadline can pass after its channel was checked but before we replace
+      // the timer. Include that interval and recheck once with a zero delay.
+      const due = repos.tasks.nextDueAt({ after: Math.min(earliestClaimAt ?? now, now) });
       if (due === null) {
         return;
       }
@@ -789,6 +790,7 @@ export function createScheduler(options: SchedulerOptions): TaskScheduler {
     rotation = (start + 1) % units.length;
 
     let claimed = 0;
+    let earliestClaimAt: number | undefined;
     for (;;) {
       if (state !== 'running') {
         break;
@@ -811,7 +813,9 @@ export function createScheduler(options: SchedulerOptions): TaskScheduler {
           }
           break;
         }
-        const task = claimOne(unit.personaId, unit.channel);
+        const now = clock();
+        earliestClaimAt = Math.min(earliestClaimAt ?? now, now);
+        const task = claimOne(unit.personaId, unit.channel, now);
         if (task === null) {
           continue;
         }
@@ -824,7 +828,7 @@ export function createScheduler(options: SchedulerOptions): TaskScheduler {
       }
     }
 
-    scheduleDueTimer();
+    scheduleDueTimer(earliestClaimAt);
     return { personasVisited: personas.length, claimed, dispatched: claimed };
   };
 

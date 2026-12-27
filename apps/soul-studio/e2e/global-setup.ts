@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { E2E_DAEMON_URL, E2E_STATE_PATH, type E2EState } from './state';
 
@@ -138,6 +139,13 @@ export default async function globalSetup(): Promise<void> {
     };
     writeFileSync(E2E_STATE_PATH, `${JSON.stringify(state)}\n`, { mode: 0o600 });
     chmodSync(E2E_STATE_PATH, 0o600);
+
+    // Setup shares the daemon's 20-token bucket with browser requests,
+    // including CORS preflights and the WS upgrade. Restore the seed budget
+    // independently of how quickly Playwright launches its first browser.
+    const setupRequests = 1 + 2 + 1 + 2; // Ready, personas, adapter, stimuli.
+    const refillPerSecond = 2;
+    await delay((setupRequests * 1_000) / refillPerSecond);
   } catch (error) {
     killChild();
     rmSync(dataDir, { recursive: true, force: true });

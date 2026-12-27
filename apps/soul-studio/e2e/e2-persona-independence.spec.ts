@@ -232,12 +232,14 @@ test('M2: real Daemon + Studio Persona create/list/get and lifecycle', async ({ 
   const status = await daemonFetch<{
     phase: string;
     capabilities: { taskDispatch: string };
-    components: { scheduler: { dispatchesTasks: boolean } };
+    components: { scheduler: { handlerKinds: number; dispatchesTasks: boolean } };
   }>('/v1/status');
   expect(status.status).toBe(200);
   expect(status.body.phase).toBe('RUNNING');
-  expect(status.body.components.scheduler.dispatchesTasks).toBe(false);
-  expect(status.body.capabilities.taskDispatch).toBe('unavailable_no_handlers');
+  // SH-013 E5 registered stimulus.encode as the sole task handler.
+  expect(status.body.components.scheduler.handlerKinds).toBe(1);
+  expect(status.body.components.scheduler.dispatchesTasks).toBe(true);
+  expect(status.body.capabilities.taskDispatch).toBe('available_stimulus_encode');
 
   // Let the API token bucket refill before the next real Studio test. This is
   // test pacing, not a startup delay or a protocol mock.
