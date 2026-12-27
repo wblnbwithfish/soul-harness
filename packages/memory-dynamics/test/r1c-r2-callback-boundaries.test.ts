@@ -17,6 +17,7 @@ import {
   createKeyLedgerWorker,
   isMemoryDynamicsError,
   type AftercareHooks,
+  type ExactAftercareResult,
   type MaintenanceLogFields,
   type MemoryMaintenanceLogger,
 } from '../src/index.js';
@@ -482,6 +483,200 @@ describe('R2-F03 hook property boundaries', () => {
         nextAttemptAt: null,
       });
       expect(JSON.stringify({ result, logs: fx.logs })).not.toContain(CANARY);
+    },
+  );
+});
+
+describe('PR review: ownership and callback results', () => {
+  it.each(['invalidateDerived', 'checkpoint'] as const)(
+    'does not call %s if its getter transfers the claim',
+    (name) => {
+      const fx = fixture();
+      enqueue(fx);
+      const calls: string[] = [];
+      const hooks = {
+        invalidateDerived: () => {
+          calls.push('derived');
+        },
+        checkpoint: () => {
+          calls.push('checkpoint');
+        },
+      };
+      let reads = 0;
+      Object.defineProperty(hooks, name, {
+        get() {
+          reads += 1;
+          fx.clock.value += 60_001;
+          fx.aftercare.claimExact({ ...target, workerId: 'new-owner', leaseMs: 60_000 });
+          return () => {
+            calls.push('stale');
+          };
+        },
+      });
+
+      const result = worker(fx, hooks).processExact(target);
+      const derivedCleared = name === 'checkpoint';
+      expect(reads).toBe(1);
+      expect(calls).toEqual(derivedCleared ? ['derived'] : []);
+      expect(result).toMatchObject({
+        outcome: 'lost_fencing',
+        stepsCleared: derivedCleared ? 1 : 0,
+        checkpointSettled: false,
+      });
+      expect(result.steps.map(({ step }) => step)).toEqual(
+        derivedCleared ? ['key', 'derived'] : ['key'],
+      );
+      expect(fx.aftercare.get(PERSONA_A, 2)).toMatchObject({
+        claimedBy: 'new-owner',
+        claimGeneration: 2,
+        attempts: 0,
+        stepsPending: derivedCleared ? 'checkpoint' : 'derived,checkpoint',
+        lastErrorCode: null,
+        nextAttemptAt: null,
+      });
+    },
+  );
+
+  function hiddenPromise(): Promise<never> {
+    return Object.defineProperty(Promise.reject(new Error(CANARY)), 'then', { value: undefined });
+  }
+
+  it('never deletes the last pending bit for a native Promise with a hidden then', async () => {
+    const fx = fixture();
+    fx.aftercare.enqueue({ ...target, stepsPending: 'checkpoint' });
+    let result: ExactAftercareResult | undefined;
+    await expectNoUnhandled(() => {
+      result = worker(fx, { checkpoint: hiddenPromise }).processExact(target);
+    });
+    expect(result).toMatchObject({
+      outcome: 'failed',
+      checkpointSettled: false,
+      failures: [{ step: 'checkpoint', errorCode: 'async_return_rejected' }],
+    });
+    expectBackoff(fx, 'checkpoint', 'async_return_rejected');
+  });
+
+  it('observes hidden native Promises from the provider and index without counting success', async () => {
+    const fx = fixture();
+    seedPersonaA(fx);
+    const service = fx.dynamics({
+      keyProvider: {
+        invalidate: (input) =>
+          input.keyPointer === KEY_A2
+            ? (hiddenPromise() as unknown as boolean)
+            : fx.keyProvider.invalidate(input),
+      },
+      derivedIndexes: [{ invalidatePersona: hiddenPromise }],
+    });
+    let failure: unknown;
+    await expectNoUnhandled(() => {
+      try {
+        service.forgetPersona({ personaId: PERSONA_A });
+      } catch (error) {
+        failure = error;
+      }
+    });
+    expect(failure).toMatchObject({
+      code: 'memory_dynamics_key_invalidation_failed',
+      details: { failedSteps: 'key,derived' },
+    });
+    expect(fx.ledger.getByPointer(PERSONA_A, KEY_A2)).toMatchObject({
+      state: 'pending_destroy',
+      lastErrorCode: 'async_return_rejected',
+      claimedBy: null,
+    });
+    expect(
+      fx.logs.find(({ event }) => event === 'memory_forget_post_commit')?.fields,
+    ).toMatchObject({
+      keyDestroyed: 2,
+      derivedOk: 0,
+      derivedFailureCount: 1,
+      checkpointStatus: 'ok',
+    });
+    expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+    expect(JSON.stringify(fx.logs)).not.toContain(CANARY);
+  });
+
+  it('observes a business thenable using the first getter value and its receiver', async () => {
+    const fx = fixture();
+    fx.aftercare.enqueue({ ...target, stepsPending: 'checkpoint' });
+    let reads = 0;
+    let observations = 0;
+    const thenable = {
+      get then() {
+        reads += 1;
+        if (reads > 1) throw new Error(CANARY);
+        const failure = Promise.reject(new Error(CANARY));
+        return function (this: unknown, _resolve: unknown, reject: (error: unknown) => void) {
+          if (this === thenable) observations += 1;
+          return failure.catch(reject);
+        };
+      },
+    };
+    await expectNoUnhandled(() => {
+      worker(fx, { checkpoint: () => thenable }).processExact(target);
+    });
+    expect(reads).toBe(1);
+    expect(observations).toBe(1);
+    expectBackoff(fx, 'checkpoint', 'async_return_rejected');
+  });
+
+  it('also observes a rejecting async then method on a diagnostic thenable', async () => {
+    const fx = fixture();
+    fx.aftercare.enqueue({ ...target, stepsPending: 'checkpoint' });
+    let calls = 0;
+    const logger = failingLogger(fx, () => ({
+      async then() {
+        calls += 1;
+        throw new Error(CANARY);
+      },
+    }));
+    await expectNoUnhandled(() => {
+      const result = worker(
+        fx,
+        { checkpoint: () => walCheckpointTruncate(fx.store) },
+        logger,
+      ).processExact(target);
+      expect(result.outcome).toBe('completed');
+    });
+    expect(calls).toBe(2);
+    expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+    expect(JSON.stringify(fx.logs)).not.toContain(CANARY);
+  });
+
+  it.each(['remove', 'throw'] as const)(
+    'keeps registered invalidators if an earlier one mutates the input array (%s)',
+    (action) => {
+      const fx = fixture();
+      seedPersonaA(fx);
+      const calls: string[] = [];
+      const registered = [
+        {
+          invalidatePersona() {
+            calls.push('first');
+            if (action === 'remove') {
+              registered.pop();
+            } else {
+              Object.defineProperty(registered, 1, {
+                get() {
+                  throw new Error(CANARY);
+                },
+              });
+            }
+          },
+        },
+        {
+          invalidatePersona() {
+            calls.push('second');
+          },
+        },
+      ];
+      const service = fx.dynamics({ derivedIndexes: registered });
+      const result = service.forgetPersona({ personaId: PERSONA_A });
+      expect(calls).toEqual(['first', 'second']);
+      expect(result).toMatchObject({ invalidatedDerivedIndexes: 2, invalidatedKeys: 3, epoch: 2 });
+      expect(fx.aftercare.get(PERSONA_A, 2)).toBeNull();
+      expect(JSON.stringify(fx.logs)).not.toContain(CANARY);
     },
   );
 });

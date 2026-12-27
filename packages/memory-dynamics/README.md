@@ -20,7 +20,9 @@
        - D3 步骤的**外部执行结果**与**持久结算结果**分开管理：`clearStep`/`complete` 单次结算事务失败时，先以 fencing `renew` 重新核验 claim 所有权；仍持有合法 claim 且 Store 可用则继续后续独立步骤（checkpoint 不被短路），该步骤保留在 `steps_pending` 中可恢复，结算错误纳入内部结果与失败集合（可信持久化码如 `db_error` 保留，未知异常回退 `aftercare_settlement_failed`），不误报全部成功；确认失去所有权/无法确认 claim 时立即停止旧 worker 的所有权依赖操作，不清位、不 DELETE、不覆盖新 worker 状态。仅删除/完成最后剩余步骤时才执行 CAS DELETE，绝不写入空 `steps_pending`。
        - `AftercareWorker.runOnce()` 的 `partiallyCleared` 真实统计：本次未完成（`failed` 或 `lostFencing`）但至少有一个持久步骤被成功清位的任务数（`completed` 不计入，是 `failed + lostFencing` 的子集）。
     5. **R2 回调边界**
-       - 每个适用的 hook 在对应步骤内只读取一次，调用时以原 `hooks` 对象作为 `this`。保留同步 `void` 和真实 checkpoint 结果，继续拒绝 Promise/thenable 业务返回值。
+       - 每个适用的 hook 在对应步骤内只读取一次，读取后先续租核验所有权，再以原 `hooks` 对象作为 `this` 调用。getter 期间若有其他 worker 接管，旧 worker 不再执行返回的函数。保留同步 `void` 和真实 checkpoint 结果。
+       - 业务回调返回原生 Promise 时，即使 `then` 属性被覆盖也按异步失败处理。其他 thenable 只读取一次 `then`，保留接收对象并观察拒绝，包括异步 `then` 方法自身的拒绝。
+       - 服务创建时复制并校验派生索引失效器列表。单个回调修改调用方数组不会跳过其余已注册对象或阻断 checkpoint。
        - 仅缺省 `invalidateKeys` 时记录 `not_responsible`。getter 抛错按对应步骤的可信错误码处理，确认仍持有租约后继续其余步骤。密钥失败由账本恢复，缺少账本恢复线索时保留最后一个待处理步骤并退避。
        - Worker 和遗忘服务共用仅记录元数据的日志入口。同步抛错被隔离，异步拒绝被观察，日志不会阻塞处理、递归记录故障或改变业务结算。
   - 固定错误（`MemoryDynamicsError`）：`memory_dynamics_invalid_argument`、`memory_dynamics_persona_not_found`、`memory_dynamics_checkpoint_failed`、`memory_dynamics_key_invalidation_failed`、`memory_dynamics_derived_invalidation_failed`、`memory_dynamics_transaction_failed`（新增内部错误分类，HTTP 映射仍为既有 500 `internal_error`；未新增公开错误码/响应字段）。

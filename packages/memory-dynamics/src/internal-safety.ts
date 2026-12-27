@@ -68,15 +68,41 @@ export function classifyErrorCode(error: unknown, fallback = 'internal_error'): 
   return fallback;
 }
 
-function neutralizeAsyncValue(value: unknown): void {
-  try {
-    // A native Promise can shadow its own then/catch with throwing getters.
-    // Attach the observer via the intrinsic and assimilate other thenables once.
-    const promise = isPromise(value) ? value : Promise.resolve(value);
-    Promise.prototype.then.call(promise, undefined, () => undefined);
-  } catch {
-    // A hostile thenable cannot escape either.
+const discard = (): undefined => undefined;
+
+function observePromise(promise: Promise<unknown>): void {
+  // Native promises can shadow their own then/catch properties.
+  Promise.prototype.then.call(promise, discard, discard);
+}
+
+/** Observe rejections without waiting. Unreadable then properties fail closed. */
+function observeAsyncValue(value: unknown): boolean {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return false;
   }
+  try {
+    if (isPromise(value)) {
+      observePromise(value);
+      return true;
+    }
+    const then = (value as { then?: unknown }).then;
+    if (typeof then !== 'function') {
+      return false;
+    }
+    // Assimilate the captured method asynchronously, preserving its receiver.
+    // A nonstandard async then method can also reject its own return promise,
+    // which the ordinary resolution procedure would ignore.
+    const captured = {
+      then(resolve: (result: unknown) => void, reject: (reason: unknown) => void): void {
+        const returned: unknown = Reflect.apply(then, value, [resolve, reject]);
+        if (isPromise(returned)) observePromise(returned);
+      },
+    };
+    observePromise(Promise.resolve(captured));
+  } catch {
+    // An unreadable return value cannot certify synchronous completion.
+  }
+  return true;
 }
 
 /** Keep metadata-only diagnostics outside the synchronous success/failure protocol. */
@@ -90,12 +116,8 @@ export function safeLog(
     return;
   }
   try {
-    // A void-typed logger can still return a Promise at runtime. Let Promise.resolve
-    // read a thenable's accessor once, without a separate synchronous probe.
-    const value: unknown = logger[level](event, fields);
-    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-      neutralizeAsyncValue(value);
-    }
+    // A void-typed logger can still return a Promise at runtime.
+    observeAsyncValue(logger[level](event, fields));
   } catch {
     // Never report a diagnostic failure through the same logger.
   }
@@ -111,19 +133,9 @@ export type SyncReturnInspection =
  * invalid async returns. Plain synchronous values are returned unchanged.
  */
 export function inspectSyncReturn(value: unknown): SyncReturnInspection {
-  try {
-    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-      const then = (value as { then?: unknown }).then;
-      if (typeof then === 'function') {
-        neutralizeAsyncValue(value);
-        return { kind: 'async', errorCode: 'async_return_rejected' };
-      }
-    }
-  } catch {
-    neutralizeAsyncValue(value);
-    return { kind: 'async', errorCode: 'async_return_rejected' };
-  }
-  return { kind: 'value', value };
+  return observeAsyncValue(value)
+    ? { kind: 'async', errorCode: 'async_return_rejected' }
+    : { kind: 'value', value };
 }
 
 export type ProviderInvalidateInspection =

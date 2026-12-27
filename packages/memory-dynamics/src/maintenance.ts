@@ -893,48 +893,30 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     }
 
     for (const step of steps) {
-      // Renew before each external step; a lost claim must not run further
-      // ownership-dependent work.
-      if (!renew()) {
-        lose();
-        break;
-      }
       let stepResult: D3StepResult;
       try {
-        if (step === 'derived') {
-          const hook = hooks.invalidateDerived;
-          if (typeof hook !== 'function') {
-            throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
-              details: { field: 'hooks.invalidateDerived' },
-            });
-          }
-          const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, [row.personaId]));
-          stepResult =
-            inspected.kind === 'async'
-              ? { step, status: 'failed', errorCode: inspected.errorCode, settled: false }
-              : { step, status: 'ok', errorCode: null, settled: false };
+        // A getter can outlive the lease. Fence the actual invocation after
+        // the single property read, just as for the optional key hook.
+        const name = step === 'derived' ? 'invalidateDerived' : 'checkpoint';
+        const hook = hooks[name];
+        if (!renew()) {
+          lose();
+          break;
+        }
+        if (typeof hook !== 'function') {
+          throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
+            details: { field: `hooks.${name}` },
+          });
+        }
+        const args = step === 'derived' ? [row.personaId] : [];
+        const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, args));
+        if (inspected.kind === 'async') {
+          stepResult = { step, status: 'failed', errorCode: inspected.errorCode, settled: false };
         } else {
-          const hook = hooks.checkpoint;
-          if (typeof hook !== 'function') {
-            throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
-              details: { field: 'hooks.checkpoint' },
-            });
+          if (step === 'checkpoint') {
+            checkpointResult = asCheckpointResult(inspected.value);
           }
-          const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, []));
-          if (inspected.kind === 'async') {
-            stepResult = {
-              step,
-              status: 'failed',
-              errorCode: inspected.errorCode,
-              settled: false,
-            };
-          } else {
-            const checkpointReturn = asCheckpointResult(inspected.value);
-            if (checkpointReturn !== null) {
-              checkpointResult = checkpointReturn;
-            }
-            stepResult = { step, status: 'ok', errorCode: null, settled: false };
-          }
+          stepResult = { step, status: 'ok', errorCode: null, settled: false };
         }
       } catch (error) {
         stepResult = {

@@ -115,6 +115,26 @@ function validateReasonCode(value: unknown): asserts value is string | null | un
   }
 }
 
+function snapshotDerivedIndexes(
+  options: MemoryDynamicsOptions,
+): readonly DerivedIndexInvalidator[] {
+  // An invalidator can mutate its caller's array during post-commit processing.
+  // Capture the registered objects once, keeping their method receivers intact.
+  try {
+    const configured = options.derivedIndexes;
+    if (configured === undefined) return [];
+    if (Array.isArray(configured)) {
+      const indexes: DerivedIndexInvalidator[] = [...configured];
+      if (indexes.every((index) => hasFunctionProperty(index, 'invalidatePersona'))) {
+        return indexes;
+      }
+    }
+  } catch {
+    // Reject unreadable registrations before a forget transaction can start.
+  }
+  invalidArgument('derivedIndexes');
+}
+
 export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDynamicsService {
   if (typeof options !== 'object' || options === null) {
     invalidArgument('options');
@@ -141,21 +161,11 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
   ) {
     invalidArgument('workerId');
   }
-  if (options.derivedIndexes !== undefined) {
-    if (!Array.isArray(options.derivedIndexes)) {
-      invalidArgument('derivedIndexes');
-    }
-    for (const invalidator of options.derivedIndexes) {
-      if (!hasFunctionProperty(invalidator, 'invalidatePersona')) {
-        invalidArgument('derivedIndexes');
-      }
-    }
-  }
 
   const store = options.store;
   const keyProvider = options.keyProvider;
   const clock = options.now ?? Date.now;
-  const derivedIndexes = options.derivedIndexes ?? [];
+  const derivedIndexes = snapshotDerivedIndexes(options);
   const logger = options.logger;
 
   // Runtime workers share the exact B1 claim/lease/fencing protocols. The
