@@ -30,7 +30,12 @@ import {
 } from '@soul-harness/persistence';
 
 import { MemoryDynamicsError } from './errors.js';
-import { classifyErrorCode, hasFunctionProperty, inspectSyncReturn } from './internal-safety.js';
+import {
+  classifyErrorCode,
+  hasFunctionProperty,
+  inspectSyncReturn,
+  safeLog,
+} from './internal-safety.js';
 import {
   createAftercareWorker,
   createKeyLedgerWorker,
@@ -107,22 +112,6 @@ function validateReasonCode(value: unknown): asserts value is string | null | un
   }
   if (typeof value !== 'string' || value.length > MAX_REASON_CODE_LENGTH) {
     invalidArgument('reasonCode');
-  }
-}
-
-function safeLog(
-  logger: MemoryMaintenanceLogger | undefined,
-  level: keyof MemoryMaintenanceLogger,
-  event: string,
-  fields: Record<string, string | number | boolean | null>,
-): void {
-  if (logger === undefined) {
-    return;
-  }
-  try {
-    logger[level](event, fields);
-  } catch {
-    // Diagnostics must never alter the maintenance outcome.
   }
 }
 

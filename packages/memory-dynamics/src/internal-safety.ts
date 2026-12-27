@@ -1,7 +1,7 @@
 /**
  * Internal safety helpers for the synchronous maintenance protocol.
  *
- * Two concerns live here:
+ * Three concerns live here:
  *   1. Error classification: external errors (providers, hooks, invalidators)
  *      are never trusted for log or persistence metadata. Only codes from the
  *      closed internal protocol sets (persistence, memory-graph, memory-dynamics
@@ -12,12 +12,17 @@
  *      Promise/thenable returned by a provider, hook or invalidator must never
  *      be treated as a completed operation; its rejection is observed so it
  *      cannot surface as an unhandledRejection.
+ *   3. Diagnostics: logger failures are observed without waiting for them or
+ *      changing business outcomes.
  */
+
+import { isPromise } from 'node:util/types';
 
 import { MEMORY_GRAPH_ERROR_CODES } from '@soul-harness/memory-graph';
 import { PERSISTENCE_ERROR_CODES } from '@soul-harness/persistence';
 
 import { MEMORY_DYNAMICS_ERROR_CODES } from './errors.js';
+import type { MaintenanceLogFields, MemoryMaintenanceLogger } from './maintenance.js';
 
 /** Fixed, content-free internal codes emitted by maintenance code itself. */
 export const MAINTENANCE_ERROR_CODES = [
@@ -65,11 +70,34 @@ export function classifyErrorCode(error: unknown, fallback = 'internal_error'): 
 
 function neutralizeAsyncValue(value: unknown): void {
   try {
-    // Attach a rejection observer so a rejected Promise/thenable never becomes
-    // an unhandledRejection. The result is intentionally ignored.
-    Promise.resolve(value).catch(() => undefined);
+    // A native Promise can shadow its own then/catch with throwing getters.
+    // Attach the observer via the intrinsic and assimilate other thenables once.
+    const promise = isPromise(value) ? value : Promise.resolve(value);
+    Promise.prototype.then.call(promise, undefined, () => undefined);
   } catch {
     // A hostile thenable cannot escape either.
+  }
+}
+
+/** Keep metadata-only diagnostics outside the synchronous success/failure protocol. */
+export function safeLog(
+  logger: MemoryMaintenanceLogger | undefined,
+  level: keyof MemoryMaintenanceLogger,
+  event: string,
+  fields: MaintenanceLogFields,
+): void {
+  if (logger === undefined) {
+    return;
+  }
+  try {
+    // A void-typed logger can still return a Promise at runtime. Let Promise.resolve
+    // read a thenable's accessor once, without a separate synchronous probe.
+    const value: unknown = logger[level](event, fields);
+    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+      neutralizeAsyncValue(value);
+    }
+  } catch {
+    // Never report a diagnostic failure through the same logger.
   }
 }
 

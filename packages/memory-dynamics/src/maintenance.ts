@@ -36,6 +36,7 @@ import {
   classifyErrorCode,
   inspectProviderInvalidateResult,
   inspectSyncReturn,
+  safeLog,
 } from './internal-safety.js';
 
 export interface MaintenanceLogFields {
@@ -106,22 +107,6 @@ export interface ExactKeyDestructionReport {
   /** Complete failure set with stable internal error codes. */
   readonly failures: readonly ExactKeyDestructionFailure[];
   readonly succeeded: boolean;
-}
-
-function safeLog(
-  logger: MemoryMaintenanceLogger | undefined,
-  level: keyof MemoryMaintenanceLogger,
-  event: string,
-  fields: MaintenanceLogFields,
-): void {
-  if (logger === undefined) {
-    return;
-  }
-  try {
-    logger[level](event, fields);
-  } catch {
-    // Diagnostics must never alter the maintenance outcome.
-  }
 }
 
 function readNow(clock: () => number): number {
@@ -603,7 +588,7 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
 }
 
 export interface AftercareHooks {
-  /** D3 step 1: key invalidation (caller supplies key-provider domain invalidation). */
+  /** Optional D3 key hook. Production key destruction uses the exact-pointer ledger worker. */
   readonly invalidateKeys?: (personaId: string) => void;
   /** D3 step 2: persistent derived index invalidation. */
   readonly invalidateDerived?: (personaId: string) => void;
@@ -842,14 +827,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     // responsible for the key step — it is explicitly recorded as
     // `not_responsible`, never as success. Failure recovery for keys is owned
     // by the key ledger state machine.
-    let keyResult: D3StepResult;
-    if (hooks.invalidateKeys === undefined) {
-      keyResult = { step: 'key', status: 'not_responsible', errorCode: null, settled: false };
-      safeLog(logger, 'warn', 'memory_aftercare_key_step_not_responsible', {
-        personaId: row.personaId,
-        eraseEpoch: row.eraseEpoch,
-      });
-    } else if (!renew()) {
+    const abandonKeyClaim = (errorCode: string | null = null): ProcessedOutcome => {
       lose();
       return {
         outcome: 'lost_fencing',
@@ -857,43 +835,47 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
         steps: results,
         checkpointResult,
         checkpointSettled,
-        failures: [],
+        failures: errorCode === null ? [] : [{ step: 'key', errorCode }],
       };
-    } else {
-      try {
-        const hook = hooks.invalidateKeys;
+    };
+    let keyResult: D3StepResult;
+    try {
+      // A getter can throw or transfer ownership. Read it once, then fence
+      // the call without treating a failed read as an omitted hook.
+      const hook = hooks.invalidateKeys;
+      if (hook === undefined) {
+        keyResult = { step: 'key', status: 'not_responsible', errorCode: null, settled: false };
+        safeLog(logger, 'warn', 'memory_aftercare_key_step_not_responsible', {
+          personaId: row.personaId,
+          eraseEpoch: row.eraseEpoch,
+        });
+      } else {
+        if (!renew()) {
+          return abandonKeyClaim();
+        }
         if (typeof hook !== 'function') {
           throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
             details: { field: 'hooks.invalidateKeys' },
           });
         }
-        const inspected = inspectSyncReturn(hook(row.personaId));
+        const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, [row.personaId]));
         keyResult =
           inspected.kind === 'async'
             ? { step: 'key', status: 'failed', errorCode: inspected.errorCode, settled: false }
             : { step: 'key', status: 'ok', errorCode: null, settled: false };
-      } catch (error) {
-        keyResult = {
-          step: 'key',
-          status: 'failed',
-          errorCode: classifyErrorCode(error, 'key_invalidate_failed'),
-          settled: false,
-        };
       }
-      if (!renew()) {
-        results.push(keyResult);
-        lose();
-        return {
-          outcome: 'lost_fencing',
-          stepsCleared,
-          steps: results,
-          checkpointResult,
-          checkpointSettled,
-          failures: [],
-        };
-      }
+    } catch (error) {
+      keyResult = {
+        step: 'key',
+        status: 'failed',
+        errorCode: classifyErrorCode(error, 'key_invalidate_failed'),
+        settled: false,
+      };
     }
     results.push(keyResult);
+    if (keyResult.status !== 'not_responsible' && !renew()) {
+      return abandonKeyClaim(keyResult.errorCode);
+    }
 
     const keyFailed = keyResult.status === 'failed';
     // Evaluate durable key recovery evidence before any persisted step is
@@ -926,7 +908,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
               details: { field: 'hooks.invalidateDerived' },
             });
           }
-          const inspected = inspectSyncReturn(hook(row.personaId));
+          const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, [row.personaId]));
           stepResult =
             inspected.kind === 'async'
               ? { step, status: 'failed', errorCode: inspected.errorCode, settled: false }
@@ -938,7 +920,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
               details: { field: 'hooks.checkpoint' },
             });
           }
-          const inspected = inspectSyncReturn(hook());
+          const inspected = inspectSyncReturn(Reflect.apply(hook, hooks, []));
           if (inspected.kind === 'async') {
             stepResult = {
               step,
