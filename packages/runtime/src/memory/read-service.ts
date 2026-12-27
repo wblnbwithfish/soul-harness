@@ -381,18 +381,22 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
       params: { ...options.activationDefaults, maxActiveNodes: limit },
     });
 
-    const recheck = repos.personas.getById(personaId);
-    if (recheck === null) throw new MemoryReadError('untrusted_source');
-    if (recheck.epoch !== persona.epoch) {
-      return emptyAttempt(
-        personaId,
-        recheck.version,
-        recheck.epoch,
-        seeds.length,
-        snapshot.truncatedGraph,
-      );
-    }
-    if (recheck.version !== persona.version) return 'retry';
+    const checkSnapshot = (): AttemptResult | 'retry' | null => {
+      const latest = repos.personas.getById(personaId);
+      if (latest === null) throw new MemoryReadError('untrusted_source');
+      if (latest.epoch !== baseEpoch) {
+        return emptyAttempt(
+          personaId,
+          latest.version,
+          latest.epoch,
+          seeds.length,
+          snapshot.truncatedGraph,
+        );
+      }
+      return latest.version === baseVersion ? null : 'retry';
+    };
+    const beforeDecrypt = checkSnapshot();
+    if (beforeDecrypt !== null) return beforeDecrypt;
 
     const activeNodes: ActiveMemoryNode[] = [];
     for (const node of activation.nodes) {
@@ -465,6 +469,12 @@ export function createMemoryReadService(options: MemoryReadServiceOptions): Memo
       }
       if (fragmentBudgetHit) break;
     }
+
+    // Another connection can commit a forget between fetching a fragment and
+    // resolving its still-live key. Fence the entire result after disposal,
+    // including graph metadata, empty fragments and byte-budget truncation.
+    const afterDecrypt = checkSnapshot();
+    if (afterDecrypt !== null) return afterDecrypt;
 
     const truncated =
       snapshot.truncatedGraph ||
