@@ -57,6 +57,10 @@ import { DaemonError } from './errors.js';
 
 export const LOCK_FILE_NAME = 'soul.lock';
 
+// Exclusive creation publishes the name before the writer can publish its PID.
+// Only a competing starter waits, and only for a zero-byte file.
+const PUBLICATION_BACKOFF_MS = [1, 4, 16] as const;
+
 export interface LockHolder {
   readonly pid: number;
   /** Unique per daemon boot; used to prove ownership on release. */
@@ -156,10 +160,23 @@ function parseLock(raw: string, lockPath: string): LockHolder {
 }
 
 /** Reads the lock file, or returns null when it does not exist. */
-function readLockFile(lockPath: string): LockSnapshot | null {
+function readLockFile(
+  lockPath: string,
+  emptyBackoffMs: readonly number[] = [],
+): LockSnapshot | null {
   let raw: string;
   try {
     raw = readFileSync(lockPath, 'utf8');
+    if (raw === '' && emptyBackoffMs.length > 0) {
+      // Acquisition is synchronous, before the daemon opens the database.
+      // A crashed writer leaves an unreadable lock, never a takeover opportunity.
+      const sleeper = new Int32Array(new SharedArrayBuffer(4));
+      for (const delay of emptyBackoffMs) {
+        Atomics.wait(sleeper, 0, 0, delay);
+        raw = readFileSync(lockPath, 'utf8');
+        if (raw !== '') break;
+      }
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return null;
@@ -288,7 +305,7 @@ export function acquireInstanceLock(
       return makeLock(lockPath, holder, fd);
     }
 
-    const snapshot = readLockFile(lockPath);
+    const snapshot = readLockFile(lockPath, PUBLICATION_BACKOFF_MS);
     if (snapshot === null) {
       continue; // The file vanished between create and read: retry the create.
     }
@@ -316,7 +333,7 @@ export function acquireInstanceLock(
     }
 
     try {
-      const current = readLockFile(lockPath);
+      const current = readLockFile(lockPath, PUBLICATION_BACKOFF_MS);
 
       if (current === null) {
         continue; // The stale lock disappeared; retry the exclusive create.
