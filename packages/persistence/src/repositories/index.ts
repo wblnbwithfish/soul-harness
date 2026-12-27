@@ -188,6 +188,7 @@ export type {
   AcquireOrphanReclaimInput,
   ActivateStagedKeyInput,
   ClaimKeyWorkInput,
+  ClaimDestroyInput,
   FailKeyWorkInput,
   FencedKeyWriteInput,
   KeyDestructionOrigin,

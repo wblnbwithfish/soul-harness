@@ -207,6 +207,7 @@ export type {
   ActivateStagedKeyInput,
   MarkPendingDestroyInput,
   ClaimKeyWorkInput,
+  ClaimDestroyInput,
   AcquireOrphanReclaimInput,
   FencedKeyWriteInput,
   FailKeyWorkInput,

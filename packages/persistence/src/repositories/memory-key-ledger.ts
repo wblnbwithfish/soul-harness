@@ -110,11 +110,16 @@ export interface MarkPendingDestroyInput {
 export interface ClaimKeyWorkInput {
   readonly workerId: string;
   readonly leaseMs?: number;
-  /**
-   * Optional exact target filter for content-key destruction. `personaId` and
-   * `keyPointer` must be supplied together; when omitted the global pending
-   * queue is claimed as before. The claim predicate and CAS are identical.
-   */
+}
+
+/**
+ * Content-key destruction claim input. The optional exact target filter is
+ * only supported on the content-key `claimDestroy` path; orphan reclaim uses
+ * `ClaimKeyWorkInput` and does not accept target filters. `personaId` and
+ * `keyPointer` must be supplied together; when omitted the global pending
+ * queue is claimed as before. The claim predicate and CAS are identical.
+ */
+export interface ClaimDestroyInput extends ClaimKeyWorkInput {
   readonly personaId?: PersonaId;
   readonly keyPointer?: string;
 }
@@ -618,7 +623,7 @@ export function createMemoryKeyLedgerRepository(
      * row or one `destroying` row whose lease expired; the claim increments
      * claim_generation so any older worker immediately loses write rights.
      */
-    claimDestroy(input: ClaimKeyWorkInput): MemoryKeyLedgerRow | null {
+    claimDestroy(input: ClaimDestroyInput): MemoryKeyLedgerRow | null {
       assertNonEmptyToken(input.workerId, 'workerId');
       assertLeaseMs(input.leaseMs);
       const hasPersona = input.personaId !== undefined;

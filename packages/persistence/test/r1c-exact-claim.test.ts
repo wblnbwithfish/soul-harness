@@ -22,6 +22,7 @@ import {
   type MemoryKeyLedgerRepository,
   type Store,
 } from '../src/index.js';
+import type { ClaimDestroyInput } from '../src/index.js';
 import { dbPathIn, makeTempDir, removeTempDir } from './helpers/temp.js';
 
 const PERSONA_A = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as PersonaId;
@@ -286,6 +287,61 @@ describe('R1-C exact claim primitives', () => {
         eraseEpoch: 99,
       }),
     ).toBeNull();
+  });
+
+  it('N-02: only claimDestroy advertises exact target filters; orphan reclaim input stays global', () => {
+    const fx = fixture();
+    // Type-level contract: exact target filters are rejected by claimReclaiming.
+    const reclaimInput: Parameters<MemoryKeyLedgerRepository['claimReclaiming']>[0] = {
+      workerId: 'w-reclaim',
+      leaseMs: 1000,
+      // @ts-expect-error orphan reclaim does not support exact target filters
+      personaId: PERSONA_A,
+    };
+    expect(reclaimInput.workerId).toBe('w-reclaim');
+    const destroyInput: ClaimDestroyInput = {
+      workerId: 'w-destroy',
+      leaseMs: 1000,
+      personaId: PERSONA_A,
+      keyPointer: KEY_A,
+    };
+    expect(destroyInput.personaId).toBe(PERSONA_A);
+    expect(destroyInput.keyPointer).toBe(KEY_A);
+
+    // Runtime B1 orphan reclaim eligibility is unchanged: abandoned rows are
+    // reclaimed through acquireOrphanReclaim and expired reclaiming leases are
+    // taken over by the global claimReclaiming path.
+    fx.ledger.stage({
+      personaId: PERSONA_A,
+      keyPointer: KEY_A,
+      reservationOwner: 'owner',
+    });
+    fx.ledger.abandon({
+      personaId: PERSONA_A,
+      keyPointer: KEY_A,
+      reservationOwner: 'owner',
+    });
+    const claimed = fx.ledger.acquireOrphanReclaim({
+      personaId: PERSONA_A,
+      keyPointer: KEY_A,
+      workerId: 'w-orphan-1',
+      leaseMs: 1000,
+    });
+    expect(claimed).toMatchObject({
+      state: 'reclaiming',
+      destructionOrigin: 'orphan',
+      claimedBy: 'w-orphan-1',
+      claimGeneration: 1,
+    });
+    expect(fx.ledger.claimReclaiming({ workerId: 'w-orphan-2', leaseMs: 1000 })).toBeNull();
+    fx.clock.value = CLOCK + 1001;
+    expect(fx.ledger.claimReclaiming({ workerId: 'w-orphan-2', leaseMs: 1000 })).toMatchObject({
+      personaId: PERSONA_A,
+      keyPointer: KEY_A,
+      state: 'reclaiming',
+      claimedBy: 'w-orphan-2',
+      claimGeneration: 2,
+    });
   });
 
   it('claimExact rejects invalid input and never claims a row with an unrelated pointer', () => {
