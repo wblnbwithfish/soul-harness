@@ -184,7 +184,7 @@ describe('R1-C.2 — exact key destruction (K matrix)', () => {
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_A2)).toMatchObject({
       state: 'pending_destroy',
       attemptCount: 1,
-      lastErrorCode: 'provider_unavailable',
+      lastErrorCode: 'key_invalidate_failed',
     });
     expect(keyResolves(fx, PERSONA_A, KEY_A1)).toBe(false);
     expect(keyResolves(fx, PERSONA_A, KEY_A3)).toBe(false);
@@ -228,18 +228,18 @@ describe('R1-C.2 — exact key destruction (K matrix)', () => {
       succeeded: false,
     });
     expect(report.failures).toStrictEqual([
-      { keyPointer: KEY_A1, errorCode: 'provider_down' },
-      { keyPointer: KEY_A3, errorCode: 'provider_down' },
+      { keyPointer: KEY_A1, errorCode: 'key_invalidate_failed' },
+      { keyPointer: KEY_A3, errorCode: 'key_invalidate_failed' },
     ]);
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_A1)).toMatchObject({
       state: 'pending_destroy',
       attemptCount: 1,
-      lastErrorCode: 'provider_down',
+      lastErrorCode: 'key_invalidate_failed',
     });
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_A3)).toMatchObject({
       state: 'pending_destroy',
       attemptCount: 1,
-      lastErrorCode: 'provider_down',
+      lastErrorCode: 'key_invalidate_failed',
     });
     expect(fx.ledger.getByPointer(PERSONA_A, KEY_A2)?.state).toBe('destroyed');
   });

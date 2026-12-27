@@ -32,6 +32,11 @@ import {
 } from '@soul-harness/persistence';
 
 import { MemoryDynamicsError } from './errors.js';
+import {
+  classifyErrorCode,
+  inspectProviderInvalidateResult,
+  inspectSyncReturn,
+} from './internal-safety.js';
 
 export interface MaintenanceLogFields {
   readonly [key: string]: string | number | boolean | null;
@@ -129,18 +134,6 @@ function readNow(clock: () => number): number {
   return value;
 }
 
-function errorCodeOf(error: unknown): string {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    typeof (error as { code?: unknown }).code === 'string' &&
-    /^[a-z][a-z0-9_]{1,63}$/u.test((error as { code: string }).code)
-  ) {
-    return (error as { code: string }).code;
-  }
-  return 'invalidate_failed';
-}
-
 export interface KeyLedgerWorker {
   runOnce(): KeyLedgerWorkerReport;
   /** Exact post-commit destruction of one persona's retired content keys. */
@@ -166,44 +159,71 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
   const keyProvider = options.keyProvider;
   const logger = options.logger;
 
-  function destroyClaimed(
+  function failClaimed(
     personaId: string,
     keyPointer: string,
     claimGeneration: number,
     origin: 'orphan' | 'content',
-  ): 'destroyed' | 'failed' | 'lost_fencing' {
+    errorCode: string,
+  ): void {
+    let failed: boolean;
     try {
-      // I-K3: invalidate is idempotent; `false` (already absent) is success.
-      keyProvider.invalidate({
-        personaId: personaId as never,
-        domain: 'subjective',
-        keyPointer: keyPointer as never,
-      });
-    } catch (error) {
-      const code = errorCodeOf(error);
-      const failed =
+      failed =
         origin === 'orphan'
           ? ledger.failReclaiming({
               personaId: personaId as never,
               keyPointer,
               claimGeneration,
               workerId,
-              errorCode: code,
+              errorCode,
             })
           : ledger.failDestroying({
               personaId: personaId as never,
               keyPointer,
               claimGeneration,
               workerId,
-              errorCode: code,
+              errorCode,
             });
-      safeLog(logger, 'error', 'memory_key_destroy_failed', {
+    } catch {
+      failed = false;
+    }
+    safeLog(logger, 'error', 'memory_key_destroy_failed', {
+      personaId,
+      claimGeneration,
+      origin,
+      errorCode,
+      fencedWriteAccepted: failed,
+    });
+  }
+
+  function destroyClaimed(
+    personaId: string,
+    keyPointer: string,
+    claimGeneration: number,
+    origin: 'orphan' | 'content',
+  ): 'destroyed' | 'failed' | 'lost_fencing' {
+    let raw: unknown;
+    try {
+      // I-K3: invalidate is idempotent; `false` (already absent) is success.
+      raw = keyProvider.invalidate({
+        personaId: personaId as never,
+        domain: 'subjective',
+        keyPointer: keyPointer as never,
+      });
+    } catch (error) {
+      failClaimed(
         personaId,
+        keyPointer,
         claimGeneration,
         origin,
-        errorCode: code,
-        fencedWriteAccepted: failed,
-      });
+        classifyErrorCode(error, 'key_invalidate_failed'),
+      );
+      return 'failed';
+    }
+    const inspected = inspectProviderInvalidateResult(raw);
+    if (!inspected.ok) {
+      // Non-boolean or async provider returns never count as destruction.
+      failClaimed(personaId, keyPointer, claimGeneration, origin, inspected.errorCode);
       return 'failed';
     }
     const completed =
@@ -292,7 +312,7 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
     try {
       row = ledger.getByPointer(personaId as never, keyPointer);
     } catch (error) {
-      return { status: 'failed', invalidated: false, errorCode: errorCodeOf(error) };
+      return { status: 'failed', invalidated: false, errorCode: classifyErrorCode(error) };
     }
     if (row === null) {
       return { status: 'failed', invalidated: false, errorCode: 'key_ledger_row_missing' };
@@ -312,7 +332,7 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
         keyPointer,
       });
     } catch (error) {
-      return { status: 'failed', invalidated: false, errorCode: errorCodeOf(error) };
+      return { status: 'failed', invalidated: false, errorCode: classifyErrorCode(error) };
     }
     if (claimed === null) {
       // Another worker may have completed this exact row; verify before
@@ -322,17 +342,17 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
       }
       return { status: 'failed', invalidated: false, errorCode: 'key_claim_unavailable' };
     }
-    let removed: boolean;
+    let raw: unknown;
     try {
       // I-K3: exact-pointer invalidate is idempotent; `false` (already absent)
       // is still a successful destruction.
-      removed = keyProvider.invalidate({
+      raw = keyProvider.invalidate({
         personaId: personaId as never,
         domain: 'subjective',
         keyPointer: keyPointer as never,
       });
     } catch (error) {
-      const code = errorCodeOf(error);
+      const code = classifyErrorCode(error, 'key_invalidate_failed');
       let fenced: boolean;
       try {
         fenced = ledger.failDestroying({
@@ -354,6 +374,32 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
       });
       return { status: 'failed', invalidated: false, errorCode: code };
     }
+    const inspected = inspectProviderInvalidateResult(raw);
+    if (!inspected.ok) {
+      // Non-boolean or async provider returns never count as destruction; the
+      // ledger stays recoverable through the existing failure settlement.
+      let fenced: boolean;
+      try {
+        fenced = ledger.failDestroying({
+          personaId: personaId as never,
+          keyPointer,
+          claimGeneration: claimed.claimGeneration,
+          workerId,
+          errorCode: inspected.errorCode,
+        });
+      } catch {
+        fenced = false;
+      }
+      safeLog(logger, 'error', 'memory_key_destroy_failed', {
+        personaId,
+        claimGeneration: claimed.claimGeneration,
+        origin: 'content',
+        errorCode: inspected.errorCode,
+        fencedWriteAccepted: fenced,
+      });
+      return { status: 'failed', invalidated: false, errorCode: inspected.errorCode };
+    }
+    const removed = inspected.removed;
     let completed: boolean;
     try {
       completed = ledger.completeDestroying({
@@ -367,7 +413,7 @@ export function createKeyLedgerWorker(options: KeyLedgerWorkerOptions): KeyLedge
         personaId,
         claimGeneration: claimed.claimGeneration,
         origin: 'content',
-        errorCode: errorCodeOf(error),
+        errorCode: classifyErrorCode(error, 'aftercare_settlement_failed'),
       });
       if (ledgerStateOf(personaId, keyPointer) === 'destroyed') {
         return { status: 'destroyed', invalidated: removed };
@@ -586,6 +632,11 @@ export interface AftercareWorkerReport {
   readonly completed: number;
   readonly failed: number;
   readonly lostFencing: number;
+  /**
+   * Claimed tasks in this run that were not completed but had at least one
+   * persisted step durably cleared (`stepsCleared > 0`). Subset of
+   * `failed + lostFencing`; never overlaps `completed`.
+   */
   readonly partiallyCleared: number;
 }
 
@@ -608,6 +659,8 @@ export interface AftercareStepOutcome {
   readonly step: 'key' | AftercareStep;
   readonly status: 'ok' | 'failed' | 'not_responsible' | 'not_pending';
   readonly errorCode: string | null;
+  /** True only when an externally successful persisted step was durably cleared/deleted. */
+  readonly settled: boolean;
 }
 
 export interface AftercareFailure {
@@ -641,14 +694,20 @@ function parseSteps(steps: AftercareStepsPending): readonly AftercareStep[] {
 }
 
 function asCheckpointResult(value: unknown): WalCheckpointResult | null {
-  if (typeof value !== 'object' || value === null) {
+  try {
+    if (typeof value !== 'object' || value === null) {
+      return null;
+    }
+    const candidate = value as { logFrames?: unknown; checkpointedFrames?: unknown };
+    const logFrames = candidate.logFrames;
+    const checkpointedFrames = candidate.checkpointedFrames;
+    if (typeof logFrames !== 'number' || typeof checkpointedFrames !== 'number') {
+      return null;
+    }
+    return { logFrames, checkpointedFrames };
+  } catch {
     return null;
   }
-  const candidate = value as { logFrames?: unknown; checkpointedFrames?: unknown };
-  if (typeof candidate.logFrames !== 'number' || typeof candidate.checkpointedFrames !== 'number') {
-    return null;
-  }
-  return { logFrames: candidate.logFrames, checkpointedFrames: candidate.checkpointedFrames };
 }
 
 export function createAftercareWorker(options: AftercareWorkerOptions): AftercareWorker {
@@ -677,6 +736,8 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     readonly step: D3StepName;
     readonly status: 'ok' | 'failed' | 'not_responsible' | 'not_pending';
     readonly errorCode: string | null;
+    /** Durable settlement state, tracked independently from external execution. */
+    settled: boolean;
   }
 
   function hasRecoverableKeyLedgerRows(personaId: string): boolean {
@@ -735,12 +796,16 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
   function processClaimed(row: AftercareRow): ProcessedOutcome {
     const steps = parseSteps(row.stepsPending);
     const results: D3StepResult[] = [];
+    // Durable settlement state is tracked independently from external execution:
+    // a step can be `ok` externally yet remain unsettled if clearStep/complete
+    // fails, and must stay in `steps_pending` for recovery.
+    const settledSteps = new Set<AftercareStep>();
+    const failedSteps = new Set<AftercareStep>();
+    const settlementFailures: AftercareFailure[] = [];
     let stepsCleared = 0;
     let checkpointResult: WalCheckpointResult | null = null;
     let checkpointSettled = false;
     let lostFencing = false;
-    let settlementErrorCode: string | null = null;
-    let settlementStep: D3StepName | null = null;
     let rowDeleted = false;
 
     const lose = (): void => {
@@ -779,7 +844,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     // by the key ledger state machine.
     let keyResult: D3StepResult;
     if (hooks.invalidateKeys === undefined) {
-      keyResult = { step: 'key', status: 'not_responsible', errorCode: null };
+      keyResult = { step: 'key', status: 'not_responsible', errorCode: null, settled: false };
       safeLog(logger, 'warn', 'memory_aftercare_key_step_not_responsible', {
         personaId: row.personaId,
         eraseEpoch: row.eraseEpoch,
@@ -796,10 +861,24 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       };
     } else {
       try {
-        hooks.invalidateKeys(row.personaId);
-        keyResult = { step: 'key', status: 'ok', errorCode: null };
+        const hook = hooks.invalidateKeys;
+        if (typeof hook !== 'function') {
+          throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
+            details: { field: 'hooks.invalidateKeys' },
+          });
+        }
+        const inspected = inspectSyncReturn(hook(row.personaId));
+        keyResult =
+          inspected.kind === 'async'
+            ? { step: 'key', status: 'failed', errorCode: inspected.errorCode, settled: false }
+            : { step: 'key', status: 'ok', errorCode: null, settled: false };
       } catch (error) {
-        keyResult = { step: 'key', status: 'failed', errorCode: errorCodeOf(error) };
+        keyResult = {
+          step: 'key',
+          status: 'failed',
+          errorCode: classifyErrorCode(error, 'key_invalidate_failed'),
+          settled: false,
+        };
       }
       if (!renew()) {
         results.push(keyResult);
@@ -831,9 +910,6 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       });
     }
 
-    const completedSteps: AftercareStep[] = [];
-    const failedSteps = new Set<AftercareStep>();
-
     for (const step of steps) {
       // Renew before each external step; a lost claim must not run further
       // ownership-dependent work.
@@ -844,26 +920,50 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       let stepResult: D3StepResult;
       try {
         if (step === 'derived') {
-          if (hooks.invalidateDerived === undefined) {
+          const hook = hooks.invalidateDerived;
+          if (typeof hook !== 'function') {
             throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
               details: { field: 'hooks.invalidateDerived' },
             });
           }
-          hooks.invalidateDerived(row.personaId);
+          const inspected = inspectSyncReturn(hook(row.personaId));
+          stepResult =
+            inspected.kind === 'async'
+              ? { step, status: 'failed', errorCode: inspected.errorCode, settled: false }
+              : { step, status: 'ok', errorCode: null, settled: false };
         } else {
-          if (hooks.checkpoint === undefined) {
+          const hook = hooks.checkpoint;
+          if (typeof hook !== 'function') {
             throw new MemoryDynamicsError('memory_dynamics_invalid_argument', undefined, {
               details: { field: 'hooks.checkpoint' },
             });
           }
-          const checkpointReturn = asCheckpointResult(hooks.checkpoint());
-          if (checkpointReturn !== null) {
-            checkpointResult = checkpointReturn;
+          const inspected = inspectSyncReturn(hook());
+          if (inspected.kind === 'async') {
+            stepResult = {
+              step,
+              status: 'failed',
+              errorCode: inspected.errorCode,
+              settled: false,
+            };
+          } else {
+            const checkpointReturn = asCheckpointResult(inspected.value);
+            if (checkpointReturn !== null) {
+              checkpointResult = checkpointReturn;
+            }
+            stepResult = { step, status: 'ok', errorCode: null, settled: false };
           }
         }
-        stepResult = { step, status: 'ok', errorCode: null };
       } catch (error) {
-        stepResult = { step, status: 'failed', errorCode: errorCodeOf(error) };
+        stepResult = {
+          step,
+          status: 'failed',
+          errorCode: classifyErrorCode(
+            error,
+            step === 'derived' ? 'derived_invalidation_failed' : 'checkpoint_failed',
+          ),
+          settled: false,
+        };
       }
       results.push(stepResult);
 
@@ -879,18 +979,21 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
         continue;
       }
 
-      completedSteps.push(step);
-      const remainingFromOriginal = steps.filter(
-        (s) => failedSteps.has(s) || !completedSteps.includes(s),
+      // Remaining persisted bits if this step is durably removed. Steps whose
+      // external call succeeded but whose settlement failed remain pending.
+      const remainingIfSettled = steps.filter(
+        (candidate) =>
+          failedSteps.has(candidate) || (candidate !== step && !settledSteps.has(candidate)),
       );
-      if (remainingFromOriginal.length === 0 && failedSteps.size === 0) {
-        if (keyFailed && !keyRecoveryInLedger) {
-          // Do not delete the last recovery clue while key failure has no
-          // durable ledger backing: retain this step bit and fail-release below.
-          continue;
-        }
-        // Last step: direct fenced DELETE in the same transaction.
-        try {
+      const isLastSettlement = remainingIfSettled.length === 0 && failedSteps.size === 0;
+      if (isLastSettlement && keyFailed && !keyRecoveryInLedger) {
+        // Do not delete the last recovery clue while key failure has no
+        // durable ledger backing: retain this step bit and fail-release below.
+        continue;
+      }
+      try {
+        if (isLastSettlement) {
+          // Last settlement: direct fenced DELETE in the same transaction.
           const deleted = aftercare.complete({
             personaId: row.personaId,
             eraseEpoch: row.eraseEpoch,
@@ -902,58 +1005,53 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
             break;
           }
           rowDeleted = true;
-          stepsCleared += 1;
-          if (step === 'checkpoint') {
-            checkpointSettled = true;
-          }
-        } catch (error) {
-          settlementErrorCode = errorCodeOf(error);
-          settlementStep = step;
-          safeLog(logger, 'error', 'memory_aftercare_settlement_failed', {
-            personaId: row.personaId,
-            eraseEpoch: row.eraseEpoch,
-            claimGeneration: row.claimGeneration,
-            errorCode: settlementErrorCode,
-          });
-          break;
-        }
-      } else {
-        try {
+        } else {
           const cleared = aftercare.clearStep({
             personaId: row.personaId,
             eraseEpoch: row.eraseEpoch,
             claimGeneration: row.claimGeneration,
             workerId,
-            remainingSteps: remainingFromOriginal.join(',') as AftercareStepsPending,
+            remainingSteps: remainingIfSettled.join(',') as AftercareStepsPending,
           });
           if (!cleared) {
             lose();
             break;
           }
-          stepsCleared += 1;
-          if (step === 'checkpoint') {
-            checkpointSettled = true;
-          }
-        } catch (error) {
-          settlementErrorCode = errorCodeOf(error);
-          settlementStep = step;
-          safeLog(logger, 'error', 'memory_aftercare_settlement_failed', {
-            personaId: row.personaId,
-            eraseEpoch: row.eraseEpoch,
-            claimGeneration: row.claimGeneration,
-            errorCode: settlementErrorCode,
-          });
+        }
+        settledSteps.add(step);
+        stepResult.settled = true;
+        stepsCleared += 1;
+        if (step === 'checkpoint') {
+          checkpointSettled = true;
+        }
+      } catch (error) {
+        const code = classifyErrorCode(error, 'aftercare_settlement_failed');
+        settlementFailures.push({ step, errorCode: code });
+        safeLog(logger, 'error', 'memory_aftercare_settlement_failed', {
+          personaId: row.personaId,
+          eraseEpoch: row.eraseEpoch,
+          claimGeneration: row.claimGeneration,
+          errorCode: code,
+        });
+        // Distinguish a single failed settlement transaction from lost
+        // ownership/store failure: confirm ownership with the fenced renew CAS.
+        // If ownership cannot be confirmed, stop all ownership-dependent work.
+        // If it is still held, keep this step pending and continue the D3 order.
+        if (!renew()) {
+          lose();
           break;
         }
       }
     }
 
-    const failures = results.filter((result) => result.status === 'failed');
-    const failureList: AftercareFailure[] = failures.map((result) => ({
-      step: result.step,
-      errorCode: result.errorCode ?? 'unknown_error',
-    }));
-    const failedStepsSummary = failureList
+    const externalFailures: AftercareFailure[] = results
+      .filter((result) => result.status === 'failed')
+      .map((result) => ({
+        step: result.step,
+        errorCode: result.errorCode ?? 'internal_error',
+      }));
+    const completeFailures: AftercareFailure[] = [...externalFailures, ...settlementFailures];
+    const failedStepsSummary = completeFailures
       .map((result) => `${result.step}:${result.errorCode}`)
       .join(',');
     const byStep = (name: D3StepName): D3StepResult =>
@@ -961,6 +1059,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
         step: name,
         status: 'not_pending',
         errorCode: null,
+        settled: false,
       };
     safeLog(logger, 'info', 'memory_aftercare_steps', {
       personaId: row.personaId,
@@ -972,7 +1071,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       derivedErrorCode: byStep('derived').errorCode,
       checkpointStatus: byStep('checkpoint').status,
       checkpointErrorCode: byStep('checkpoint').errorCode,
-      failureCount: failures.length,
+      failureCount: completeFailures.length,
       failedSteps: failedStepsSummary,
       keyRecovery: keyFailed
         ? keyRecoveryInLedger
@@ -982,14 +1081,6 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
           ? 'not_responsible'
           : 'not_needed',
     });
-
-    const completeFailures: AftercareFailure[] =
-      settlementErrorCode === null
-        ? failureList
-        : [
-            ...failureList,
-            { step: settlementStep ?? 'checkpoint', errorCode: settlementErrorCode },
-          ];
 
     if (lostFencing) {
       return {
@@ -1002,7 +1093,7 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       };
     }
 
-    if (failures.length === 0 && settlementErrorCode === null) {
+    if (completeFailures.length === 0) {
       return {
         outcome: 'completed',
         stepsCleared,
@@ -1018,10 +1109,10 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     const primaryError =
       keyResult.status === 'failed'
         ? (keyResult.errorCode ?? 'key_invalidate_failed')
-        : (failures.find((result) => result.step === 'derived')?.errorCode ??
-          failures[0]?.errorCode ??
-          settlementErrorCode ??
-          'aftercare_failed');
+        : (externalFailures.find((result) => result.step === 'derived')?.errorCode ??
+          settlementFailures[0]?.errorCode ??
+          externalFailures[0]?.errorCode ??
+          'aftercare_settlement_failed');
 
     if (rowDeleted) {
       // Persisted aftercare steps all succeeded and were deleted; the only
@@ -1039,7 +1130,19 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
     }
 
     const counter = { failed: 0, lostFencing: 0 };
-    failTask(row, primaryError, counter);
+    try {
+      failTask(row, primaryError, counter);
+    } catch (error) {
+      // Store unusable or hostile error value: never report success; the claim
+      // stays recoverable through lease expiry.
+      safeLog(logger, 'error', 'memory_aftercare_settlement_failed', {
+        personaId: row.personaId,
+        eraseEpoch: row.eraseEpoch,
+        claimGeneration: row.claimGeneration,
+        errorCode: classifyErrorCode(error, 'aftercare_settlement_failed'),
+      });
+      counter.failed += 1;
+    }
     return {
       outcome: counter.lostFencing > 0 ? 'lost_fencing' : 'failed',
       stepsCleared,
@@ -1071,15 +1174,21 @@ export function createAftercareWorker(options: AftercareWorkerOptions): Aftercar
       let completed = 0;
       let failed = 0;
       let lostFencing = 0;
-      const partiallyCleared = 0;
+      let partiallyCleared = 0;
       for (let i = 0; i < maxTasks; i += 1) {
         const row = aftercare.claimNext({ workerId, leaseMs });
         if (row === null) break;
         const result = processClaimed(row);
         claimed += 1;
-        if (result.outcome === 'completed') completed += 1;
-        else if (result.outcome === 'failed') failed += 1;
-        else lostFencing += 1;
+        if (result.outcome === 'completed') {
+          completed += 1;
+        } else {
+          if (result.outcome === 'failed') failed += 1;
+          else lostFencing += 1;
+          if (result.stepsCleared > 0) {
+            partiallyCleared += 1;
+          }
+        }
       }
       const currentHealth = health();
       for (const alert of currentHealth.longTermFailures) {

@@ -240,7 +240,7 @@ describe('POST /v1/memory/forget — R1-C.4 HTTP mapping', () => {
     expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA, KEY_1)).toMatchObject({
       state: 'pending_destroy',
       attemptCount: 1,
-      lastErrorCode: 'provider_down',
+      lastErrorCode: 'key_invalidate_failed',
     });
   });
 
@@ -313,6 +313,56 @@ describe('POST /v1/memory/forget — R1-C.4 HTTP mapping', () => {
     });
     expect(JSON.stringify(entry?.fields)).not.toContain(CANARY);
     expect(JSON.stringify(entry?.fields)).not.toContain(KEY_1);
+  });
+
+  it('F-02: canary error codes never leak through HTTP, logs, ledger or aftercare rows', async () => {
+    const fx = await makeHttpFixture({
+      busyTimeoutMs: 50,
+      keyProvider: {
+        invalidate: () => {
+          throw { code: 'private_canary_42' };
+        },
+      },
+      derivedIndexes: [
+        {
+          name: 'canary',
+          invalidatePersona: () => {
+            throw { code: 'private_canary_43' };
+          },
+        },
+      ],
+    });
+    const other = new DatabaseSync(fx.file);
+    other.exec('BEGIN');
+    other.prepare('SELECT count(*) FROM personas').get();
+    try {
+      const response = await postForget(fx, { personaId: PERSONA });
+
+      expect(response.statusCode).toBe(500);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.json()).toStrictEqual({
+        error: { code: 'internal_error', message: 'internal error' },
+      });
+      expect(response.body).not.toContain('private_canary');
+      expect(response.body).not.toContain(CANARY);
+    } finally {
+      other.exec('ROLLBACK');
+      other.close();
+    }
+    expect(JSON.stringify(fx.logs)).not.toContain('private_canary');
+    expect(JSON.stringify(fx.logs)).not.toContain(CANARY);
+    expect(fx.repos.memoryKeyLedger.getByPointer(PERSONA, KEY_1)).toMatchObject({
+      state: 'pending_destroy',
+      attemptCount: 1,
+      lastErrorCode: 'key_invalidate_failed',
+    });
+    const aftercareRow = fx.repos.memoryForgetAftercare.get(PERSONA, 2);
+    expect(aftercareRow).toMatchObject({
+      stepsPending: 'checkpoint',
+      attempts: 1,
+      lastErrorCode: 'wal_checkpoint_busy',
+    });
+    expect(JSON.stringify(aftercareRow)).not.toContain('private_canary');
   });
 
   it('D-10: a ledger inconsistency rolls back the transaction and returns 500 internal_error (not 400)', async () => {

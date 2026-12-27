@@ -336,7 +336,7 @@ describe('SH-013 E7.R1-B1 — key ledger worker', () => {
       claimedBy: null,
       claimedAt: null,
       attemptCount: 1,
-      lastErrorCode: 'provider_failure',
+      lastErrorCode: 'key_invalidate_failed',
       claimGeneration: 1,
     });
     expect(flakyWorker.health().longTermFailures).toEqual([
@@ -345,7 +345,7 @@ describe('SH-013 E7.R1-B1 — key ledger worker', () => {
         keyPointer: KEY_2,
         state: 'pending_destroy',
         attempts: 1,
-        lastErrorCode: 'provider_failure',
+        lastErrorCode: 'key_invalidate_failed',
       }),
     ]);
     expect(fx.logs.some((entry) => entry.event === 'memory_key_destroy_failed')).toBe(true);
@@ -467,7 +467,7 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
     expect(row).toMatchObject({
       stepsPending: 'derived',
       attempts: 1,
-      lastErrorCode: 'derived_failed',
+      lastErrorCode: 'derived_invalidation_failed',
       lastFailedAt: T,
       nextAttemptAt: T + 1000,
       claimedBy: null,
@@ -703,11 +703,12 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
       keyStatus: 'failed',
       keyErrorCode: 'key_invalidate_failed',
       derivedStatus: 'failed',
-      derivedErrorCode: 'derived_failed',
+      derivedErrorCode: 'derived_invalidation_failed',
       checkpointStatus: 'failed',
       checkpointErrorCode: 'checkpoint_failed',
       failureCount: 3,
-      failedSteps: 'key:key_invalidate_failed,derived:derived_failed,checkpoint:checkpoint_failed',
+      failedSteps:
+        'key:key_invalidate_failed,derived:derived_invalidation_failed,checkpoint:checkpoint_failed',
       keyRecovery: 'aftercare_retained',
     });
   });
@@ -747,7 +748,7 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
     expect(fx.aftercare.get(PERSONA_A, 2)).toMatchObject({
       stepsPending: 'derived,checkpoint',
       attempts: 1,
-      lastErrorCode: 'derived_failed',
+      lastErrorCode: 'derived_invalidation_failed',
       claimedBy: null,
     });
     const stepsLog = fx.logs.find((entry) => entry.event === 'memory_aftercare_steps');
@@ -756,7 +757,7 @@ describe('SH-013 E7.R1-B1 — aftercare worker protocol', () => {
       derivedStatus: 'failed',
       checkpointStatus: 'failed',
       failureCount: 2,
-      failedSteps: 'derived:derived_failed,checkpoint:checkpoint_failed',
+      failedSteps: 'derived:derived_invalidation_failed,checkpoint:checkpoint_failed',
       keyRecovery: 'not_needed',
     });
   });

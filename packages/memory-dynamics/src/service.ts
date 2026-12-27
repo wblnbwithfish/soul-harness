@@ -23,7 +23,6 @@ import type { KeyProvider } from '@soul-harness/memory-graph';
 import {
   createMemoryForgetAftercareRepository,
   forgetPersonaRecordsInTx,
-  isPersistenceError,
   walCheckpointTruncate,
   withWrite,
   type Store,
@@ -31,6 +30,7 @@ import {
 } from '@soul-harness/persistence';
 
 import { MemoryDynamicsError } from './errors.js';
+import { classifyErrorCode, hasFunctionProperty, inspectSyncReturn } from './internal-safety.js';
 import {
   createAftercareWorker,
   createKeyLedgerWorker,
@@ -110,18 +110,6 @@ function validateReasonCode(value: unknown): asserts value is string | null | un
   }
 }
 
-function errorCodeOf(error: unknown): string {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    typeof (error as { code?: unknown }).code === 'string' &&
-    /^[a-z][a-z0-9_]{1,63}$/u.test((error as { code: string }).code)
-  ) {
-    return (error as { code: string }).code;
-  }
-  return 'internal_error';
-}
-
 function safeLog(
   logger: MemoryMaintenanceLogger | undefined,
   level: keyof MemoryMaintenanceLogger,
@@ -142,10 +130,7 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
   if (typeof options !== 'object' || options === null) {
     invalidArgument('options');
   }
-  if (typeof options.keyProvider !== 'object' || options.keyProvider === null) {
-    invalidArgument('keyProvider');
-  }
-  if (typeof options.keyProvider.invalidate !== 'function') {
+  if (!hasFunctionProperty(options.keyProvider, 'invalidate')) {
     invalidArgument('keyProvider');
   }
   if (options.now !== undefined && typeof options.now !== 'function') {
@@ -153,11 +138,9 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
   }
   if (
     options.logger !== undefined &&
-    (typeof options.logger !== 'object' ||
-      options.logger === null ||
-      typeof options.logger.info !== 'function' ||
-      typeof options.logger.warn !== 'function' ||
-      typeof options.logger.error !== 'function')
+    (!hasFunctionProperty(options.logger, 'info') ||
+      !hasFunctionProperty(options.logger, 'warn') ||
+      !hasFunctionProperty(options.logger, 'error'))
   ) {
     invalidArgument('logger');
   }
@@ -174,11 +157,7 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
       invalidArgument('derivedIndexes');
     }
     for (const invalidator of options.derivedIndexes) {
-      if (
-        typeof invalidator !== 'object' ||
-        invalidator === null ||
-        typeof invalidator.invalidatePersona !== 'function'
-      ) {
+      if (!hasFunctionProperty(invalidator, 'invalidatePersona')) {
         invalidArgument('derivedIndexes');
       }
     }
@@ -265,7 +244,7 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
           'forget transaction failed',
           {
             cause: error,
-            ...(isPersistenceError(error) ? { details: { causeCode: error.code } } : {}),
+            details: { causeCode: classifyErrorCode(error) },
           },
         );
       }
@@ -292,7 +271,7 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
           incomplete: txResult.retiredKeyPointers.length,
           failures: txResult.retiredKeyPointers.map((keyPointer) => ({
             keyPointer,
-            errorCode: errorCodeOf(error),
+            errorCode: classifyErrorCode(error, 'key_invalidate_failed'),
           })),
           succeeded: false,
         };
@@ -301,19 +280,24 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
 
       // ---- Step 2: derived index invalidation (each invalidator independent) ----
       let derivedOk = 0;
-      const derivedFailures: { readonly name: string; readonly errorCode: string }[] = [];
+      const derivedFailures: { readonly errorCode: string }[] = [];
       let derivedStatus: 'not_applicable' | 'ok' | 'failed';
       if (derivedIndexes.length === 0) {
         derivedStatus = 'not_applicable';
       } else {
         for (const invalidator of derivedIndexes) {
           try {
-            invalidator.invalidatePersona(txResult.personaId);
-            derivedOk += 1;
+            const returned = invalidator.invalidatePersona(txResult.personaId);
+            const inspected = inspectSyncReturn(returned);
+            if (inspected.kind === 'async') {
+              // Async invalidators are never counted as completed.
+              derivedFailures.push({ errorCode: inspected.errorCode });
+            } else {
+              derivedOk += 1;
+            }
           } catch (error) {
             derivedFailures.push({
-              name: invalidator.name ?? 'derived',
-              errorCode: errorCodeOf(error),
+              errorCode: classifyErrorCode(error, 'derived_invalidation_failed'),
             });
           }
         }
@@ -363,7 +347,7 @@ export function createMemoryDynamics(options: MemoryDynamicsOptions): MemoryDyna
           checkpointErrorCode = rowExists ? 'aftercare_claim_unavailable' : 'aftercare_row_missing';
         }
       } catch (error) {
-        checkpointErrorCode = errorCodeOf(error);
+        checkpointErrorCode = classifyErrorCode(error, 'checkpoint_failed');
       }
       const checkpointFailed = checkpointStatus !== 'ok';
 

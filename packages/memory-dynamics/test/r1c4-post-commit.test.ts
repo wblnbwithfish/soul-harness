@@ -389,7 +389,7 @@ describe('R1-C.4 — post-commit D3 orchestration and error mapping (D matrix)',
       expect(fx.ledger.getByPointer(PERSONA_A, pointer)).toMatchObject({
         state: 'pending_destroy',
         attemptCount: 1,
-        lastErrorCode: 'provider_down',
+        lastErrorCode: 'key_invalidate_failed',
       });
     }
   });
