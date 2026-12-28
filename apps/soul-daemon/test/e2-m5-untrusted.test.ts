@@ -1,6 +1,6 @@
 import { request } from 'node:http';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   DAEMON_URL,
@@ -8,15 +8,10 @@ import {
   createPersona,
   issueCapability,
   sendStimulus,
-  startRealDaemon,
-  type RealDaemon,
+  useRealDaemon,
 } from './helpers/ws-v2-fault-fixtures.js';
 
-const daemons: RealDaemon[] = [];
-
-afterEach(async () => {
-  for (const daemon of daemons.splice(0)) await daemon.stop();
-});
+const startRealDaemon = useRealDaemon();
 
 interface HttpResult {
   readonly status: number;
@@ -97,7 +92,6 @@ function waitForUnauthorizedWs(token: string): Promise<{ code: number; reason: s
 describe('SH-012 E2 M5 untrusted callers', () => {
   it('rejects missing/wrong credentials, wrong scope, bad Host/Origin, and keeps tokens out of logs/URLs', async () => {
     const daemon = await startRealDaemon({ SOUL_LOG_LEVEL: 'debug' });
-    daemons.push(daemon);
     const admin = daemon.token;
     const personaA = await createPersona('E2 M5 Persona A');
     const personaB = await createPersona('E2 M5 Persona B');

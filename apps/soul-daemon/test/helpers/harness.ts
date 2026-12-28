@@ -69,6 +69,7 @@ export function buildDaemonApp(): void {
     'contracts',
     'persistence',
     'memory-graph',
+    'memory-dynamics',
     'factual-record',
     'attention',
     'perception',

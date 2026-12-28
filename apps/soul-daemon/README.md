@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0011）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0015）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -97,6 +97,12 @@ Daemon 在 READY 装配密钥账本和遗忘后处理两个 worker。进入 RUNN
 - worker 同步执行。分批让出事件循环，单次 SQLite 操作仍可能等待锁。WAL TRUNCATE 与 Runtime 退出时的状态快照是独立操作。
 - 内部 `daemon.status.maintenance` 保存最近一轮的报告、健康采样、轮数、异常计数和定时器状态。装配前与清理后为 `null`，首轮前或相应采样失败时对应结果为 `null`。沿用 B1 的采样上限，账本按状态统计总数，每种状态最多扫描 500 条告警候选，aftercare 最多采样 500 条。连续失败达到 5 次的采样行会产生告警。排查先看 `memory_maintenance_run`、`memory_maintenance_failed` 及两类长期失败事件。若调度本身失败，`scheduled` 为 `false`，任务留在数据库中等待重启恢复。
 - 公开 `/v1/status` 不含维护状态。维护日志仅接收经过校验的元数据，丢弃路径、密钥指针、正文与原始异常。
+
+#### E7.R1-C.6～C.7 读取与恢复验证
+
+`POST /v1/memory/read` 在解密前和释放片段句柄后均复核人格代次与版本。若遗忘已在第二次复核前提交，返回最新代次的空活跃集，连同旧的图元数据一起丢弃。仅版本变化时允许重读一次。显式种子和基线种子都从 SQLite 读取，独立的向量索引不会接入这条路径。
+
+遗忘请求返回 500 或 503 时，删除事务可能已经提交。排查时先核对账本、后处理任务和维护日志。后台续跑不会重复推进代次，再次发送遗忘请求会推进代次。崩溃后依靠账本和任务恢复，WAL 截断不提供备份擦除保证。验证过程见 [R1 验收记录](../../docs/SH-013-E7-R1-ACCEPTANCE.md)。
 
 ### 2.2 关闭顺序
 
@@ -300,6 +306,9 @@ API Token 语义：
 | `test/e5-memory-encode.test.ts` | SH-013 E5 真实 SoulDaemon E2E：stimulus→perception→attention→`stimulus.encode`→`POST /v1/memory/propose`→加密落库→Scheduler done、路由 401/403/429 固定错误面、独立 per-capability 限流、TTL 窗口<TTL、幂等 duplicate、迟到的 stale 409、盘/日志金丝雀=0；以及真实 SQLite 的 perception.clearSession 会话清理（缓冲清除、事件 expired(ttl_expired)、queued/paused 任务 cancelled、等待器解除、迟到提案 stale、0 记忆行） |
 | `test/e6-memory-read.test.ts` | SH-013 E6 真实 SoulDaemon E2E（3 tests）：stimulus→E5 propose 写加密节点/边/片段→`POST /v1/memory/read` 返回活跃子图（seed=1、边贡献 0.45）、旧请求默认 explicit 无 fallback、opt-in `seedMode:'baseline'` 确定性基线、`truncated`/`fragmentBudget`、一次性解密片段、`Cache-Control: no-store`、baseVersion/PersonaEpoch、不写库/不写 activation_states、盘与日志金丝雀=0；以及 DP5 固定错误（capability 缺失/过期/错 scope/persona 不符 403 `untrusted_source`、管理 Bearer 401 `auth_failed`）、跨 persona 隔离、schema 负例、独立 per-capability 限流 429 |
 | `test/e7-memory-forget.test.ts` | SH-013 E7 真实 store + memory-dynamics 路由测试：管理 Bearer only（无/错 token 401，capability token 不通过）、body 未知字段/类型 400、缺 persona 404、成功遗忘 200 + DB 行/墓碑/epoch 断言、响应无金丝雀/密钥、`Cache-Control: no-store` |
+| `test/r1c5-maintenance.test.ts` | 启动与周期对账、双连接领取、释放和日志边界 |
+| `test/r1c6-read-isolation.test.ts` | 真实 E5 写入、E6 召回、并发遗忘、独立索引、延迟销毁及多人格隔离 |
+| `test/r1c7-recovery.test.ts` | 子进程崩溃、真实 Daemon 重启、WAL 竞争、持久退避和过期接管 |
 
 进程测试在 `beforeAll` 构建 `dist/` 后运行 `apps/soul-daemon/dist/main.js`，不是 Fastify `inject`。Windows 不能向子进程投递 POSIX SIGTERM，测试使用同进程 `process.emit('SIGTERM')` 路径；这不声称验证了 Windows OS 信号投递。Linux CI 执行同一路径及 POSIX 权限测试。
 

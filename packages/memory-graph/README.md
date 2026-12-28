@@ -106,7 +106,8 @@ createVolatileVectorIndexCache(): VolatileVectorIndexCache
 - **EmbeddingProvider 端口**：`{ id, dimension, embed(text): Float32Array }`。默认 `createDeterministicEmbeddingProvider()` 为 `deterministic-hash-v1`、维度 64：NFKC + lower、token 特征与字符 trigram 的 FNV 签名哈希、L2 归一化。它是**确定性非语义基线**，不加载模型、不联网、不持久化、不写日志；生产语义嵌入归 E8，可注入替换。
 - **真实 SQLite 构建**：`openVectorIndexSession(service, { personaId, ... })` 分页读取该 persona 节点，仅索引 `ACTIVE` / `FADING` 生命周期；逐片段 `getFragment` 解密为一次性 `EphemeralText`，立即嵌入后 `take()/dispose()` 并丢弃明文。密钥不可用/失效/解密失败（`memory_key_not_found` / `memory_key_invalidated` / `memory_key_invalid` / `memory_decrypt_failed` / `memory_key_scope_mismatch`）跳过该片段并继续，不将明文或错误底层信息写入索引/缓存。
 - **易失缓存失效**：`createVolatileVectorIndexCache()` 按 persona 保存会话；`refresh({ service, personaId, baseEpoch, ... })` 读取图指纹（`baseEpoch` + 节点 `nodeId/contentEpoch/lifecycle` + 片段 `fragmentId@ordinal`，**不含正文**）；指纹未变复用会话，变化则关闭旧会话并重建。支持 `invalidatePersona` / `invalidateNode` / `invalidateFragment`（关闭相关会话，后续 refresh 重建）与 `close()`。
-- **边界**：向量缓存/索引不参与 E6 `POST /v1/memory/read` 的默认读路径——读 API 只按请求显式 `seedNodeIds` 做激活图传播，不自动向量召回；向量检索入口供后续 E8/上层按需使用。缓存是进程内易失状态，重启即空，不改变权威库。
+- **R1-C.6 失败隔离**。失效时先移除条目，用创建会话时保留的关闭函数清零向量并撤销旧句柄，再调用可能被包装的关闭方法。即使回调重入或抛错，旧句柄也无法查询。读取图指纹失败、重建期间失效、构建前后指纹不一致或重建失败都会隔离该人格。`get` 对隔离中、重建中和已关闭的会话返回 `null`。独立的 `openVectorIndexSession` 仍可跳过无法解密的片段，缓存 `refresh` 遇到解密错误则拒绝发布不完整索引。成功重建后解除隔离。包内诊断仅统计当前隔离人格数 `isolatedPersonas` 和累计失败次数 `failures`，包入口和公开缓存对象保持原有接口。
+- **使用边界**。缓存由创建它的调用方持有。图变更后调用方须主动失效或刷新，`get` 本身不会查询数据库。Daemon 按 OD-18=A 不装配向量缓存或词法会话。`POST /v1/memory/read` 在显式种子和 `baseline` 两种模式下均从权威库读图，不自动向量召回。缓存重启即空，不改变权威库。
 
 ## 5. 测试与验证
 
@@ -118,6 +119,7 @@ createVolatileVectorIndexCache(): VolatileVectorIndexCache
 - `test/forgetting.test.ts`：删片段＋invalidate 后不可解密、其余片段/节点 payload 不受影响、跨 persona 隔离、共享指针拒绝。
 - `test/r1b2-lifecycle.test.ts`（E7.R1-B2）：统一生命周期（替换/清空/删除/遗忘与 `pending_destroy` 同事务）、ledger 一致性 fail-closed（缺行/错 owner/非 active 回滚）、重试恢复、同指针复用拒绝、跨表/跨 Persona 独占、双连接竞争、B1 不可重用不回退。
 - `test/r1b2-cache-consistency.test.ts`（E7.R1-B2 / OD-13）：payload 替换不 bump epoch 且缓存不误失效、读取不返回旧明文、`contentEpoch`/lifecycle/片段元数据/persona epoch 指纹驱动重建。
+- `test/r1c6-cache-isolation.test.ts` 用真实 SQLite 和独立向量索引覆盖关闭异常、指纹读取失败、缺钥、嵌入失败、重建期间失效或提交遗忘以及跨人格隔离。Daemon 读取边界见 [C.6 HTTP 回归](../../apps/soul-daemon/test/r1c6-read-isolation.test.ts)。
 - `test/index-session.test.ts`：检索命中/AND/大小写/计数评分、关闭后拒绝与清空、预算、无 FTS/虚拟表、迁移仍为 0001–0009。
 - `test/canary.test.ts`：真实 SQLite 写节点与片段后扫描库文件、`-wal`/`-shm` 与 BLOB 列，金丝雀标记命中=0；错误消息不含标记。
 - `test/vector-index.test.ts`（E6）：确定性嵌入基线、会话预算/搜索/删除/关闭与零化语义、真实 SQLite `openVectorIndexSession` 解密金丝雀、注入 provider/预算负例、易失缓存在 `contentEpoch` bump/`baseEpoch` 变化/密钥失效/片段遗忘时刷新重建与 `invalidateNode` 关闭重建、命中/会话不泄漏正文。

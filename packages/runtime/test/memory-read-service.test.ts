@@ -560,6 +560,44 @@ describe('SH-013 E6 runtime read service', () => {
     }
   });
 
+  it.each([1, 2])('rechecks the version after decryption (concurrent writes: %i)', (changes) => {
+    const writer = openStore({ file: fx.store.file });
+    try {
+      const { personas } = createRepositories(writer);
+      const before = personas.getById(PERSONA)!;
+      const resolve = fx.keyProvider.resolveKey.bind(fx.keyProvider);
+      let remaining = changes;
+      fx.keyProvider.resolveKey = (input) => {
+        if (input.keyPointer === KEY_1 && remaining > 0) {
+          remaining--;
+          personas.updateState({
+            id: PERSONA,
+            state: before.state,
+            updatedAt: before.updatedAt + changes - remaining,
+          });
+        }
+        return resolve(input);
+      };
+      const response = fx.readService.read({
+        boundPersonaId: PERSONA,
+        body: { personaId: PERSONA, seedNodeIds: [NODE_1], limit: 1 },
+      });
+      expect(validateResponse(response)).toBe(true);
+      expect(response.baseVersion).toBe(before.version + changes);
+      expect(response.activeSet.baseEpoch).toBe(before.epoch);
+      expect(personas.getById(PERSONA)?.version).toBe(response.baseVersion);
+      if (changes === 1) {
+        expect(response.activeSet.fragments.map((row) => row.text)).toEqual([`alpha ${CANARY_1}`]);
+      } else {
+        expect(response.activeSet).toMatchObject({ nodes: [], edges: [], fragments: [] });
+        expect(response.fragmentBudget).toMatchObject({ returnedBytes: 0, returnedFragments: 0 });
+      }
+      expect(JSON.stringify(fx.logs)).not.toContain(CANARY_1);
+    } finally {
+      writer.close();
+    }
+  });
+
   it('skips undecryptable fragments without failing or leaking canaries', () => {
     fx.keyProvider.invalidate({
       personaId: PERSONA,

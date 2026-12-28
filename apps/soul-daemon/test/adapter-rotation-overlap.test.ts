@@ -1,21 +1,14 @@
-﻿import { afterEach, describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 
 import {
   api,
   createPersona,
   issueCapability,
   sendStimulus,
-  startRealDaemon,
-  type RealDaemon,
+  useRealDaemon,
 } from './helpers/ws-v2-fault-fixtures.js';
 
-const daemons: RealDaemon[] = [];
-
-afterEach(async () => {
-  while (daemons.length > 0) {
-    await daemons.pop()?.stop();
-  }
-});
+const openDaemon = useRealDaemon();
 
 async function rotate(adapterId: string): Promise<string> {
   const result = await api<{ capability: string }>(`/v1/adapters/${adapterId}/rotate`, {
@@ -26,12 +19,6 @@ async function rotate(adapterId: string): Promise<string> {
     throw new Error(`rotate failed: ${result.status} ${result.text}`);
   }
   return result.body.capability;
-}
-
-async function openDaemon(env: Record<string, string> = {}): Promise<RealDaemon> {
-  const daemon = await startRealDaemon(env);
-  daemons.push(daemon);
-  return daemon;
 }
 
 describe('Daemon adapter rotation overlap default', () => {
