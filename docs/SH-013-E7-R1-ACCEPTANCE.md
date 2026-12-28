@@ -39,7 +39,7 @@
 | C-13 | 重复启动只创建一套调度，启动失败和关闭先停调度，取消失败后迟到回调无效 | C.5 调度、C.7 崩溃 |
 | C-14 | 提交后未清理即崩溃，启动对账中再次崩溃，重开后任务可续跑，墓碑、epoch 和 version 保持 | C.7 崩溃 C-14/18 |
 | C-15 | 真实 E5 写入和 E6 召回，显式与基线读无旧数据。解密中第二连接提交遗忘也不返回旧明文 | [C.6 读取](../apps/soul-daemon/test/r1c6-read-isolation.test.ts)、[读取服务](../packages/runtime/test/memory-read-service.test.ts) |
-| C-16 | 独立索引关闭失败时旧句柄不可查询，指纹、密钥或嵌入失败时隔离，重建期间失效不会重新发布旧片段。HTTP 仍从权威库读取 | [独立缓存](../packages/memory-graph/test/r1c6-cache-isolation.test.ts)、C.6 读取 |
+| C-16 | 在关闭回调执行前撤销旧句柄，重入查询也失败。指纹、密钥或嵌入失败时隔离，重建期间失效不会重新发布旧片段。健康计数仅包内可见。HTTP 仍从权威库读取 | [独立缓存](../packages/memory-graph/test/r1c6-cache-isolation.test.ts)、C.6 读取 |
 | C-17 | 旧密钥暂时仍可用时已无旧读取。新一代写入后重试只废弃旧指针，新内容和其他人格仍可解密 | 精确销毁 K-08、K-09、K-12、C.6 读取 |
 | C-18 | 真实读事务阻塞 TRUNCATE 后保留任务，到期重试。截断成功但结算前崩溃也能恢复 | 后处理 W-08～W-11、C.6 读取、C.7 崩溃 |
 | C-19 | 维护日志白名单、金丝雀、长期失败告警及内部健康采样，公开状态不暴露维护字段 | C.5 调度、HTTP 映射、C.6 读取、C.7 崩溃 |
@@ -70,3 +70,5 @@ git diff --check
 - C.6 修复前，解密中提交遗忘的真实 HTTP 测试收到旧明文，两个版本重取测试也失败。修复后的 `938641c` 通过 [Linux 全仓验证](https://github.com/wblnbwithfish/soul-harness/actions/runs/52187223719)，共 1,901 项及 Studio 6 项。
 - 独立缓存的 5 个新增用例在修复前全部失败。修复后，Windows 重建全部 13 个构建目标，C.5～C.7、读取服务、原遗忘及索引回归 8 个文件共 48/48 通过，含 3 个真实进程恢复用例。
 - Windows 在加入最后的缓存测试前运行全仓 1,904 项，通过 1,893 项，`api-token.test.ts` 的 9 个 POSIX 专属用例按原配置跳过。`notification-retention.test.ts` 和 `stimuli.test.ts` 各有 1 项超过默认 5 秒，原样单独复跑两个文件 19/19 通过。没有调整全局超时、删减断言或改 CI 配置。最新整仓结果以对应 PR 的提交和工作流为准。
+- `fd9a651` 的 [Linux 分支验证](https://github.com/wblnbwithfish/soul-harness/actions/runs/52188906685) 和 [合并验证](https://github.com/wblnbwithfish/soul-harness/actions/runs/52189000958) 均通过 1,910 项、Studio 6 项和 consumer 检查。Windows 同一提交全仓 1,895 通过、9 跳过、6 失败，Studio 6/6。失败包括适配器轮换、刺激接入和三处持久化测试超时，以及轮换重叠期收到 401。原样复跑 5 个文件 40/40 通过。
+- 补充验证在固定端口上运行两个真实进程，复现了旧测试夹具可能误认已有实例的问题。现在在等待就绪前登记清理，要求本次子进程报告匹配 PID 的启动记录。第二个进程必须因 HTTP 监听失败退出，第一个进程仍响应自己的 PID。相关 6 个文件通过 12/12。独立缓存补充关闭回调重入与公开接口检查，修正前 2 项均失败，修正后含原有索引一致性回归共 17/17 通过。

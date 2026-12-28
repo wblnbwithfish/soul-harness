@@ -427,10 +427,15 @@ function graphFingerprint(
  * fingerprint. Any contentEpoch change, lifecycle change, fragment change or
  * persona epoch change closes the old session and rebuilds lazily on refresh.
  * C-16: an interrupted rebuild must never put an invalidated session back.
- * The factory exposes only aggregate health, without changing the existing
- * cache interface required of callers or wiring a cache into the daemon.
+ * Keep diagnostics off the public cache, including its runtime object.
  */
-export function createVolatileVectorIndexCache(): VolatileVectorIndexCache & {
+export function createVolatileVectorIndexCache(): VolatileVectorIndexCache {
+  return createMonitoredVectorIndexCache().cache;
+}
+
+/** Package-internal diagnostics. Deliberately absent from the package entry. */
+export function createMonitoredVectorIndexCache(): {
+  readonly cache: VolatileVectorIndexCache;
   health(): { readonly isolatedPersonas: number; readonly failures: number };
 } {
   const entries = new Map<
@@ -444,15 +449,14 @@ export function createVolatileVectorIndexCache(): VolatileVectorIndexCache & {
   function drop(personaId: PersonaId): void {
     const existing = entries.get(personaId);
     if (existing === undefined) return;
-    // Detach first. A caller may retain the public session and wrap its close
-    // method. Keep the original, idempotent close available for forced cleanup.
+    // Revoke before looking up the public close method. Even a wrapper that
+    // throws or re-enters search must see a closed session with zeroed vectors.
     entries.delete(personaId);
     try {
+      existing.revoke();
       existing.session.close();
     } catch {
       throw new MemoryGraphError('memory_index_session_closed');
-    } finally {
-      existing.revoke();
     }
   }
 
@@ -482,10 +486,7 @@ export function createVolatileVectorIndexCache(): VolatileVectorIndexCache & {
     drop(personaId);
   }
 
-  return {
-    health() {
-      return { isolatedPersonas: isolated.size, failures };
-    },
+  const cache: VolatileVectorIndexCache = {
     refresh(input: VectorIndexCacheRefreshInput): VectorIndexSession {
       assertPlainObject(input, 'input');
       const { service, personaId, baseEpoch } = input;
@@ -559,6 +560,12 @@ export function createVolatileVectorIndexCache(): VolatileVectorIndexCache & {
         }
       }
       if (failed) throw new MemoryGraphError('memory_index_session_closed');
+    },
+  };
+  return {
+    cache,
+    health() {
+      return { isolatedPersonas: isolated.size, failures };
     },
   };
 }

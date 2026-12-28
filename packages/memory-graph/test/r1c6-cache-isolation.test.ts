@@ -12,6 +12,7 @@ import {
   MemoryGraphError,
   openVectorIndexSession,
 } from '../src/index.js';
+import { createMonitoredVectorIndexCache } from '../src/index/vector-index.js';
 import {
   baseNodeInput,
   CLOCK,
@@ -31,10 +32,11 @@ const embedder = createDeterministicEmbeddingProvider();
 const query = embedder.embed('C16 private fragment');
 let fx: Fixture;
 let cache: ReturnType<typeof createVolatileVectorIndexCache>;
+let health: ReturnType<typeof createMonitoredVectorIndexCache>['health'];
 
 beforeEach(() => {
   fx = createFixture();
-  cache = createVolatileVectorIndexCache();
+  ({ cache, health } = createMonitoredVectorIndexCache());
   for (const [personaId, nodeId, id, keyPointer] of [
     [PERSONA_A, NODE_1, FRAG_1, KEY_1],
     [PERSONA_B, NODE_2, FRAG_2, KEY_B1],
@@ -74,6 +76,31 @@ function forget() {
 }
 
 describe('C-16 standalone volatile cache', () => {
+  it('keeps diagnostic counters off the public cache object', () => {
+    const instance = createVolatileVectorIndexCache();
+    expect(instance).not.toHaveProperty('health');
+    expect(instance.refresh(input()).search(query)[0]?.fragmentId).toBe(FRAG_1);
+    instance.close();
+  });
+
+  it('revokes the retained session before a close callback can read forgotten fragments', () => {
+    const old = cache.refresh(input());
+    expect(old.search(query)[0]?.fragmentId).toBe(FRAG_1);
+    forget();
+    let searchError: unknown;
+    old.close = () => {
+      try {
+        old.search(query);
+      } catch (error) {
+        searchError = error;
+      }
+      throw new Error('close failed');
+    };
+    expect(() => cache.invalidatePersona(PERSONA_A)).toThrow();
+    expect(searchError).toMatchObject({ code: 'memory_index_session_closed' });
+    expect(cache.get(PERSONA_A)).toBeNull();
+  });
+
   it('revokes a retained handle even when close throws after a real forget, then rebuilds from SQLite', () => {
     const old = cache.refresh(input());
     const other = cache.refresh(input(PERSONA_B));
@@ -90,11 +117,11 @@ describe('C-16 standalone volatile cache', () => {
     expect(() => old.search(query)).toThrowError(
       expect.objectContaining({ code: 'memory_index_session_closed' }),
     );
-    expect(cache.health()).toEqual({ isolatedPersonas: 1, failures: 1 });
+    expect(health()).toEqual({ isolatedPersonas: 1, failures: 1 });
     expect(cache.get(PERSONA_B)).toBe(other);
     expect(other.search(query)[0]?.fragmentId).toBe(FRAG_2);
     expect(cache.refresh(input()).search(query)).toEqual([]);
-    expect(cache.health()).toEqual({ isolatedPersonas: 0, failures: 1 });
+    expect(health()).toEqual({ isolatedPersonas: 0, failures: 1 });
   });
 
   it('drops the prior session on fingerprint failure and refuses incomplete rebuilds', () => {
@@ -130,11 +157,11 @@ describe('C-16 standalone volatile cache', () => {
       }),
     ).toThrowError(new MemoryGraphError('memory_storage_failed'));
     expect(cache.get(PERSONA_A)).toBeNull();
-    expect(cache.health()).toEqual({ isolatedPersonas: 1, failures: 3 });
+    expect(health()).toEqual({ isolatedPersonas: 1, failures: 3 });
     const replacement = cache.refresh(input());
     expect(replacement).not.toBe(old);
     expect(replacement.search(query)[0]?.fragmentId).toBe(FRAG_1);
-    expect(cache.health()).toEqual({ isolatedPersonas: 0, failures: 3 });
+    expect(health()).toEqual({ isolatedPersonas: 0, failures: 3 });
   });
 
   it.each(['invalidate', 'forget'])(
@@ -154,7 +181,7 @@ describe('C-16 standalone volatile cache', () => {
         }),
       ).toThrow();
       expect(cache.get(PERSONA_A)).toBeNull();
-      expect(cache.health()).toEqual({ isolatedPersonas: 1, failures: 1 });
+      expect(health()).toEqual({ isolatedPersonas: 1, failures: 1 });
       expect(
         cache
           .refresh(input())
