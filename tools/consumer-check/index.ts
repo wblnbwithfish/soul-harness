@@ -108,6 +108,7 @@ import {
   MemoryDynamicsError,
   createMemoryDynamics,
   isMemoryDynamicsError,
+  type ConsolidationPolicy,
   type ForgetPersonaInput,
   type ForgetPersonaResult,
   type MemoryDynamicsOptions,
@@ -131,6 +132,7 @@ import {
   allocateMemoryNodeId,
   allocatePersonaId,
   allocateSessionId,
+  beginObservedConsolidation,
   createMemoryReadService,
   createPersonaLifecycle,
   createScheduler,
@@ -140,6 +142,7 @@ import {
   type MemoryReadServiceOptions,
   type PersonaLifecycle,
   type PersonaSnapshot,
+  type BeginConsolidationResult,
   type ReadMemoryInput,
   type RecoverRuntimeOptions,
   type RecoveryPolicy,
@@ -626,5 +629,21 @@ export const consumerReadInput: ReadMemoryInput = {
   body: consumerReadRequest,
   boundPersonaId: CONSUMER_PERSONA,
 };
+export const consumerConsolidationPolicy: Partial<ConsolidationPolicy> = {
+  recallTrigger: 'rendered',
+};
+export const consumerObservation: BeginConsolidationResult = beginObservedConsolidation({
+  store,
+  personaId: CONSUMER_PERSONA,
+  reader: consumerReadService,
+  policy: consumerConsolidationPolicy,
+});
+if (consumerObservation.status === 'ready') {
+  const read = consumerObservation.read(consumerReadInput);
+  read.rendered?.(read.response.activeSet.nodes.map((node) => node.nodeId));
+  // @ts-expect-error observations must be explicitly complete for settlement
+  consumerObservation.finish();
+  consumerObservation.cancel();
+}
 // @ts-expect-error memoryGraph is required for the read service
 export const consumerReadServiceWithoutGraph = createMemoryReadService({ store });

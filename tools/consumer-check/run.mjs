@@ -1552,10 +1552,42 @@ assert.equal(
       subjectiveConfidence: 0.8,
       payload: { text: e7Canary, keyPointer: e7Key },
     });
+    // E7C is opt-in. The existing read API alone never advances cycle progress.
+    let observedAt = NOW;
+    const reader = runtime.createMemoryReadService({ store: e7Store, memoryGraph: e7Graph });
+    const observe = () =>
+      runtime.beginObservedConsolidation({
+        store: e7Store,
+        reader,
+        personaId: e7Persona,
+        now: () => observedAt,
+      });
+    try {
+      assert.equal(observe().status, 'not_running');
+      e7Repos.personas.updateState({ id: e7Persona, state: 'RUNNING', updatedAt: observedAt });
+      const cycle = observe();
+      assert.equal(cycle.status, 'ready');
+      assert.equal(cycle.recallTrigger, 'rendered');
+      const read = cycle.read({
+        boundPersonaId: e7Persona,
+        body: { personaId: e7Persona, seedNodeIds: [e7Node] },
+      });
+      assert.equal(read.response.activeSet.nodes[0].nodeId, e7Node);
+      assert.equal(read.rendered([e7Node]), true);
+      assert.equal(e7Repos.memoryNodes.getById(e7Persona, e7Node).accessibility, 0.4);
+      observedAt = cycle.endMs;
+      assert.deepEqual(cycle.finish(true), { status: 'committed', updated: 1, skipped: 0 });
+      assert.equal(e7Repos.memoryNodes.getById(e7Persona, e7Node).accessibility, 0.5);
+      assert.equal(e7Repos.memoryConsolidation.snapshot(e7Persona).throughMs, observedAt);
+      assert.equal(e7Graph.getNode(e7Persona, e7Node).payload.take(), e7Canary);
+      e7Repos.personas.updateState({ id: e7Persona, state: 'STOPPED', updatedAt: observedAt });
+    } finally {
+      reader.dispose();
+    }
     const e7Dynamics = memoryDynamics.createMemoryDynamics({
       store: e7Store,
       keyProvider: e7Provider,
-      now: () => NOW,
+      now: () => observedAt,
     });
     const e7Result = e7Dynamics.forgetPersona({ personaId: e7Persona, reasonCode: 'consumer' });
     assert.equal(e7Result.epoch, 2);
@@ -1580,5 +1612,5 @@ assert.equal(
 }
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok`,
 );

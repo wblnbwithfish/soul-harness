@@ -29,6 +29,7 @@ import {
 } from '@soul-harness/persistence';
 
 import {
+  beginObservedConsolidation,
   createMemoryReadService,
   isMemoryReadError,
   type MemoryReadService,
@@ -620,5 +621,156 @@ describe('SH-013 E6 runtime read service', () => {
     expect(skipped.length).toBeGreaterThan(0);
     expect(JSON.stringify(fx.logs)).not.toContain(CANARY_2);
     expect(JSON.stringify(fx.logs)).not.toContain('beta');
+  });
+});
+
+describe('SH-013 E7C observation via the real E6 reader', () => {
+  const request = { boundPersonaId: PERSONA, body: { personaId: PERSONA, seedNodeIds: [NODE_1] } };
+  const time = { value: 1_800_000_000_010 };
+  function open(recallTrigger: 'activated' | 'rendered' = 'rendered') {
+    time.value = 1_800_000_000_010;
+    const window = beginObservedConsolidation({
+      reader: fx.readService,
+      store: fx.store,
+      personaId: PERSONA,
+      policy: { cycleMs: 100, halfLifeMs: 100, recallTrigger },
+      now: () => time.value,
+    });
+    if (window.status !== 'ready') throw new Error('test window unavailable');
+    return window;
+  }
+
+  function metrics() {
+    const repos = createRepositories(fx.store);
+    return [NODE_1, NODE_2, NODE_3].map(
+      (id) => repos.memoryNodes.getById(PERSONA, id)?.accessibility,
+    );
+  }
+
+  it('only credits the rendered subset, once, and never writes at read or confirmation time', () => {
+    const window = open();
+    // A one-result cap still allows multiple seeds to propagate. Pin the seed budget itself.
+    const topSeed = () => {
+      const reader = createMemoryReadService({
+        store: fx.store,
+        memoryGraph: fx.service,
+        activationDefaults: { maxSeeds: 1 },
+      });
+      try {
+        return reader.read({
+          boundPersonaId: PERSONA,
+          body: { personaId: PERSONA, seedMode: 'baseline', limit: 1 },
+        }).activeSet.nodes[0]?.nodeId;
+      } finally {
+        reader.dispose();
+      }
+    };
+    expect(topSeed()).toBe(NODE_1);
+    const before = fx.readService.read(request);
+    const first = window.read(request);
+    const second = window.read(request);
+    expect(first.response).toEqual(before);
+    expect(first.response.activeSet.fragments[0]?.text).toContain(CANARY_1);
+    expect(second.rendered?.([NODE_2])).toBe(true);
+    expect(first.rendered?.([NODE_2])).toBe(true);
+    expect(first.rendered?.([NODE_1])).toBe(false);
+    expect(window.finish(true).status).toBe('not_due');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+    time.value = window.endMs;
+    expect(window.finish(true)).toEqual({ status: 'committed', updated: 3, skipped: 0 });
+    expect(metrics()).toEqual([0.2, 0.5, 0.2]);
+    expect(topSeed()).toBe(NODE_2);
+    expect(JSON.stringify({ window, logs: fx.logs })).not.toContain(CANARY_1);
+    expect(() => window.read(request)).toThrowError(expect.objectContaining({ code: 'closed' }));
+  });
+
+  it('allows activation opt-in without treating a plain read outside the window as recall', () => {
+    const window = open('activated');
+    const read = window.read({ boundPersonaId: PERSONA, body: { ...request.body, limit: 1 } });
+    expect(read.rendered).toBeUndefined();
+    expect(read.response.activeSet.nodes.map((n) => n.nodeId)).toEqual([NODE_1]);
+    fx.readService.read(request);
+    time.value = window.endMs;
+    expect(window.finish(true).status).toBe('committed');
+    expect(metrics()).toEqual([0.5, 0.2, 0.2]);
+  });
+
+  it('accepts explicit non-rendering and keeps recall evidence separate from plaintext', () => {
+    const window = open();
+    const read = window.read(request);
+    expect(read.rendered?.([])).toBe(true);
+    time.value = window.endMs;
+    expect(window.finish(true).status).toBe('committed');
+    expect(metrics()).toEqual([0.2, 0.2, 0.2]);
+  });
+
+  it('does not silently decay when a renderer drops an acknowledgement', () => {
+    const window = open();
+    const read = window.read(request);
+    time.value = window.endMs;
+    expect(window.finish(true).status).toBe('incomplete');
+    expect(read.rendered?.([NODE_1])).toBe(false);
+    expect(window.finish(true).status).toBe('closed');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+
+  it.each([NODE_B, NODE_2])('rejects nodes outside the original limited result (%s)', (nodeId) => {
+    const window = open();
+    const read = window.read({ boundPersonaId: PERSONA, body: { ...request.body, limit: 1 } });
+    expect(read.response.activeSet.nodes.map((n) => n.nodeId)).toEqual([NODE_1]);
+    Object.assign(read.response.activeSet.nodes[0]!, { nodeId });
+    expect(read.rendered?.([nodeId])).toBe(false);
+    time.value = window.endMs;
+    expect(window.finish(true).status).toBe('closed');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+
+  it('preserves reader authentication and rejects a different bound persona', () => {
+    const first = open();
+    expect(
+      errorCode(() =>
+        first.read({ boundPersonaId: OTHER_PERSONA, body: { personaId: OTHER_PERSONA } }),
+      ),
+    ).toBe('untrusted_source');
+    const second = open();
+    expect(
+      errorCode(() => second.read({ boundPersonaId: PERSONA, body: { personaId: OTHER_PERSONA } })),
+    ).toBe('untrusted_source');
+    expect(first.finish(true).status).toBe('closed');
+    expect(second.finish(true).status).toBe('closed');
+  });
+
+  it('invalidates an observation on control-plane version change before the next read', () => {
+    const window = open();
+    createRepositories(fx.store).personas.updateState({
+      id: PERSONA,
+      state: 'STOPPED',
+      updatedAt: time.value,
+    });
+    expect(() => window.read(request)).toThrowError(expect.objectContaining({ code: 'closed' }));
+    expect(window.finish(true).status).toBe('closed');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+
+  it('drops acknowledgements after the window, on cancel, and from an earlier window', () => {
+    const first = open();
+    const earlyRead = first.read(request);
+    first.cancel();
+    const second = open();
+    expect(earlyRead.rendered?.([NODE_1])).toBe(false);
+    const pending = second.read(request);
+    time.value = second.endMs;
+    expect(pending.rendered?.([NODE_1])).toBe(false);
+    expect(second.finish(true).status).toBe('closed');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+
+  it('bounds unacknowledged observations and discards the window on exhaustion', () => {
+    const window = open();
+    for (let i = 0; i < 64; i++) window.read(request);
+    expect(() => window.read(request)).toThrowError(expect.objectContaining({ code: 'closed' }));
+    time.value = window.endMs;
+    expect(window.finish(true).status).toBe('closed');
+    expect(metrics()).toEqual([0.4, 0.4, 0.4]);
   });
 });
