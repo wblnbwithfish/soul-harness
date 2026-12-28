@@ -38,3 +38,13 @@ export {
   type MaintenanceLogFields,
   type MemoryMaintenanceLogger,
 } from './maintenance.js';
+export {
+  DEFAULT_CONSOLIDATION_POLICY,
+  openConsolidationWindow,
+  type ConsolidationOptions,
+  type ConsolidationPolicy,
+  type ConsolidationRecall,
+  type ConsolidationResult,
+  type ConsolidationWindow,
+  type OpenConsolidationResult,
+} from './consolidation.js';
