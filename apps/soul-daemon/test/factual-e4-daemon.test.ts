@@ -12,9 +12,15 @@ import { join } from 'node:path';
 
 import { Ajv } from 'ajv';
 import {
+  createAdapterMemoryClient,
+  createDelivery,
+  type SubjectivePayload,
+} from '@soul-harness/adapter-sdk';
+import {
   EPHEMERAL_KEYWORD,
   errorResponseSchema,
   factualGateResponseSchema,
+  type AdapterEventRef,
   type AdapterId,
   type PersonaId,
   type SourceId,
@@ -211,6 +217,51 @@ describe('E4 real SoulDaemon E2E', () => {
     });
     expect(gate.headers.get('cache-control')).toBe('no-store');
 
+    // E8 goes through the compiled SDK and the same real gate. A grant for
+    // deliberate retrieval must never imply permission to read the graph.
+    const adapter = createAdapterMemoryClient({ personaId: PERSONA, capability });
+    const query = { personaId: PERSONA, recordId };
+    const granted = await adapter.readFact(query);
+    expect(JSON.stringify(granted)).toBe('{}');
+    expect(granted.take()).toStrictEqual(gate.body);
+    expect(() => granted.take()).toThrow();
+    await expect(adapter.read({ personaId: PERSONA })).rejects.toMatchObject({
+      code: 'http',
+      status: 403,
+    });
+
+    // With both scopes in mode ②, a granted fact must still stay out of E6 and egress.
+    const mixedId = 'e8-both' as AdapterId;
+    const mixedIssued = await call('POST', '/v1/adapters', {
+      token,
+      body: {
+        adapterId: mixedId,
+        sources: [SOURCE],
+        personaIds: [PERSONA],
+        scopes: ['factual:gate', 'memory:read'],
+        actor: 'operator',
+        reason: 'E8 isolation',
+      },
+    });
+    expect(mixedIssued.status).toBe(201);
+    const mixedCapability = (mixedIssued.body as { capability: string }).capability;
+    const mixed = createAdapterMemoryClient({ personaId: PERSONA, capability: mixedCapability });
+    expect((await mixed.readFact(query)).take().content).toBe(CANARY);
+    const request = { personaId: PERSONA, seedMode: 'baseline' as const };
+    expect((await mixed.read(request)).take().activeSet.fragments).toEqual([]);
+    const { stimulus: current } = createDelivery({
+      personaId: PERSONA,
+      adapterId: mixedId,
+      source: SOURCE,
+      adapterEventRef: 'e8-current' as AdapterEventRef,
+      payload: { kind: 'text.plain', version: 1, text: '当前刺激', history: CANARY },
+    });
+    const sent: SubjectivePayload[] = [];
+    await mixed.sendSubjective({ stimulus: current, request, fragmentIds: [] }, (body) => {
+      sent.push(body);
+    });
+    expect(sent).toStrictEqual([{ stimulus: '当前刺激', fragments: [] }]);
+
     const managementOnGate = await call('POST', '/v1/factual/gate', {
       token,
       body: { personaId: PERSONA, recordId },
@@ -281,12 +332,15 @@ describe('E4 real SoulDaemon E2E', () => {
       error: { code: 'factual_gate_denied', message: 'factual gate denied' },
     });
     expect(denied.text).not.toContain(CANARY);
+    await expect(adapter.readFact(query)).rejects.toMatchObject({ code: 'http', status: 403 });
 
     // No plaintext in any data-dir file (db, wal, shm, token, lock) or logs.
     expect(scanDirForCanary(dir, CANARY)).toStrictEqual([]);
     const logText = JSON.stringify(records);
     expect(logText).not.toContain(CANARY);
     expect(logText).not.toContain(capability);
+    expect(logText).not.toContain(mixedCapability);
+    expect(logText).not.toContain('当前刺激');
     expect(logText).not.toContain(KEY_A);
 
     await daemon.stop('e4-done');
