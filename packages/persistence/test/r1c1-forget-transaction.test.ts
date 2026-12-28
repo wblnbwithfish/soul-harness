@@ -7,8 +7,7 @@
  * real SQLite files, real migrations and real repositories only.
  */
 
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,6 +37,7 @@ import {
   type Repositories,
   type Store,
 } from '../src/index.js';
+import { buildPersistenceForCrashChild } from './helpers/crash-build.js';
 import { dbPathIn, makeTempDir, removeTempDir } from './helpers/temp.js';
 
 const PERSONA_A = 'psn_01JQ8Z3K5M7P9R2T4V6X8Z0ABC' as PersonaId;
@@ -171,37 +171,6 @@ function persistenceError(fn: () => unknown): PersistenceError {
     throw error;
   }
   throw new Error('expected PersistenceError');
-}
-
-function buildPersistenceForCrashChild(): { readonly entry: string; readonly cleanup: () => void } {
-  const tsc = join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
-  const contractsDist = join(REPO_ROOT, 'packages', 'contracts', 'dist', 'index.js');
-  if (!existsSync(contractsDist)) {
-    execFileSync(
-      process.execPath,
-      [tsc, '-p', join(REPO_ROOT, 'packages', 'contracts', 'tsconfig.build.json')],
-      { cwd: REPO_ROOT, stdio: 'ignore' },
-    );
-  }
-  const outDir = mkdtempSync(join(PERSISTENCE_ROOT, '.r1c1-crash-build-'));
-  const cleanup = (): void => {
-    rmSync(outDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  };
-  try {
-    execFileSync(
-      process.execPath,
-      [tsc, '-p', join(PERSISTENCE_ROOT, 'tsconfig.build.json'), '--outDir', outDir],
-      { cwd: REPO_ROOT, stdio: 'ignore' },
-    );
-    const entry = join(outDir, 'index.js');
-    if (!existsSync(entry)) {
-      throw new Error('persistence build did not produce index.js for crash child');
-    }
-    return { entry, cleanup };
-  } catch (error) {
-    cleanup();
-    throw error;
-  }
 }
 
 function runForget(fx: Fx, personaId: PersonaId, now: number = T2) {

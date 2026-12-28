@@ -108,12 +108,12 @@ function indexExists(store: Store): boolean {
 }
 
 describe('R1-B2 — migration 0015 factual key exclusivity', () => {
-  it('a fresh store migrates to 0015 and creates the per-row unique index', () => {
+  it('a fresh store migrates through 0015 and creates the per-row unique index', () => {
     const dir = makeTempDir('sh-factual-fresh-');
     const store = openStore({ file: dbPathIn(dir) });
     try {
       const result = migrate(store);
-      expect(result.currentVersion).toBe(15);
+      expect(result.currentVersion).toBe(16);
       expect(indexExists(store)).toBe(true);
       // verifySchema must know the new index (expected schema registry).
       expect(() => verifySchema(store)).not.toThrow();
@@ -153,17 +153,17 @@ describe('R1-B2 — migration 0015 factual key exclusivity', () => {
     rawInsert(fx, RECORD_B, PERSONA_B, FACTUAL_KEY, SHA_B, null);
 
     const result = migrate(fx.store);
-    expect(result.applied).toEqual([15]);
+    expect(result.applied).toEqual([15, 16]);
     expect(indexExists(fx.store)).toBe(true);
   });
 
-  it('clean legacy data upgrades to 0015; the index then enforces per-row exclusivity', () => {
+  it('clean legacy data upgrades through 0015; the index then enforces per-row exclusivity', () => {
     const fx = createAt14();
     rawInsert(fx, RECORD_A, PERSONA_A, FACTUAL_KEY, SHA_A, EVENT_A);
     rawInsert(fx, RECORD_B, PERSONA_A, FACTUAL_KEY_B, SHA_B, null);
 
     const result = migrate(fx.store);
-    expect(result.applied).toEqual([15]);
+    expect(result.applied).toEqual([15, 16]);
     expect(indexExists(fx.store)).toBe(true);
 
     // Post-migration, the repository pre-check and the index both reject a

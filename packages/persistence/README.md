@@ -77,6 +77,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | E7.R1-B1 存储增补（SH-013 E7.R1-B1，additive） | 0014 `memory_key_ledger`＋`memory_forget_aftercare`（七状态账本、staged/active/pending_destroy/destroying/destroyed 原语、persona 域唯一索引 `ux_ledger_persona_pointer`、内容表 partial unique `ux_nodes/fragments_persona_key`）；legacy 回填前置只读审计 fail-closed |
 | E7.R1-B2 存储增补（SH-013 E7.R1-B2，OD-6=A/OD-9=A） | 0015 `ux_factual_persona_key`（factual 行级独占；前置审计 `auditFactualKeyPointers` 同 Persona 重复/非法指针 fail-closed）；`retireContentKeyInTx` fail-closed 原语；`memoryNodes.updateCas/deleteById`、`memoryFragments.deleteById`/`forgetByNodeId` 在同事务内将旧 key 转入 `pending_destroy`（缺失/非 active/owner 不匹配整体回滚）；factual 仓储插入预检查（`key_pointer_occupied`）。内容替换/清空/删除/遗忘与账本状态迁移同事务；`forgetPersonaRecordsInTx` 不在本批范围（R1-C）。R1-B2.R1 修订：`updateCas` 的 CAS 前置校验先于任何账本迁移（CAS miss 不产生无内容引用的 active 孤儿 key）；`memoryNodes.deleteById` 返回 `{ deleted, retiredKeyPointer }`，`retiredKeyPointer` 为本次删除事务实际退役的指针，供调用方做即时 Provider 失效（`memoryFragments.deleteById` 仍返回 boolean，片段内容不可变故无需该契约）。R1-B2.R2 修订：`updateCas` 成功返回 `{ updated, retiredKeyPointer }`（原 `MemoryNodeRow`），`retiredKeyPointer` 为本次 CAS 事务实际从内容行移除并退役的指针（未退役为 `null`），CAS miss 仍返回 `null` 且无任何账本迁移 |
 | E7.R1-C 精确领取增补（SH-013 E7.R1-C.2/C.3，additive） | `memoryKeyLedger.claimDestroy` 接受 `ClaimDestroyInput`（含可选精确目标过滤 `{ personaId, keyPointer }`，必须成对提供；仅收窄候选集，状态资格/锁内采样/租约判断/generation CAS 与全局领取一致，全局 `LIMIT 20` 行为不变）；`claimReclaiming` 保持 `ClaimKeyWorkInput`（不接受精确过滤字段，B1 orphan reclaim 状态机与领取资格不变）；`memoryForgetAftercare.claimExact({ personaId, eraseEpoch, workerId, leaseMs? })` 与 `claimNext` 共用统一资格谓词、退避/租约判断与 CAS；无新 Migration/Schema，既有方法契约不变 |
+| E7C 主观记忆巩固 | 0016 `memory_consolidation_watermarks`。`memoryConsolidation.snapshot` 读取至多 5,000 个候选节点的指标与版本，超限拒绝。`commit` 在同一个写事务核对人格状态、代次、版本和周期边界，再条件更新节点与已结算时间。没有节点级回忆历史。显式遗忘同步清除本人格进度。详见 [E7C 方案](../../docs/SH-013-E7C-PLAN.md)。 |
 | 检查点 | 版本化 envelope 的保存/读取；epoch 校验；损坏与不支持版本的明确判定 |
 
 ## 2. 不负责什么
@@ -106,6 +107,7 @@ packages/persistence/
 ├─ migrations/0013_events_accepted_epoch.sql # events.accepted_epoch（E7.R1-A，旧行 NULL fail-closed）
 ├─ migrations/0014_memory_key_ledger.sql   # memory_key_ledger + memory_forget_aftercare（E7.R1-B1）
 ├─ migrations/0015_factual_key_exclusivity.sql # ux_factual_persona_key（E7.R1-B2，前置审计 fail-closed）
+├─ migrations/0016_memory_consolidation_watermarks.sql # 每人格一条巩固进度（E7C）
 ├─ src/
 │  ├─ index.ts                     # 唯一公共入口
 │  ├─ errors.ts                    # PersistenceError + 受控错误码

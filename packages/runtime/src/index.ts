@@ -269,3 +269,12 @@ export type {
   MemoryReadServiceOptions,
   ReadMemoryInput,
 } from './memory/read-service.js';
+
+// SH-013 E7C trusted, opt-in observation and scheduling port.
+export { beginObservedConsolidation } from './memory/consolidation.js';
+export type {
+  BeginConsolidationResult,
+  ObservedConsolidation,
+  ObservedConsolidationOptions,
+  ObservedMemoryRead,
+} from './memory/consolidation.js';

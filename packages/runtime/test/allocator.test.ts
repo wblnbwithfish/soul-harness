@@ -646,6 +646,9 @@ describe('allocator — surface and purity', () => {
           specifier === 'node:crypto' ||
           specifier === '@soul-harness/contracts' ||
           specifier === '@soul-harness/memory-graph' ||
+          // MODULES §3 permits the E7C scheduler to use the public transaction port.
+          (file === join(SRC, 'memory', 'consolidation.ts') &&
+            specifier === '@soul-harness/memory-dynamics') ||
           specifier === '@soul-harness/persistence' ||
           specifier === '@soul-harness/activation' ||
           specifier === 'ajv';

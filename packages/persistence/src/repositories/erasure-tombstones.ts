@@ -315,6 +315,10 @@ export function forgetPersonaRecordsInTx(
   const deletedNodes = Number(
     tx.prepare('DELETE FROM memory_nodes WHERE persona_id = ?').run(input.personaId).changes,
   );
+  // A new epoch must start with no committed observation history.
+  tx.prepare('DELETE FROM memory_consolidation_watermarks WHERE persona_id = ?').run(
+    input.personaId,
+  );
   const clearedActivationStates = Number(
     tx.prepare('DELETE FROM activation_states WHERE persona_id = ?').run(input.personaId).changes,
   );

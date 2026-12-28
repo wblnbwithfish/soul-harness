@@ -277,6 +277,9 @@ importers:
       '@soul-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@soul-harness/memory-dynamics':
+        specifier: workspace:*
+        version: link:../memory-dynamics
       '@soul-harness/memory-graph':
         specifier: workspace:*
         version: link:../memory-graph

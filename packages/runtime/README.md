@@ -418,3 +418,13 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 3. **激活状态为易失/单步**：runtime 读服务不持久化激活状态、不写 `activation_states`；`@soul-harness/activation` 的 per-persona 引擎为纯内存，重启即空。
 4. **快照不一致按失败关闭**：epoch 变化或重试后 version 仍变化时返回合法空活跃集与最新 base 值，不返回可能跨越遗忘代际的活跃节点。
 5. **无片段/密钥则无正文**：默认 Daemon `KeyProvider` 为空（失败关闭），重启后 E5 随机密钥不持久化（S4），片段解密失败按跳过处理；持久密钥与正文替换 bump 归 E7，生产语义嵌入归 E8。
+
+## 11. SH-013 E7C 显式巩固观察窗口
+
+`beginObservedConsolidation({ store, personaId, reader, policy?, now? })` 为可信运行时提供单个人格的调度接口。只在有完整观察来源时开启，使用同一 Store 的 E6 读取服务。普通 `readService.read()` 和 HTTP 请求保持原样，未自动接入巩固。没有常驻定时器。上层在返回的 `endMs` 调用结算，并在停止、撤权、关闭或中断时取消。
+
+1. 只有 `status === 'ready'` 才开始观察。人格未运行、候选节点超过 5,000 个或时间与已结算区间重叠时不开窗。
+2. 在窗口内通过 `window.read({ body, boundPersonaId })` 读取。沿用 E6 Schema、人格绑定和限额。默认 `rendered`，在实际向上下文渲染后调用一次 `read.rendered(ids)`。只允许本次活跃集内的节点。明确没有渲染时传入空数组。最多同时保留 64 条待确认读取及合计 5,000 个节点 ID，不保留正文。
+3. 明确指定 `policy.recallTrigger = 'activated'` 时，使用 E6 本次实际选中的节点，不提供渲染确认函数。两种触发方式都不会把事实闸门访问计为主观回忆。
+4. 调用 `window.finish(true)` 前必须确认整个周期观察完整。未确认的读取、丢失信号、停机或重启不能补造观察。存在缺口时调用 `window.finish(false)` 或 `window.cancel()`。当次写入失败会回滚并关闭窗口，不凭估计值补跑。
+5. 结果与故障边界见 [E7C 方案](../../docs/SH-013-E7C-PLAN.md)。[读取与巩固用例](test/memory-read-service.test.ts) 验证读取和确认阶段不写库、只强化渲染子集、结算后 E6 排序变化、确认丢失与错配处理。
