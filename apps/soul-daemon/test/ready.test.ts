@@ -114,6 +114,7 @@ describe('READY assembly', () => {
       const report = await daemon.stop('order');
       expect(stoppedBeforeClose).toBe(true);
       expect(report.steps.map((step) => step.step)).toStrictEqual([
+        'memory_maintenance',
         'event_bus',
         'scheduler',
         'notification_dispatcher',

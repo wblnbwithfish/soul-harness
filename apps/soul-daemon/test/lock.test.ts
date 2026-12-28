@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
@@ -113,6 +121,69 @@ describe('instance lock', () => {
 
     expect(codeOf(() => acquireInstanceLock(dir))).toBe('lock_unreadable');
     expect(readFileSync(path, 'utf8')).toBe('not-json');
+  });
+
+  it.each(['initial read', 'claim verification'])(
+    'recognises a holder publishing into an empty file during %s',
+    (phase) => {
+      const dir = tempDir();
+      const path = join(dir, LOCK_FILE_NAME);
+      const live = JSON.stringify({
+        pid: process.pid,
+        bootToken: 'winner',
+        startedAt: 'now',
+        dataDir: dir,
+      });
+      // The publisher owns a real file descriptor. Pause it between wx and write
+      // and resume it at the contender's first wait, without a wall-clock race.
+      let fd: number | undefined;
+      const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+        if (fd === undefined) throw new Error('publisher has not opened the file');
+        writeFileSync(fd, live);
+        return 'timed-out';
+      });
+      try {
+        if (phase === 'claim verification') {
+          writeFileSync(
+            path,
+            JSON.stringify({
+              pid: process.pid + 1,
+              bootToken: 'dead',
+              startedAt: 'then',
+              dataDir: dir,
+            }),
+          );
+        } else {
+          fd = openSync(path, 'wx', 0o600);
+        }
+        const result = codeOf(() =>
+          acquireInstanceLock(dir, {
+            isAlive(pid) {
+              if (pid === process.pid) return true;
+              // A rival completed the takeover up to the creation of the empty file.
+              unlinkSync(path);
+              fd = openSync(path, 'wx', 0o600);
+              return false;
+            },
+          }),
+        );
+        expect(result).toBe('lock_held');
+        expect(readFileSync(path, 'utf8')).toBe(live);
+        expect(readdirSync(dir)).toStrictEqual([LOCK_FILE_NAME]);
+      } finally {
+        wait.mockRestore();
+        if (fd !== undefined) closeSync(fd);
+      }
+    },
+  );
+
+  it('refuses an interrupted publication and leaves the empty file untouched', () => {
+    const dir = tempDir();
+    const path = join(dir, LOCK_FILE_NAME);
+    writeFileSync(path, '');
+    expect(codeOf(() => acquireInstanceLock(dir))).toBe('lock_unreadable');
+    expect(readFileSync(path, 'utf8')).toBe('');
+    expect(readdirSync(dir)).toStrictEqual([LOCK_FILE_NAME]);
   });
 
   it('refuses a lock whose holder is alive (foreign live pid)', async () => {

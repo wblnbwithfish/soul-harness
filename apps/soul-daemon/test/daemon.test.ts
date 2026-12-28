@@ -278,6 +278,7 @@ describe('shutdown', () => {
 
     expect(report.phase).toBe('STOPPED');
     expect(report.steps.map((step) => step.step)).toStrictEqual([
+      'memory_maintenance',
       'event_bus',
       'scheduler',
       'notification_dispatcher',
