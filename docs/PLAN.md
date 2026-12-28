@@ -3,7 +3,7 @@
 - **文档编号**：SH-PLAN-2026-11-16
 - **地位**：**唯一现行主计划**。任何与本文冲突的旧计划自动失效。
 - **历史来源**（已归档，仅作参照）：`docs/archive/111.md`、`docs/archive/Soul_Harness_2.0_完整项目计划书.docx`
-- **实现状态**：**P1 进行中**。**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix）**。SH-013 P3 进行中（E0 已冻结；E1–E3 已合并并验收；E4 已合并 2026-12-22，PR #32，P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16；E5–E8 未开始）。文档主体已完成。`packages/contracts`（SH-004）、Monorepo（SH-005）、
+- **实现状态**：**P1 进行中**。**P2 集成验收已签署（2026-12-18，PASS；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix）**。SH-013 P3 进行中（E0 已冻结；E1–E3 已合并并验收；E4 已合并 2026-12-22，PR #32，P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16；E5–E8 已有实现及回归证据，见 [SH-013 工程核验](reviews/SH-013-VERIFICATION.md)）。文档主体已完成。`packages/contracts`（SH-004）、Monorepo（SH-005）、
   `packages/persistence` 的 SH-006A–D，以及 `apps/soul-daemon` 的生命周期装配（SH-007A）已落地，并按当时的记录通过了那一批的验收。
   此后 persistence 又有已合并的代码：SH-008P（键集分页与原子条件写，PR #3 收紧 `expireIfActive` 的人格作用域）、
   SH-008C 所用的会话复用与 P1 信封提交、SH-008D D1 的任务条件状态机。这些提交不构成另一次 persistence 批次验收。
@@ -385,7 +385,7 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 
 通过标准：外部事件能进入 Daemon 并关联正确 Persona；WebSocket v2 能在权威 Snapshot 之后推送已提交 Event 状态，并支持断线重连后的 Snapshot 校准；不可信来源拿不到权限。
 
-**当前进度：** ADR-002（内部 Event 通知）与 ADR-003（WebSocket Hybrid）已经批准。内部通知机制（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已实现并通过独立审查，代码合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见 [`docs/reviews/CA-OPEN-01-P2-ACCEPTANCE.md`](reviews/CA-OPEN-01-P2-ACCEPTANCE.md) §5）。WS v2 **服务端**（E1–E7）已实现，各批独立审查 PASS，Owner 整批验收已签署（2026-12-10，PASS；[验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；证据链＝CA-OPEN-15 服务端验收＋SH-011 Studio 验收＋真实 Daemon E2E；[服务端验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01 状态修复（PR #68）；各批独立审查 PASS，Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解；[验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性，[SH-010 验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。RUNNING 的 `eventIngress=available_adapter_http`（status 与 `daemon_running` 日志一致）；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`。SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项＝E2E 四场景限制/既有 flake/CSP/ajv 卫生）。**P2 集成验收已签署（2026-12-18，PASS；[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md)）**。保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix。不得把内部通知、v2 服务端、SH-010 或 SH-011 的单独验收写成 P2 集成验收；P3 仍 DRAFT/未启动。
+**当前进度：** ADR-002（内部 Event 通知）与 ADR-003（WebSocket Hybrid）已经批准。内部通知机制（Outbox 类记录、Dispatcher、Subscriber/cursor、retention、DLQ、resync、G1、projection 边界、Daemon 装配、容量告警）已实现并通过独立审查，代码合并于 PR #33–#39；Owner 整批验收已签署（2026-12-05，PASS；保留项见 [`docs/reviews/CA-OPEN-01-P2-ACCEPTANCE.md`](reviews/CA-OPEN-01-P2-ACCEPTANCE.md) §5）。WS v2 **服务端**（E1–E7）已实现，各批独立审查 PASS，Owner 整批验收已签署（2026-12-10，PASS；[验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)）；**CA-OPEN-15 CLOSED（2026-12-14，Owner 委托；证据链＝CA-OPEN-15 服务端验收＋SH-011 Studio 验收＋真实 Daemon E2E；[服务端验收记录](reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。SH-010（CA-OPEN-16）E1–E6 已实现（PR #58–#65）＋F-01 状态修复（PR #68）；各批独立审查 PASS，Owner 整批验收已签署（2026-12-11，PASS；保留项＝既有 ingress flake 已由 PR #66 缓解；[验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性，[SH-010 验收记录](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md)、[Studio 验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md)）**。RUNNING 的 `eventIngress=available_adapter_http`（status 与 `daemon_running` 日志一致）；非 RUNNING 面不可用；`eventBus` capability 仍为 `assembled_no_transport`。SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项＝E2E 四场景限制/既有 flake/CSP/ajv 卫生）。**P2 集成验收已签署（2026-12-18，PASS；[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md)）**。保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix。不得把内部通知、v2 服务端、SH-010 或 SH-011 的单独验收写成 P2 集成验收；P3 分批进度见 [SH-013 工程核验](reviews/SH-013-VERIFICATION.md)。
 
 
 ### CA-OPEN-15 — WebSocket 状态同步（CLOSED）
@@ -417,7 +417,7 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 
 ### SH-013 记忆网络
 
-**状态：实施中。** E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](SH-013-E4-PLAN.md) §16）；E5–E8 未开始。集成验收预留 SH-014。
+**状态：实施中。** E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](SH-013-E4-PLAN.md) §16）；E5 已接入编码提案及幂等，E6 已接入激活与主观读取，E7 已接入遗忘事务、崩溃恢复与显式巩固窗口，E8 已接入适配器记忆客户端与出境过滤。实际运行记录和剩余边界见 [SH-013 工程核验](reviews/SH-013-VERIFICATION.md)。集成验收预留 SH-014。
 
 交付：MemoryNode / MemoryEdge、选择性编码、记忆提交器、FTS、向量索引抽象、来源分组；每人格双安全模式（①主观遗忘默认 / ②完整记录）、独立完整事实存储 `factual-record`（AEAD 密文、按人格密钥、读取闸门、访问审计）与模式切换的数据处置。
 
@@ -595,7 +595,7 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14）**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
 | SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决）；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | **已验收（2026-12-18，PASS；保留项见验收记录）**：[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md) |
-| SH-013 | P3 记忆网络实施（E0 设计已冻结；E1–E4 已合并） | **E0 已完成（FROZEN 2026-12-20）；E1–E3 已合并并验收；E4 已合并（PR #32：`factual-record` / 0010–0011 / Daemon 闸门与切换路由；P0 安全复核签署与 Owner 授权确认见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 未开始** |
+| SH-013 | P3 记忆网络实施（E0 设计已冻结，E1–E8 已合并） | **E0 已完成（FROZEN 2026-12-20）；E1–E3 已合并并验收；E4 已合并（PR #32：`factual-record` / 0010–0011 / Daemon 闸门与切换路由；P0 安全复核签署与 Owner 授权确认见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 已合并，[工程核验与限制](reviews/SH-013-VERIFICATION.md) 已列明** |
 | SH-014 | P3 记忆网络集成验收 | **预留，未开始** |
 
 ### SH-008 代码、审查与验收
