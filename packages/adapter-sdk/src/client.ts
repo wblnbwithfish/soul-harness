@@ -25,6 +25,7 @@ export type AdapterFetch = (
   url: string,
   init: {
     readonly method: 'POST';
+    readonly redirect: 'error';
     readonly headers: Readonly<Record<string, string>>;
     readonly body: string;
   },
@@ -48,6 +49,8 @@ export interface AdapterSendResult {
 }
 
 const CAPABILITY_MIN_LENGTH = 8;
+// The CLI may override the port, but never the loopback host or ingress route.
+const LOCAL_INGRESS = /^https?:\/\/127\.0\.0\.1(?::([1-9][0-9]{0,4}))?\/v1\/stimuli$/u;
 
 export function createAdapterClient(options: AdapterClientOptions): {
   send(stimulus: StimulusInputV1): Promise<AdapterSendResult>;
@@ -55,31 +58,36 @@ export function createAdapterClient(options: AdapterClientOptions): {
   if (options === null || typeof options !== 'object') {
     throw new AdapterSdkError('invalid_endpoint', 'client options are required');
   }
-  if (typeof options.capability !== 'string' || options.capability.length < CAPABILITY_MIN_LENGTH) {
+  let capability: string;
+  let url: string;
+  let fetchImpl: AdapterFetch;
+  let clock: () => number;
+  try {
+    ({
+      capability,
+      endpoint: url,
+      fetch: fetchImpl = globalThis.fetch,
+      clock = Date.now,
+    } = options);
+  } catch {
+    throw new AdapterSdkError('invalid_endpoint', 'client options are unavailable');
+  }
+  if (typeof capability !== 'string' || capability.length < CAPABILITY_MIN_LENGTH) {
     throw new AdapterSdkError('invalid_capability', 'capability must be a non-empty token');
   }
-  for (let index = 0; index < options.capability.length; index += 1) {
-    const code = options.capability.charCodeAt(index);
+  for (let index = 0; index < capability.length; index += 1) {
+    const code = capability.charCodeAt(index);
     if (code <= 32 || code === 127) {
       throw new AdapterSdkError('invalid_capability', 'capability must not contain whitespace');
     }
   }
-  let endpoint: URL;
-  try {
-    endpoint = new URL(options.endpoint);
-  } catch {
-    throw new AdapterSdkError('invalid_endpoint', 'endpoint must be a valid URL');
+  const endpoint = typeof url === 'string' ? LOCAL_INGRESS.exec(url) : null;
+  if (!endpoint || Number(endpoint[1] ?? 0) > 65535) {
+    throw new AdapterSdkError('invalid_endpoint', 'endpoint must be the loopback stimulus route');
   }
-  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
-    throw new AdapterSdkError('invalid_endpoint', 'endpoint must use http or https');
-  }
-  const fetchImpl = options.fetch ?? (globalThis.fetch as AdapterFetch | undefined);
   if (typeof fetchImpl !== 'function') {
     throw new AdapterSdkError('network', 'fetch is not available');
   }
-  const clock = options.clock ?? Date.now;
-  const url = endpoint.toString();
-  const capability = options.capability;
 
   return {
     async send(stimulus: StimulusInputV1): Promise<AdapterSendResult> {
@@ -87,13 +95,15 @@ export function createAdapterClient(options: AdapterClientOptions): {
       let sentAt: number;
       try {
         sentAt = clock();
-      } catch (error) {
-        throw new AdapterSdkError('network', 'clock failed', { cause: error });
+        if (!Number.isSafeInteger(sentAt) || sentAt < 0) throw new Error();
+      } catch {
+        throw new AdapterSdkError('network', 'clock failed');
       }
       let response: AdapterFetchResponse;
       try {
         response = await fetchImpl(url, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             authorization: `Bearer ${capability}`,
             'content-type': 'application/json',
@@ -101,41 +111,35 @@ export function createAdapterClient(options: AdapterClientOptions): {
           },
           body: JSON.stringify(validated),
         });
-      } catch (error) {
-        throw new AdapterSdkError('network', 'stimulus request failed', { cause: error });
+      } catch {
+        throw new AdapterSdkError('network', 'stimulus request failed');
       }
-      if (response.status !== 200 && response.status !== 202) {
-        throw new AdapterSdkError('http', 'stimulus request was rejected', {
-          status: response.status,
-        });
-      }
-      let body: unknown;
+      let status: number;
       try {
-        body = await response.json();
-      } catch (error) {
-        throw new AdapterSdkError('invalid_response', 'response was not JSON', {
-          cause: error,
-          status: response.status,
-        });
+        status = response.status;
+        if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error();
+      } catch {
+        throw new AdapterSdkError('invalid_response', 'invalid HTTP status');
       }
-      if (
-        typeof body !== 'object' ||
-        body === null ||
-        !isEventId((body as { readonly eventId?: unknown }).eventId) ||
-        !isEventStatus((body as { readonly status?: unknown }).status)
-      ) {
-        throw new AdapterSdkError('invalid_response', 'response was not an ACK', {
-          status: response.status,
-        });
+      if (status !== 200 && status !== 202) {
+        throw new AdapterSdkError('http', 'stimulus request was rejected', { status });
       }
-      return Object.freeze({
-        status: response.status,
-        ack: Object.freeze({
-          eventId: (body as { readonly eventId: AckResponse['eventId'] }).eventId,
-          status: (body as { readonly status: AckResponse['status'] }).status,
-        }),
-        sentAt,
-      });
+      try {
+        const body: unknown = await response.json();
+        if (typeof body === 'object' && body !== null) {
+          const { eventId, status: eventStatus } = body as Partial<AckResponse>;
+          if (isEventId(eventId) && isEventStatus(eventStatus)) {
+            return Object.freeze({
+              status,
+              ack: Object.freeze({ eventId, status: eventStatus }),
+              sentAt,
+            });
+          }
+        }
+      } catch {
+        // JSON parser errors can contain a slice of private response text.
+      }
+      throw new AdapterSdkError('invalid_response', 'response was not an ACK', { status });
     },
   };
 }

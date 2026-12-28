@@ -26,29 +26,10 @@ import { Ajv, type ValidateFunction } from 'ajv';
 import { AdapterSdkError } from './errors.js';
 import { generateRequestNonce, requireRequestNonce, type NonceOptions } from './nonce.js';
 
-const ajv = new Ajv({ allErrors: false, strict: true });
+const ajv = new Ajv({ allErrors: false, strict: true, ownProperties: true });
 const validateInput: ValidateFunction = ajv.compile(
   stimulusInputV1Schema as unknown as Record<string, unknown>,
 );
-
-function matches(value: unknown): boolean {
-  const ok = validateInput(value) === true;
-  // Ajv errors can point into payload; drop them immediately.
-  validateInput.errors = null;
-  return ok;
-}
-
-function cloneAndFreeze<T>(value: T): T {
-  let cloned: T;
-  try {
-    cloned = structuredClone(value);
-  } catch (error) {
-    throw new AdapterSdkError('invalid_stimulus', 'stimulus could not be snapshotted', {
-      cause: error,
-    });
-  }
-  return freezeDeep(cloned);
-}
 
 function freezeDeep<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
@@ -73,13 +54,30 @@ function freezeDeep<T>(value: T): T {
  * time.
  */
 export function validateStimulusInput(value: unknown): StimulusInputV1 {
-  if (!matches(value)) {
-    throw new AdapterSdkError(
-      'invalid_stimulus',
-      'stimulus must be a closed soul.stimulus.input.v1 document',
-    );
+  return validateSnapshot(snapshotStimulus(value));
+}
+
+function snapshotStimulus<T>(value: T): T {
+  try {
+    // Snapshot before validation so a getter cannot replace a checked field.
+    return structuredClone(value);
+  } catch {
+    throw new AdapterSdkError('invalid_stimulus', 'stimulus could not be snapshotted');
   }
-  return cloneAndFreeze(value as StimulusInputV1);
+}
+
+function validateSnapshot(snapshot: unknown): StimulusInputV1 {
+  try {
+    if (validateInput(snapshot)) return freezeDeep(snapshot as StimulusInputV1);
+  } catch {
+    // Never retain a getter, cloning or validator error as a cause.
+  } finally {
+    validateInput.errors = null;
+  }
+  throw new AdapterSdkError(
+    'invalid_stimulus',
+    'stimulus must be a closed soul.stimulus.input.v1 document',
+  );
 }
 
 export interface StimulusDraft {
@@ -102,9 +100,10 @@ export type StimulusBuildOptions = NonceOptions;
  * logical delivery and produces a new nonce.
  */
 export function buildStimulusInput(
-  draft: StimulusDraft,
+  input: StimulusDraft,
   options: StimulusBuildOptions = {},
 ): StimulusInputV1 {
+  const draft = snapshotStimulus(input);
   if (draft === null || typeof draft !== 'object') {
     throw new AdapterSdkError('invalid_stimulus', 'stimulus draft must be an object');
   }
@@ -137,7 +136,7 @@ export function buildStimulusInput(
     payload: draft.payload,
     ...(draft.occurredAt === undefined ? {} : { occurredAt: draft.occurredAt }),
   };
-  return validateStimulusInput(candidate);
+  return validateSnapshot(candidate);
 }
 
 /**

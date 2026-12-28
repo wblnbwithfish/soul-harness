@@ -23,12 +23,12 @@ export interface NonceOptions {
 }
 
 export function generateRequestNonce(options: NonceOptions = {}): RequestNonce {
-  const random = options.randomBytes ?? nodeRandomBytes;
   let bytes: Uint8Array;
   try {
+    const random = options.randomBytes ?? nodeRandomBytes;
     bytes = random(NONCE_BYTES);
-  } catch (error) {
-    throw new AdapterSdkError('invalid_nonce', 'nonce source failed', { cause: error });
+  } catch {
+    throw new AdapterSdkError('invalid_nonce', 'nonce source failed');
   }
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < MIN_NONCE_BYTES) {
     throw new AdapterSdkError('invalid_nonce', 'nonce source returned fewer than 96 bits');
