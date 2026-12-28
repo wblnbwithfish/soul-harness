@@ -116,7 +116,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 15, 'SH-013 E7.R1-B2 must migrate through 0015');
+  assert.equal(result.currentVersion, 16, 'SH-013 E7C must migrate through 0016');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -1055,7 +1055,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 15, 'E7.R1-B2 adds migration 0015');
+    assert.equal(versions.at(-1).version, 16, 'E7C adds migration 0016');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');

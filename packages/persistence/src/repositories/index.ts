@@ -27,6 +27,7 @@ import { createActivationStateRepository } from './activation-states.js';
 import { createFactualGateAuditRepository } from './factual-gate-audits.js';
 import { createFactualRecordRepository } from './factual-records.js';
 import { createMemoryEdgeRepository } from './memory-edges.js';
+import { createMemoryConsolidationRepository } from './memory-consolidation.js';
 import { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 import { createMemoryFragmentRepository } from './memory-fragments.js';
 import { createMemoryNodeRepository } from './memory-nodes.js';
@@ -241,6 +242,18 @@ export type {
   RowKeyEvidence,
 } from './memory-key-audit.js';
 
+export {
+  createMemoryConsolidationRepository,
+  MAX_CONSOLIDATION_NODES,
+} from './memory-consolidation.js';
+export type {
+  ConsolidationNode,
+  ConsolidationCommit,
+  ConsolidationCommitResult,
+  ConsolidationSnapshot,
+  MemoryConsolidationRepository,
+} from './memory-consolidation.js';
+
 export { createMemoryEncodeBatchRepository } from './memory-encode-batches.js';
 export type {
   MemoryEncodeBatchInput,
@@ -356,6 +369,7 @@ export function createRepositories(
     memoryNodes: createMemoryNodeRepository(store, maintenanceOptions),
     memoryFragments: createMemoryFragmentRepository(store, maintenanceOptions),
     memoryEdges: createMemoryEdgeRepository(store),
+    memoryConsolidation: createMemoryConsolidationRepository(store),
     memoryEncodes: createMemoryEncodeBatchRepository(store, maintenanceOptions),
     memoryKeyLedger: createMemoryKeyLedgerRepository(store, maintenanceOptions),
     memoryForgetAftercare: createMemoryForgetAftercareRepository(store, maintenanceOptions),
