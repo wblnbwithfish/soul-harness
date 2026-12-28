@@ -213,4 +213,42 @@ describe('E8 minimal subjective egress', () => {
     }
     expect(transport).toHaveBeenCalledTimes(2);
   });
+  it('removes both halves of identifiers at every internal UTF-16 split position', async () => {
+    const cases = [
+      'password=synthetic',
+      'API_KEY=synthetic',
+      '密码=天空中的云',
+      '姓名:示例姓名',
+      '138-0013-8000',
+      '123-45-6789',
+      '4111 1111 1111 1111',
+      'synthetic@example.invalid',
+      'sk-proj-fictitious-token',
+      CAP,
+      '-----BEGIN PRIVATE KEY-----hidden-----END PRIVATE KEY-----',
+      PERSONA,
+      'DE89 3704 0044 0532 0130 00',
+      '11010519491231002X',
+      'secret:一段文本',
+      'Authorization: Bearer simulated',
+      'ghp_synthetic',
+      '验证码为123456',
+      '微信号:synthetic',
+    ];
+    const { client, transport } = fixture();
+    const misses: number[][] = [];
+    for (const [index, text] of cases.entries()) {
+      for (let position = 1; position < text.length; position++) {
+        transport.mockResolvedValueOnce(json(active(text.slice(position))));
+        await client.sendSubjective(
+          selection(text.slice(0, position), 0),
+          ({ stimulus, fragments }) => {
+            if ([stimulus, ...fragments].some((part) => part.trim() && part !== MASK))
+              misses.push([index, position]);
+          },
+        );
+      }
+    }
+    expect(misses).toEqual([]);
+  });
 });

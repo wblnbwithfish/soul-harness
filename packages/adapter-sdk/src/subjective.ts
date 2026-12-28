@@ -47,15 +47,15 @@ function fold(text: string): string {
 // Each match marks every intersecting field, including across field boundaries.
 // Use bounded prefixes, never an unbounded search for a following separator.
 const PRIVATE_TEXT = [
-  /(?:password|passwd|passcode|passphrase|pwd[:=]|pin[:=]|api[-_]?key|access[-_]?key|secret|token[:=]|(?:access|refresh|auth)[-_]?token|bearer|authorization[:=]|privatekey|密码|口令|密钥|秘钥|私钥|验证码|授权码|令牌)[:=]?[a-z0-9._~+/=-]*/gu,
+  /(?:password|passwd|passcode|passphrase|pwd[:=]|pin[:=]|api[-_]?key|access[-_]?key|secret|token[:=]|(?:access|refresh|auth)[-_]?token|bearer|authorization[:=]|privatekey|密码|口令|密钥|秘钥|私钥|验证码|授权码|令牌)[:=]?[\p{L}\p{Nd}._~+/=!-]*/gu,
   /(?:soul_apt_|sk[-_]|[pr]k_(?:live|test)_|gh[pousr]_|github_pat_|xox[baprs]-|(?:akia|asia)[a-z0-9]{16}|eyj[a-z0-9_-]{6,}\.)[a-z0-9._~+/=-]*/gu,
-  /(?:身份证|手机号|电话号码|姓名[:=是]|住址|家庭地址|银行卡|信用卡|银行账号|护照号|mynameis|(?:ssn|passport|fullname|address|cvv|cvc|iban)[:=])/gu,
+  /(?:身份证|手机号|电话号码|微信号|微信id|姓名[:=是]|住址|家庭地址|银行卡|信用卡|银行账号|护照号|mynameis|(?:ssn|passport|fullname|address|cvv|cvc|iban|wechat)[:=])[:=]?[\p{L}\p{Nd}._~+/=!-]*/gu,
   /(?:psn|evt|ses|thr|run|mem|frg|edg)_[a-z0-9]{26}|subjective:frg\./gu,
   /[a-z0-9._%+-]{0,64}@[a-z0-9.-]*/gu,
   /(?:[0-9]{1,3}\.){3}[0-9]{1,3}/gu,
 ];
 // No reliance on a checksum, correct issuing country or valid card prefix.
-const PRIVATE_NUMBERS = [/\p{Nd}{9,}/gu, /[a-z]{2}[0-9]{2}[a-z0-9]{11,30}/gu];
+const PRIVATE_NUMBERS = [/\p{Nd}{9,}x?/gu, /[a-z]{2}[0-9]{2}[a-z0-9]{11,30}/gu];
 
 function mark(parts: readonly string[], rules: readonly RegExp[], blocked: boolean[]): void {
   const joined = parts.join('');
@@ -92,7 +92,7 @@ function redact(fields: readonly string[]): string[] {
       (text, i) =>
         blocked[i] &&
         (/-----|^@|@$/u.test(text) ||
-          /(?:password|passwd|passcode|api[-_]?key|secret|token|bearer|密码|密钥|口令|验证码|令牌|姓名|住址|手机号|身份证|账号|护照号)[:=是]*$/u.test(
+          /(?:password|passwd|passcode|api[-_]?key|secret|token|bearer|密码|密钥|口令|验证码|令牌|姓名|住址|手机号|微信号|微信id|身份证|账号|护照号)[:=是]*$/u.test(
             text,
           )),
     )
