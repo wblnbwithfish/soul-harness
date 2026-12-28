@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+﻿import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   api,
@@ -21,9 +21,14 @@ async function rotate(adapterId: string): Promise<string> {
   return result.body.capability;
 }
 
+// Process startup and first-run SQLite migrations belong to fixture setup.
+// Keep the protocol deadlines and the real overlap window independent of boot.
 describe('Daemon adapter rotation overlap default', () => {
-  it('invalidates the old capability immediately when overlap is not configured', async () => {
+  beforeEach(async () => {
     await openDaemon();
+  });
+
+  it('invalidates the old capability immediately when overlap is not configured', async () => {
     const personaId = await createPersona('rotation default');
     const adapterId = 'rotation-default';
     const source = 'rotation.default';
@@ -59,9 +64,14 @@ describe('Daemon adapter rotation overlap default', () => {
     });
     expect(newAccepted.status).toBe(202);
   });
+});
+
+describe('Daemon adapter rotation with explicit overlap', () => {
+  beforeEach(async () => {
+    await openDaemon({ SOUL_ADAPTER_ROTATION_OVERLAP_MS: '2000' });
+  });
 
   it('keeps the old capability until retireAt when overlap is explicitly configured', async () => {
-    await openDaemon({ SOUL_ADAPTER_ROTATION_OVERLAP_MS: '2000' });
     const personaId = await createPersona('rotation overlap');
     const adapterId = 'rotation-overlap';
     const source = 'rotation.overlap';
