@@ -1,5 +1,5 @@
 /**
- * `@soul-harness/adapter-sdk` — SH-010 E1.
+ * `@soul-harness/adapter-sdk` — SH-010 E1 and SH-013 E8.
  *
  * Workspace dependency: only `@soul-harness/contracts`.
  * It does not depend on runtime, daemon, or persistence. It does not issue or
@@ -8,6 +8,13 @@
  * contract shape, not the E2 production Registry.
  */
 
+export {
+  createAdapterMemoryClient,
+  type AdapterMemoryClient,
+  type AdapterMemoryOptions,
+  type EphemeralRead,
+} from './memory-client.js';
+export type { AdapterMemoryProposal, AdapterProposalReceipt } from './memory-wire.js';
 export { AdapterSdkError, type AdapterSdkErrorCode } from './errors.js';
 export { generateRequestNonce, requireRequestNonce, type NonceOptions } from './nonce.js';
 export {

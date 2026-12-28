@@ -4,6 +4,8 @@ export type AdapterSdkErrorCode =
   | 'invalid_capability'
   | 'invalid_stimulus'
   | 'invalid_nonce'
+  | 'invalid_memory_request'
+  | 'ephemeral_consumed'
   | 'invalid_response'
   | 'network'
   | 'http';
