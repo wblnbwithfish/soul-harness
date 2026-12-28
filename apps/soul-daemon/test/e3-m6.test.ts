@@ -1,21 +1,16 @@
 import { randomBytes } from 'node:crypto';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   api,
   createPersona,
   issueCapability,
   sendStimulus,
-  startRealDaemon,
-  type RealDaemon,
+  useRealDaemon,
 } from './helpers/ws-v2-fault-fixtures.js';
 
-const daemons: RealDaemon[] = [];
-
-afterEach(async () => {
-  for (const daemon of daemons.splice(0)) await daemon.stop();
-});
+const startRealDaemon = useRealDaemon();
 
 function marker(): string {
   return `e3-body-marker-${randomBytes(12).toString('hex')}`;
@@ -24,7 +19,6 @@ function marker(): string {
 describe('SH-012 E3 M6 dedupe, rate limit and audit', () => {
   it('dedupes the same capability + adapterEventRef with the same eventId and no extra Event', async () => {
     const daemon = await startRealDaemon({ SOUL_LOG_LEVEL: 'debug' });
-    daemons.push(daemon);
     const personaId = await createPersona('E3 M6 Dedupe');
     const adapterId = 'e3-m6-dedupe';
     const source = 'e3.m6.dedupe';
@@ -89,7 +83,6 @@ describe('SH-012 E3 M6 dedupe, rate limit and audit', () => {
       SOUL_ADAPTER_STIMULUS_RATE_PER_SECOND: '1',
       SOUL_ADAPTER_STIMULUS_RATE_BURST: '1',
     });
-    daemons.push(daemon);
     const personaId = await createPersona('E3 M6 Rate');
     const adapterId = 'e3-m6-rate';
     const source = 'e3.m6.rate';

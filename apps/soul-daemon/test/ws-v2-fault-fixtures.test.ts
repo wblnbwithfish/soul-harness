@@ -8,12 +8,11 @@ import {
   openV2,
   sendStimulus,
   sleep,
-  startRealDaemon,
-  type RealDaemon,
+  useRealDaemon,
   type V2Probe,
 } from './helpers/ws-v2-fault-fixtures.js';
 
-const daemons: RealDaemon[] = [];
+const startDevelopmentDaemon = useRealDaemon();
 const probes: V2Probe[] = [];
 const rawSockets: WebSocket[] = [];
 
@@ -26,14 +25,7 @@ afterEach(async () => {
       // Already closed.
     }
   }
-  for (const daemon of daemons.splice(0)) await daemon.stop();
 });
-
-async function startDevelopmentDaemon(env: Record<string, string> = {}): Promise<RealDaemon> {
-  const daemon = await startRealDaemon(env);
-  daemons.push(daemon);
-  return daemon;
-}
 
 async function openRaw(socket: WebSocket): Promise<void> {
   rawSockets.push(socket);
@@ -79,6 +71,17 @@ function waitSessionClose(socket: WebSocket): Promise<{ code: number; reason: st
 }
 
 describe('SH-012 E1 real-daemon v2 fault fixtures', () => {
+  it('does not mistake another fixture on the fixed port for the new child', async () => {
+    const first = await startDevelopmentDaemon();
+    await expect(
+      startDevelopmentDaemon({ SOUL_ADAPTER_ROTATION_OVERLAP_MS: '2000' }),
+    ).rejects.toThrow('http_api_start_failed');
+
+    const status = await api<{ pid: number }>('/v1/status');
+    expect(status.status).toBe(200);
+    expect(status.body.pid).toBe(first.spawned.child.pid);
+  }, 30_000);
+
   it('triggers a real gap through the public disable → retention prune → enable/resync path', async () => {
     const daemon = await startDevelopmentDaemon({
       SOUL_NOTIFICATION_TTL_MS: '1000',

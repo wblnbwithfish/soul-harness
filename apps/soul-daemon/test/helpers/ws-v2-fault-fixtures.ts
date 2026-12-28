@@ -11,17 +11,19 @@ import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { beforeAll, onTestFinished } from 'vitest';
+
+import { terminateChild, watchChild } from './child-watch.js';
 import { buildDaemonApp, removeTempDir, spawnDaemon, type SpawnedDaemon } from './harness.js';
 
 export const DAEMON_URL = 'http://127.0.0.1:18700';
 export const DAEMON_WS_URL = 'ws://127.0.0.1:18700/v1/ws';
 export const FIXTURE_TOKEN = `e1_${'x'.repeat(40)}`;
 
-export interface RealDaemon {
+interface RealDaemon {
   readonly spawned: SpawnedDaemon;
   readonly dir: string;
   readonly token: string;
-  stop(): Promise<void>;
 }
 
 export interface ApiResult<T = unknown> {
@@ -30,8 +32,13 @@ export interface ApiResult<T = unknown> {
   readonly text: string;
 }
 
-export async function startRealDaemon(env: Record<string, string> = {}): Promise<RealDaemon> {
-  buildDaemonApp();
+/** Build once per suite, outside the individual protocol test deadlines. */
+export function useRealDaemon(): typeof startRealDaemon {
+  beforeAll(() => buildDaemonApp(), 60_000);
+  return startRealDaemon;
+}
+
+async function startRealDaemon(env: Record<string, string> = {}): Promise<RealDaemon> {
   const dir = mkdtempSync(join(tmpdir(), 'sh012-e1-'));
   const tokenFile = join(dir, 'api.token');
   writeFileSync(tokenFile, `${FIXTURE_TOKEN}\n`, { mode: 0o600 });
@@ -40,40 +47,43 @@ export async function startRealDaemon(env: Record<string, string> = {}): Promise
   const spawned = spawnDaemon({
     env: {
       SOUL_DATA_DIR: dir,
-      SOUL_LOG_LEVEL: 'error',
+      SOUL_LOG_LEVEL: 'info',
       SOUL_NOTIFICATION_POLL_MS: '50',
       ...env,
     },
   });
 
-  const stop = async (): Promise<void> => {
-    const child = spawned.child;
-    if (child.exitCode === null) {
-      child.kill('SIGKILL');
-    }
-    await spawned.waitForExit(10_000).catch(() => undefined);
+  // Register before awaiting readiness. A test can time out while its child
+  // is still starting. Let afterEach close sockets before killing the child.
+  const { child } = spawned;
+  // The watchdog starts at spawn. Allow the longest case (30 s) plus cleanup.
+  const watch = watchChild(child, { timeoutMs: 40_000 });
+  onTestFinished(async () => {
+    await terminateChild({ child, watch });
     removeTempDir(dir);
-  };
+  });
 
-  try {
-    await waitForReady();
-  } catch (error) {
-    await stop();
-    throw error;
-  }
-
-  return { spawned, dir, token: FIXTURE_TOKEN, stop };
+  await waitForReady(spawned);
+  return { spawned, dir, token: FIXTURE_TOKEN };
 }
 
-async function waitForReady(): Promise<void> {
+async function waitForReady({ child, records, waitForExit }: SpawnedDaemon): Promise<void> {
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    try {
-      const response = await fetch(`${DAEMON_URL}/v1/health/ready`);
-      if (response.ok) return;
-    } catch {
-      // Not listening yet.
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+      const code = await waitForExit();
+      if (code === 5 && records.some((r) => r['code'] === 'http_api_start_failed')) {
+        throw new Error('real daemon exited before readiness (http_api_start_failed)');
+      }
+      throw new Error('real daemon exited before readiness');
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // Every fixture uses the same port and token. Only probe it after our
+    // own child has reported a successful bind and reached RUNNING.
+    if (records.some((r) => r['event'] === 'daemon_running' && r['pid'] === child.pid)) {
+      const response = await fetch(`${DAEMON_URL}/v1/health/ready`);
+      const health = (await response.json()) as { status: string };
+      if (response.ok && health.status === 'ready') return;
+    }
+    await sleep(250);
   }
   throw new Error('real daemon did not become ready');
 }

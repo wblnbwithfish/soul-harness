@@ -7,12 +7,11 @@ import {
   openV2,
   sendStimulus,
   sleep,
-  startRealDaemon,
-  type RealDaemon,
+  useRealDaemon,
   type V2Probe,
 } from './helpers/ws-v2-fault-fixtures.js';
 
-const daemons: RealDaemon[] = [];
+const startRealDaemon = useRealDaemon();
 const probes: V2Probe[] = [];
 const rawSockets: WebSocket[] = [];
 
@@ -25,7 +24,6 @@ afterEach(async () => {
       // Already closed.
     }
   }
-  for (const daemon of daemons.splice(0)) await daemon.stop();
 });
 
 function waitForClose(socket: WebSocket): Promise<{ code: number; reason: string }> {
@@ -95,7 +93,6 @@ describe('SH-012 E4 M7 real-daemon WS v2 protocol', () => {
       SOUL_NOTIFICATION_V2_PAGE_SIZE: '1',
       SOUL_NOTIFICATION_V2_MAX_ITEMS_PER_SNAPSHOT: '5',
     });
-    daemons.push(daemon);
     const personaId = await createPersona('E4 M7 Protocol');
     const adapterId = 'e4-m7';
     const source = 'e4.m7';
@@ -193,7 +190,6 @@ describe('SH-012 E4 M7 real-daemon WS v2 protocol', () => {
       SOUL_NOTIFICATION_V2_PAGE_SIZE: '1',
       SOUL_NOTIFICATION_V2_MAX_ITEMS_PER_SNAPSHOT: '2',
     });
-    daemons.push(daemon);
     const personaId = await createPersona('E4 M7 Limits');
     const adapterId = 'e4-m7-limits';
     const source = 'e4.m7.limits';
