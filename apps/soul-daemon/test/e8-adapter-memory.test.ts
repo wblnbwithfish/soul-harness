@@ -39,7 +39,14 @@ const OMITTED = 'E8-未点选的主观记忆';
 const SENSITIVE = 'E8-敏感-密码=不应出境';
 const HISTORY = 'E8-载荷中的历史';
 const SECOND = 'E8-另一个人格';
-const secrets = [NOW, SAFE, OMITTED, SENSITIVE, HISTORY, SECOND];
+const RECALL = [
+  '试样甲：清晨的雨伞',
+  '试样乙：一壶热茶',
+  '试样丙：雨伞补丁',
+  '试样丁：安静的书架',
+  '试样戊：清晨的雨伞',
+] as const;
+const secrets = [NOW, SAFE, OMITTED, SENSITIVE, HISTORY, SECOND, ...RECALL];
 
 function verifyDisk(dir: string) {
   for (const file of readdirSync(dir, { withFileTypes: true })) {
@@ -141,7 +148,11 @@ async function fixture() {
     return { personaId, adapterId, client, capability };
   }
 
-  async function admit(name: string, texts: string[]) {
+  async function admit(
+    name: string,
+    texts: readonly string[],
+    edges: AdapterMemoryProposal['edges'] = [],
+  ) {
     const {
       persona: { id: personaId },
     } = await admin<{ persona: { id: PersonaId } }>('personas', { displayName: name }, 201);
@@ -166,10 +177,7 @@ async function fixture() {
       baseVersion: baseline.baseVersion,
       baseEpoch: baseline.activeSet.baseEpoch,
       nodes: texts.map((text, i) => ({ tempId: 'n' + i, kind: 'Experience', text })),
-      edges:
-        texts.length < 2
-          ? []
-          : [{ tempId: 'e1', fromTempId: 'n0', toTempId: 'n1', relation: 'Causal' }],
+      edges,
     };
     const receipt = await client.propose(proposal);
     expect(receipt.status).toBe('committed');
@@ -198,7 +206,11 @@ async function fixture() {
 
 it('E8 admits, encodes, recalls and filters over loopback, then honors forgetting and revocation', async () => {
   const { admit, issue, admin, verify, dir } = await fixture();
-  const a = await admit('e8-a', [SAFE, SENSITIVE, OMITTED]);
+  const a = await admit(
+    'e8-a',
+    [SAFE, SENSITIVE, OMITTED],
+    [{ tempId: 'e1', fromTempId: 'n0', toTempId: 'n1', relation: 'Causal' }],
+  );
   const retry = await a.client.propose(a.proposal);
   expect(retry.status).toBe('duplicate');
   expect([...retry.nodeIds].sort()).toEqual([...a.request.seedNodeIds].sort());
@@ -284,5 +296,96 @@ it('E8 rejects other personas, preserves their graph on forget and never sends f
   });
   const other = (await b.client.read(b.request)).take();
   expect(other.activeSet.fragments.map((f) => f.text)).toEqual([SECOND]);
+  await verify();
+}, 30_000);
+
+it('SH-013 ranks a strong two-step association ahead of a weak direct match and excludes unrelated text', async () => {
+  const { admit, admin, verify } = await fixture();
+  const { client, personaId, stimulus, graph } = await admit('association', RECALL, [
+    {
+      tempId: 'cause',
+      fromTempId: 'n0',
+      toTempId: 'n1',
+      relation: 'Causal',
+      weight: 1,
+      confidence: 1,
+    },
+    {
+      tempId: 'meaning',
+      fromTempId: 'n0',
+      toTempId: 'n2',
+      relation: 'Semantic',
+      weight: 0.2,
+      confidence: 1,
+    },
+    {
+      tempId: 'sequence',
+      fromTempId: 'n1',
+      toTempId: 'n3',
+      relation: 'Temporal',
+      weight: 1,
+      confidence: 1,
+    },
+  ]);
+  // Identify the original nodes by their own fragments, independent of ID allocation order.
+  function find(index: number) {
+    const fragment = graph.fragments.find((f) => f.text === RECALL[index]);
+    if (!fragment) throw new Error('test fragment is missing');
+    return fragment;
+  }
+  const entry = find(0),
+    via = find(1),
+    direct = find(2),
+    indirect = find(3),
+    unrelated = find(4);
+  const seed = { personaId, seedNodeIds: [entry.nodeId] };
+  const all = (await client.read(seed)).take();
+  expect(all.activeSet.nodes.map((n) => n.nodeId)).toStrictEqual([
+    entry.nodeId,
+    via.nodeId,
+    indirect.nodeId,
+    direct.nodeId,
+  ]);
+  // E5 gain=1 and decay=0.1. E6 applies 0.5 hop damping on each directed edge.
+  const expected = [1, 0.45, 0.2025, 0.09];
+  all.activeSet.nodes.forEach((node, i) => expect(node.activation).toBeCloseTo(expected[i]!, 10));
+  expect(all.activeSet.edges.map((e) => e.relation)).toEqual(['Causal', 'Temporal', 'Semantic']);
+  expect(all.activeSet.fragments.map((f) => f.fragmentId)).not.toContain(unrelated.fragmentId);
+  expect(all.truncated).toBe(false);
+
+  const request = { ...seed, limit: 3 };
+  const limited = (await client.read(request)).take();
+  expect(limited.truncated).toBe(true);
+  expect(limited.activeSet.nodes).toEqual(all.activeSet.nodes.slice(0, 3));
+  expect(limited.activeSet.edges).toEqual(all.activeSet.edges.slice(0, 2));
+  expect(limited.activeSet.fragments.map((f) => f.text)).toEqual([RECALL[0], RECALL[1], RECALL[3]]);
+  expect((await client.read(request)).take()).toEqual(limited);
+  const reverse = (await client.read({ personaId, seedNodeIds: [indirect.nodeId] })).take();
+  expect(reverse.activeSet.nodes.map((n) => n.nodeId)).toEqual([indirect.nodeId]);
+
+  const sent: SubjectivePayload[] = [];
+  const sink = (payload: SubjectivePayload) => {
+    sent.push(payload);
+  };
+  await client.sendSubjective({ stimulus, request, fragmentIds: [indirect.fragmentId] }, sink);
+  await expect(
+    client.sendSubjective({ stimulus, request, fragmentIds: [direct.fragmentId] }, sink),
+  ).rejects.toMatchObject({ code: 'invalid_egress' });
+  expect(sent).toStrictEqual([{ stimulus: NOW, fragments: [RECALL[3]] }]);
+
+  expect(await admin('memory/forget', { personaId })).toMatchObject({
+    epoch: 2,
+    deletedNodes: 5,
+    deletedEdges: 3,
+    deletedFragments: 5,
+  });
+  const forgotten = (await client.read(seed)).take();
+  expect(forgotten.activeSet).toStrictEqual({
+    personaId,
+    baseEpoch: 2,
+    nodes: [],
+    edges: [],
+    fragments: [],
+  });
   await verify();
 }, 30_000);
