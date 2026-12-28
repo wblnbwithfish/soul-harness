@@ -21,6 +21,12 @@ import {
   type AdapterMemoryProposal,
   type AdapterProposalReceipt,
 } from './memory-wire.js';
+import {
+  sendSubjective,
+  type SubjectiveSelection,
+  type SubjectiveSink,
+  type RedactionCounts,
+} from './subjective.js';
 
 const ORIGIN = 'http://127.0.0.1:18700/v1/';
 const CAPABILITY = /^soul_apt_[A-Za-z0-9_-]{43}$/u;
@@ -39,6 +45,7 @@ export interface EphemeralRead<T> {
 }
 
 export interface AdapterMemoryClient {
+  sendSubjective(input: SubjectiveSelection, sink: SubjectiveSink): Promise<RedactionCounts>;
   read(request: MemoryReadRequest): Promise<EphemeralRead<MemoryReadResponse>>;
   propose(proposal: AdapterMemoryProposal): Promise<AdapterProposalReceipt>;
   readFact(request: FactualGateRequest): Promise<EphemeralRead<FactualGateResponse>>;
@@ -149,6 +156,9 @@ export function createAdapterMemoryClient(options: AdapterMemoryOptions): Adapte
   }
 
   return {
+    sendSubjective(input, sink) {
+      return sendSubjective(input, sink, personaId, active);
+    },
     async read(input) {
       return once(await active(input));
     },

@@ -15,6 +15,12 @@ export {
   type EphemeralRead,
 } from './memory-client.js';
 export type { AdapterMemoryProposal, AdapterProposalReceipt } from './memory-wire.js';
+export type {
+  RedactionCounts,
+  SubjectivePayload,
+  SubjectiveSelection,
+  SubjectiveSink,
+} from './subjective.js';
 export { AdapterSdkError, type AdapterSdkErrorCode } from './errors.js';
 export { generateRequestNonce, requireRequestNonce, type NonceOptions } from './nonce.js';
 export {
