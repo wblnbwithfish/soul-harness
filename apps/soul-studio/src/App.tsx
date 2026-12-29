@@ -1,6 +1,7 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { createApi, type StudioApi } from './api/client';
+import { createApi, DEFAULT_BASE_URL, type StudioApi } from './api/client';
+import { isLocalSession, revokeLocalSession } from './auth/local-session';
 import { TokenStore } from './auth/token-store';
 import { Layout } from './components/Layout';
 import { ConnectionPage } from './pages/ConnectionPage';
@@ -14,7 +15,7 @@ import { useRoute } from './routing/use-route';
 import { useV2Session } from './ws/use-v2-session';
 
 function baseUrl(): string {
-  return (import.meta.env['VITE_SOUL_API_BASE'] as string | undefined) ?? 'http://127.0.0.1:18700';
+  return (import.meta.env['VITE_SOUL_API_BASE'] as string | undefined) ?? DEFAULT_BASE_URL;
 }
 
 function notFound(): ReactNode {
@@ -27,20 +28,41 @@ function notFound(): ReactNode {
   );
 }
 
-export function App(): ReactNode {
-  const store = useMemo(() => new TokenStore(), []);
+interface AppProps {
+  readonly initialStore?: TokenStore;
+}
+
+export function App({ initialStore }: AppProps): ReactNode {
+  const store = useMemo(() => initialStore ?? new TokenStore(), [initialStore]);
   const [token, setToken] = useState<string | null>(() => store.load());
+  const [notice, setNotice] = useState<string | null>(null);
   const route = useRoute();
-  const v2 = useV2Session(token, baseUrl());
+  const endpoint = isLocalSession(token) ? DEFAULT_BASE_URL : baseUrl();
+  const v2 = useV2Session(token, endpoint);
+
+  const expired = useCallback(() => {
+    if (!isLocalSession(token) || store.load() !== token) return;
+    store.clear();
+    setToken(null);
+    setNotice('本机会话已失效，请在启动窗口按回车重新打开 Studio。');
+  }, [store, token]);
+  useEffect(() => {
+    if (v2.error === 'auth_failed') expired();
+  }, [v2.error, expired]);
+
   const api: StudioApi | null = useMemo(
-    () => (token === null ? null : createApi(token, { baseUrl: baseUrl() })),
-    [token],
+    () =>
+      token === null ? null : createApi(token, { baseUrl: endpoint, onUnauthorized: expired }),
+    [token, endpoint, expired],
   );
 
   async function connect(value: string, remember: boolean): Promise<void> {
-    const next = createApi(value, { baseUrl: baseUrl() });
+    const next = createApi(value, {
+      baseUrl: isLocalSession(value) ? DEFAULT_BASE_URL : baseUrl(),
+    });
     await next.getStatus();
     store.save(value, remember);
+    setNotice(null);
     setToken(value);
     navigate({ page: 'overview' });
   }
@@ -48,10 +70,17 @@ export function App(): ReactNode {
   function disconnect(): void {
     store.clear();
     setToken(null);
+    if (isLocalSession(token)) {
+      void revokeLocalSession(token).then((revoked) => {
+        if (!revoked && store.load() === null) {
+          setNotice('已清除此标签页的会话。未能确认服务端撤销，请关闭启动窗口以结束所有连接。');
+        }
+      });
+    }
   }
 
   if (token === null || api === null) {
-    return <ConnectionPage baseUrl={baseUrl()} onConnect={connect} />;
+    return <ConnectionPage baseUrl={baseUrl()} onConnect={connect} notice={notice} />;
   }
 
   function content(): ReactNode {

@@ -58,4 +58,5 @@ export interface Readiness {
 export interface ApiOptions {
   readonly baseUrl?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onUnauthorized?: () => void;
 }

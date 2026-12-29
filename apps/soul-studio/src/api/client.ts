@@ -1,6 +1,6 @@
 import type { ApiOptions, EventView, PersonaView, Readiness, StatusView } from './types';
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:18700';
+export const DEFAULT_BASE_URL = 'http://127.0.0.1:18700';
 
 export type ApiErrorKind =
   | 'authentication'
@@ -67,12 +67,12 @@ function baseUrl(options: ApiOptions | undefined): string {
 }
 
 async function request<T>(
-  token: string,
+  token: string | null,
   path: string,
   init: RequestInit,
   options: ApiOptions | undefined,
 ): Promise<T> {
-  if (token.length === 0) {
+  if (token === '') {
     throw new ApiError('authentication');
   }
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -81,16 +81,18 @@ async function request<T>(
     const headers = new Headers(init.headers);
     headers.set('accept', 'application/json');
     if (init.body !== undefined) headers.set('content-type', 'application/json');
-    headers.set('authorization', `Bearer ${token}`);
+    if (token !== null) headers.set('authorization', `Bearer ${token}`);
     response = await fetchImpl(`${baseUrl(options)}${path}`, {
       ...init,
       credentials: 'omit',
+      redirect: 'error',
       cache: 'no-store',
       headers,
     });
   } catch {
     throw new ApiError('network');
   }
+  if (response.status === 401) options?.onUnauthorized?.();
   if (!response.ok) {
     throw new ApiError(mapStatus(response.status), response.status);
   }
@@ -123,11 +125,10 @@ export function createApi(token: string, options?: ApiOptions): StudioApi {
   const get = <T>(path: string): Promise<T> => request<T>(token, path, { method: 'GET' }, opts);
   return {
     getStatus: () => get<StatusView>('/v1/status'),
-    getLive: () => get<{ readonly status: string }>('/v1/health/live'),
-    getReadiness: async () => {
-      const response = await fetchImplReadiness(token, opts);
-      return response;
-    },
+    // Both health probes are public. A Bearer would unnecessarily trigger
+    // two extra CORS preflights against the shared loopback rate limit.
+    getLive: () => request(null, '/v1/health/live', { method: 'GET' }, opts),
+    getReadiness: () => fetchImplReadiness(opts),
     listPersonas: async (limit = 50) => {
       const body = await get<{ readonly personas: readonly PersonaView[] }>(
         `/v1/personas?limit=${encodeURIComponent(String(limit))}`,
@@ -164,19 +165,16 @@ export function createApi(token: string, options?: ApiOptions): StudioApi {
   };
 }
 
-async function fetchImplReadiness(
-  token: string,
-  options: ApiOptions | undefined,
-): Promise<Readiness> {
-  if (token.length === 0) throw new ApiError('authentication');
+async function fetchImplReadiness(options: ApiOptions | undefined): Promise<Readiness> {
   const fetchImpl = options?.fetchImpl ?? fetch;
   let response: Response;
   try {
     response = await fetchImpl(`${baseUrl(options)}/v1/health/ready`, {
       method: 'GET',
       credentials: 'omit',
+      redirect: 'error',
       cache: 'no-store',
-      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+      headers: { accept: 'application/json' },
     });
   } catch {
     throw new ApiError('network');

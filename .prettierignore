@@ -10,6 +10,8 @@ packages/*/README.md
 **/node_modules/
 **/.turbo/
 **/coverage/
+apps/soul-studio/test-results/
+apps/soul-studio/playwright-report/
 pnpm-lock.yaml
 
 # Test fixtures are byte-stable inputs; reformatting them would churn the diffs

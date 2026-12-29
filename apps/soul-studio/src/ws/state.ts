@@ -786,7 +786,10 @@ export function reduceV2(state: V2State, action: V2Action): V2State {
     case 'transport_error':
       return fail(state, 'transport_error');
     case 'transport_closed':
-      if (state.phase === 'authenticating' && action.code === 1008) {
+      if (
+        action.code === 1008 &&
+        (state.phase === 'authenticating' || action.reason === 'studio_session_ended')
+      ) {
         return {
           ...state,
           phase: 'failed',

@@ -405,15 +405,13 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 
 完整设计、分批与测试矩阵见 [`docs/P2-SH010-ADAPTER-PLAN.md`](P2-SH010-ADAPTER-PLAN.md)。E1–E6 已按该决议实现（PR #58–#65），F-01 为状态修复（PR #68）；Owner 验收已签署（2026-12-11，PASS）；**CA-OPEN-16 CLOSED（2026-12-14，Owner 委托；证据链＝SH-010＋F-01＋SH-011 status/event 可见性）**。该决议不改变 SH-009 的冻结结论；CA-OPEN-16 之外的新信任模型须重新上报。
 
-### CA-OPEN-17 — 浏览器凭证 bootstrap / 短时凭证交换（登记，未裁决）
+### CA-OPEN-17 — Studio 本机启动登录（2026-12-29，按 Owner 新要求修订）
 
-**【登记】** 下一可用 CA-OPEN 编号为 **CA-OPEN-17**。本项只登记问题，不构成设计、授权或能力声明。
-
-- **问题**：Studio 当前要求用户显式粘贴全局管理 Bearer，浏览器持有长期管理凭证的风险较高；需要评估一次性/短时凭证交换或等价的安全 bootstrap。
-- **前置解冻**：现行 TRUST-BOUNDARIES 的 **no Token bootstrap / no Cookie Token** 边界必须先由 Owner 明确解冻或修订；否则不得实现任何 bootstrap、Cookie 或 URL 凭证路径。
-- **参考模式**：DSH 的 write-only secret 输入 ＋ 引用（reference）模式；优先避免把长期凭证持久化在浏览器。
-- **决策点**：**SH-012 或之后**由 Owner 裁决；E1/E2 及 SH-011 实现批次不得自行引入 bootstrap 或 Cookie。
-- **状态**：登记未裁决；不写实现，不宣称可用。
+- **范围**　仅限由本机用户显式启动的合并入口。独立 Daemon、Vite 和普通 GET 页面均不发凭证。原手动输入仍可用。
+- **交接**　启动器在两端就绪后打开受数据目录权限保护的短期页面。页面经顶层 POST 交付 60 秒内有效的一次性随机码。凭证不经 URL、命令行、Cookie、日志或构建产物传递。启动器不读取或输出 `api.token`。
+- **授权**　浏览器只拿到与进程绑定、最多 8 小时有效的受限会话。只允许现有 Studio 的状态、Persona 列表/详情/创建、Event 元数据和 WS v2。主动断开、重新签发、到期或退出进程使会话失效。全局管理 Bearer 与适配器能力校验维持独立。
+- **信任前提**　见 [本地 API 边界](architecture/TRUST-BOUNDARIES.md) 与 [启动说明](../apps/soul-studio/README.md)。只适用于受信任的本机账号、浏览器及私有数据目录。
+- **验证**　2026-12-29 Windows 本机 [会话测试](../apps/soul-daemon/test/studio-launch.test.ts)、[浏览器存储测试](../apps/soul-studio/test/local-session.test.ts) 和 [启动器实测](../apps/soul-studio/e2e/local-launch.scenario.ts) 通过。Studio 的 6 个既有场景和 4 个启动场景均使用独立测试数据，未连接用户数据库。
 
 ### SH-013 记忆网络
 
@@ -593,7 +591,7 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-008E | Daemon 装配 | **E1–E5、AUDIT-001、E6 已实施/合并；整批等待最终独立验收签署。** Persona Recovery、Runtime Recovery、Ingress、Scheduler 已接入 `apps/soul-daemon` 的 `RECOVERING` / `READY`。Scheduler 仍使用空 Handler Map，不派发任务。它不是 SH-009，也不等于 SH-008 整批验收 |
 | SH-009 | 实现本地 API 与 WebSocket | **E1–E4、E5.P0、E5A 已分别完成并通过独立复审；E5B 文档同步已提交，等待独立复审；整批尚未验收。** 已实现本地 HTTP/WebSocket/Health、Bearer Token、Persona 管理与状态查询。管理 API 不是外部 Stimulus transport |
 | SH-010 | 实现 Adapter SDK 最小版本 | **已实现并验收**：E1–E6 PR #58–#65＋F-01 PR #68；各批独立审查 PASS；Owner 验收已签署（2026-12-11，PASS；ingress flake 由 PR #66 缓解）。**CA-OPEN-16 CLOSED（2026-12-14）**；验收见 [`docs/reviews/CA-OPEN-16-SH010-ACCEPTANCE.md`](reviews/CA-OPEN-16-SH010-ACCEPTANCE.md) |
-| SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决）；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
+| SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、本机启动登录见 CA-OPEN-17，手动入口保留；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | **已验收（2026-12-18，PASS；保留项见验收记录）**：[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md) |
 | SH-013 | P3 记忆网络实施（E0 设计已冻结，E1–E8 已合并） | **E0 已完成（FROZEN 2026-12-20）；E1–E3 已合并并验收；E4 已合并（PR #32：`factual-record` / 0010–0011 / Daemon 闸门与切换路由；P0 安全复核签署与 Owner 授权确认见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 已合并，[工程核验与限制](reviews/SH-013-VERIFICATION.md) 已列明** |
 | SH-014 | P3 记忆网络集成验收 | **预留，未开始** |

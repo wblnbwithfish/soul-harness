@@ -95,7 +95,7 @@
 | 应用 | 职责 | 约束 |
 |---|---|---|
 | `soul-daemon` | 生命周承载、bootstrap、supervisor、HTTP/WS、健康检查 | 只做装配与传输，业务逻辑必须下沉到 packages |
-| `soul-studio` | Web UI；当前已实现最小版本（Connection / Overview / Personas / Events；Runtime / Settings 延后） | **只**经 Daemon HTTP/WS v2；不碰数据库文件；无 bootstrap/Cookie（CA-OPEN-17 未裁决） |
+| `soul-studio` | Web UI；当前已实现最小版本（Connection / Overview / Personas / Events；Runtime / Settings 延后） | **只**经 Daemon HTTP/WS v2；不碰数据库文件；一体启动时经一次性交接获得临时会话（CA-OPEN-17），无 Cookie |
 | `soul-cli` | 最小 `adapter send`：文件/stdin stimulus、capability env/文件、SDK send | 不读 DB、不读管理 Bearer、capability 不进 argv；错误不泄内容 |
 
 **当前代码（不改写上表的目标职责）**：
@@ -104,7 +104,7 @@
 - SH-009 E1–E4、E5.P0、E5A 已实现本地 HTTP/WebSocket/Health、Bearer Token 与 Persona 管理接口；E5B 文档同步已提交，等待独立复审，整批尚未验收。管理 API 是管理与状态查询接口，不属于 Adapter SDK；外部 Stimulus 入站是另走的 `POST /v1/stimuli`，使用 per-adapter capability，不是管理 Bearer，也不是匿名开放。Scheduler Handler Map 为空，不派发任务；认知循环没有运行。
 - `CHECKPOINTING` 跳过的是 Runtime checkpoint（`runtime_state.checkpoint_json`），不是 SQLite WAL checkpoint。关闭数据库没有显式 `PRAGMA wal_checkpoint`；`DatabaseSync.close()` 可能触发 SQLite 默认自动 checkpoint。
 - SH-007B 不是下一代码批次，也不单独实施代码。它依赖 SH-008 与 SH-009 的批次验收完成之后，再验收 Daemon 的启动、就绪、关闭、资源释放与失败处理。细项通过标准不在此预先规定。
-- `apps/soul-studio` 已实现最小版本（SH-011，E1（含 E2）/E3/E4/E5a/E5b＋F-01R，PR #71–#76，Owner 2026-12-14 PASS）：Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only，不碰 DB/Archive，无 bootstrap/Cookie。上表 Runtime/Settings 仍为后续目标。`soul-cli` 已实现最小 `adapter send`（SH-010 E4）。
+- `apps/soul-studio` 已实现最小版本（SH-011，E1（含 E2）/E3/E4/E5a/E5b＋F-01R，PR #71–#76，Owner 2026-12-14 PASS）：Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only，不碰 DB/Archive，本机启动登录见 CA-OPEN-17。上表 Runtime/Settings 仍为后续目标。`soul-cli` 已实现最小 `adapter send`（SH-010 E4）。
 
 ## 5. 端口与传输
 
@@ -112,7 +112,7 @@
 |---|---|---|
 | Daemon HTTP | `127.0.0.1:18700` | 命令与查询 |
 | Daemon WS | `127.0.0.1:18700` | v1：首帧鉴权的状态快照 pull；v2 服务端：Snapshot + Push + Pull（已实现；Owner 整批验收 2026-12-10 PASS） |
-| Studio dev | `127.0.0.1:18701` | 仅开发期 |
+| Studio | `127.0.0.1:18701` | 本机一体启动或开发预览，二者互斥 |
 
 全部只监听 loopback。当前 Daemon HTTP/WS 固定在 `127.0.0.1:18700`，管理路由使用 Bearer Token，Health live/ready 匿名，Host/Origin 精确 allowlist；WS 使用首帧认证。
 

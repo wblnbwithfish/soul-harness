@@ -4,10 +4,11 @@ import { describeApiError } from '../api/client';
 
 interface ConnectionPageProps {
   readonly baseUrl: string;
+  readonly notice: string | null;
   readonly onConnect: (token: string, remember: boolean) => Promise<void>;
 }
 
-export function ConnectionPage({ baseUrl, onConnect }: ConnectionPageProps): ReactNode {
+export function ConnectionPage({ baseUrl, onConnect, notice }: ConnectionPageProps): ReactNode {
   const [token, setToken] = useState('');
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -36,12 +37,19 @@ export function ConnectionPage({ baseUrl, onConnect }: ConnectionPageProps): Rea
   return (
     <main className="connection">
       <section className="connection-card" aria-labelledby="connection-title">
-        <p className="eyebrow">SH-011 · E1</p>
+        <p className="eyebrow">Soul Studio</p>
         <h1 id="connection-title">连接 Soul Daemon</h1>
-        <p className="muted">
-          管理 Bearer 只会发往 loopback Daemon。它不会进入 URL、Cookie 或日志。
-        </p>
+        {notice === null ? (
+          <p className="muted">
+            双击 start.bat 可自动登录。服务已运行时，在启动窗口按回车即可重新打开。
+          </p>
+        ) : (
+          <p role="status" className="muted">
+            {notice}
+          </p>
+        )}
         <form onSubmit={submit} className="stack">
+          <p className="hint">也可以用管理 Token 手动连接。</p>
           <label htmlFor="token">管理 Token</label>
           <input
             id="token"
@@ -61,9 +69,9 @@ export function ConnectionPage({ baseUrl, onConnect }: ConnectionPageProps): Rea
               onChange={(event) => setRemember(event.currentTarget.checked)}
               disabled={busy}
             />
-            仅在此标签页记住（sessionStorage）
+            仅在此标签页记住
           </label>
-          <p className="hint">关闭此选项为严格内存模式：刷新页面后需要重新粘贴 Token。</p>
+          <p className="hint">取消勾选后，刷新页面需要重新输入 Token。</p>
           <p className="base-url">Daemon: {baseUrl}</p>
           {error === null ? null : (
             <p className="error" role="alert">
