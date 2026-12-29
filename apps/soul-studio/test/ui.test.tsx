@@ -12,7 +12,7 @@ const EVENT_ID = 'evt_01JQ8Z3K5M7P9R2T4V6X8Z0ABC';
 const STATUS = {
   phase: 'RUNNING',
   pid: 42,
-  startedAt: 1,
+  startedAt: '2026-12-29T00:01:02.000Z',
   bootId: 'boot-1',
   storeOpen: true,
   lockHeld: true,
@@ -150,6 +150,7 @@ describe('Studio E1 shell', () => {
     await user.click(screen.getByRole('button', { name: '连接' }));
 
     await screen.findByRole('heading', { name: 'Daemon 状态' });
+    expect(screen.getByText('启动时间').nextElementSibling?.textContent).toContain('2026');
     expect(screen.getByText('available_adapter_http')).toBeTruthy();
     expect(screen.getByText('assembled_no_transport')).toBeTruthy();
     expect(sessionStorage.getItem('soul.studio.session.token')).toBe(TOKEN);

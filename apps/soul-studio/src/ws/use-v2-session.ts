@@ -3,7 +3,7 @@
 import { browserTransportFactory, createV2Controller, wsUrl } from './controller';
 import { INITIAL_V2_STATE, type V2State } from './state';
 
-export function useV2Session(token: string | null, baseUrl: string): V2State {
+export function useV2Session(token: string | null, baseUrl: string, revision: number): V2State {
   const [state, setState] = useState<V2State>(INITIAL_V2_STATE);
 
   useEffect(() => {
@@ -19,7 +19,7 @@ export function useV2Session(token: string | null, baseUrl: string): V2State {
     });
     controller.start();
     return () => controller.stop();
-  }, [baseUrl, token]);
+  }, [baseUrl, token, revision]);
 
   return state;
 }

@@ -38,7 +38,9 @@ export function App({ initialStore }: AppProps): ReactNode {
   const [notice, setNotice] = useState<string | null>(null);
   const route = useRoute();
   const endpoint = isLocalSession(token) ? DEFAULT_BASE_URL : baseUrl();
-  const v2 = useV2Session(token, endpoint);
+  const [revision, setRevision] = useState(0);
+  const v2 = useV2Session(token, endpoint, revision);
+  const resubscribe = (): void => setRevision((previous) => previous + 1);
 
   const expired = useCallback(() => {
     if (!isLocalSession(token) || store.load() !== token) return;
@@ -86,9 +88,9 @@ export function App({ initialStore }: AppProps): ReactNode {
   function content(): ReactNode {
     switch (route.page) {
       case 'overview':
-        return <OverviewPage api={api as StudioApi} v2={v2} />;
+        return <OverviewPage api={api as StudioApi} v2={v2} onResubscribe={resubscribe} />;
       case 'personas':
-        return <PersonasPage api={api as StudioApi} />;
+        return <PersonasPage api={api as StudioApi} onCreated={resubscribe} />;
       case 'persona':
         return <PersonaDetailPage api={api as StudioApi} personaId={route.personaId} />;
       case 'events':

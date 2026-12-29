@@ -135,10 +135,13 @@ test('one-click launch creates a Persona, survives reload and stays logged out o
   await expect(other.getByLabel('管理 Token')).toBeVisible();
   const token = await openLaunchFile(page, file);
   expect(await status(token)).toBe(200);
-  await page.getByRole('link', { name: 'Personas' }).click();
+  await expect(page.locator('.v2-badge')).toContainText('暂无人格');
+  await expect(page.locator('dt:has-text("启动时间") + dd')).toHaveText(/\d{4}/u);
+  await page.getByRole('link', { name: '创建第一个人格' }).click();
   await page.getByLabel('新建 Persona').fill('本机验证');
   await page.getByRole('button', { name: '创建' }).click();
   await expect(page.getByRole('heading', { name: '本机验证' })).toBeVisible();
+  await expect(page.locator('.v2-badge')).toContainText('实时');
   await page.reload();
   await expect(page.getByRole('heading', { name: '本机验证' })).toBeVisible();
   await expect(page.locator('.v2-badge')).toContainText('实时');

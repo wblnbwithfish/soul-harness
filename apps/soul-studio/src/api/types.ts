@@ -28,7 +28,7 @@ export interface EventBusView {
 export interface StatusView {
   readonly phase: string;
   readonly pid: number;
-  readonly startedAt: number;
+  readonly startedAt: string | null;
   readonly bootId: string;
   readonly storeOpen: boolean;
   readonly lockHeld: boolean;

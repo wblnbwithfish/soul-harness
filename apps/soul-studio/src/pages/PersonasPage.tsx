@@ -7,9 +7,10 @@ import { navigate } from '../routing/route';
 
 interface PersonasPageProps {
   readonly api: StudioApi;
+  readonly onCreated: () => void;
 }
 
-export function PersonasPage({ api }: PersonasPageProps): ReactNode {
+export function PersonasPage({ api, onCreated }: PersonasPageProps): ReactNode {
   const [personas, setPersonas] = useState<readonly PersonaView[] | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +41,8 @@ export function PersonasPage({ api }: PersonasPageProps): ReactNode {
     setError(null);
     try {
       const persona = await api.createPersona(name);
+      // WS v2 takes the default subscription snapshot when the connection starts.
+      onCreated();
       setDisplayName('');
       setPersonas((current) => (current === null ? [persona] : [persona, ...current]));
       navigate({ page: 'persona', personaId: persona.id });

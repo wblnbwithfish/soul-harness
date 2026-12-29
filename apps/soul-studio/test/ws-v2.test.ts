@@ -666,6 +666,36 @@ describe('Studio WS v2 controller', () => {
     });
   });
 
+  it('waits for the first Persona without reporting a live subscription or retrying an empty one', () => {
+    const h = reconnectHarness();
+    const first = h.transports[0];
+    if (first === undefined) throw new Error('missing initial transport');
+    first.handlers.onOpen('soul.ws.v2');
+    first.handlers.onClose(1011, 'no_personas');
+    expect(h.controller.state()).toMatchObject({
+      phase: 'no_personas',
+      error: null,
+      personas: {},
+      reconnectAttempt: 0,
+    });
+    expect(h.timers).toHaveLength(0);
+    completeCurrent(first.handlers, 'late');
+    expect(h.controller.state().phase).toBe('no_personas');
+  });
+
+  it('keeps reconnecting on a different 1011 failure or a close after calibration', () => {
+    for (const live of [false, true]) {
+      const h = reconnectHarness();
+      const first = h.transports[0];
+      if (first === undefined) throw new Error('missing initial transport');
+      first.handlers.onOpen('soul.ws.v2');
+      if (live) completeCurrent(first.handlers, 'exists');
+      first.handlers.onClose(1011, live ? 'no_personas' : 'snapshot_failed');
+      expect(h.controller.state().phase).toBe('reconnecting');
+      expect(h.timers[0]?.delay).toBe(500);
+    }
+  });
+
   it('reconnects with backoff, drops old state and requires a fresh Snapshot', () => {
     const h = reconnectHarness();
     const first = h.transports[0];

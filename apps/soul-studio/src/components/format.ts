@@ -1,6 +1,7 @@
-export function formatTime(value: number | null | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  return new Date(value).toLocaleString('zh-CN', { hour12: false });
+export function formatTime(value: number | string | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : '—';
 }
 
 export function text(value: unknown): string {
