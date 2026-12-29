@@ -16,6 +16,8 @@ sealed-archive/
 *.sqlite3
 
 # 主观内容密钥
+*.memory-keys/
+.memory-vault-id
 keys/
 # 源码 key-pointer 模块不是密钥材料
 !**/src/keys/

@@ -18,6 +18,7 @@
  *   - no raw stimulus content in any long-lived table
  */
 
+export { openEnvelopeStore, type EnvelopeStore } from './keys/envelopes.js';
 export { openStore } from './db/open-store.js';
 export type { OpenStoreOptions } from './db/open-store.js';
 export { Store } from './db/store.js';

@@ -23,7 +23,8 @@ pnpm start
 | 手动访问地址时出现连接页 | 只有本机启动器打开的页面能自动登录。手动入口仍可输入管理 Token |
 | 端口被占用 | 两个服务固定使用 `127.0.0.1:18700` 和 `127.0.0.1:18701`。检查是否已经启动，避免同时运行 Vite |
 | 浏览器没有打开 | 检查本机 HTML 文件关联。Windows 的旧 IE 关联会尝试使用已安装的 Edge 或 Chrome |
-| 换目录后看不到原有数据 | 停止服务，确认原数据目录、备份和版本后再启动。新包默认使用自己目录下的 `data/` |
+| 换目录后看不到原有数据 | 停止服务，用原账户将 `SOUL_DATA_DIR` 指向原数据目录。保留该目录下的配对标记和同级密钥库。新包默认使用自己目录下的 `data/` |
+| 提示本机记忆密钥库不可用 | 检查原账户、Windows PowerShell、目录权限、`data/.memory-vault-id` 及 `data.memory-keys/`，不要删除或覆盖文件。详见[本机密钥说明](../../docs/reviews/D1-LOCAL-MEMORY-KEYS.md) |
 
 一体启动默认设置 `SOUL_DATA_DIR=<根目录>/data`、`SOUL_TASK_MAX_ATTEMPTS=3`、`SOUL_TASK_RETRY_BACKOFF_MS=1000`、`SOUL_LOG_LEVEL=warn`，显式环境变量优先。不要把数据目录放在共享、公开或会被同步的目录中。
 

@@ -54,11 +54,11 @@ export interface KeyProvider {
    */
   invalidateDomain(input: InvalidateDomainInput): number;
   /**
-   * Trusted in-memory injection (same validation as constructor seeds). New
+   * Trusted key injection (same validation as constructor seeds). New
    * pointers are accepted; an exact tombstoned pointer fails closed.
    */
   injectKey(seed: KeySeed): void;
-  /** Zeroes every held key. Intended for shutdown/test cleanup. */
+  /** Releases handles and zeroes process-local secrets. Does not revoke persistent keys. */
   destroyAll?(): void;
 }
 
@@ -80,7 +80,7 @@ function assertDomain(domain: unknown): asserts domain is MemoryKeyDomain {
   }
 }
 
-function assertRequest(input: unknown, operation: string): ResolveKeyInput {
+export function validateKeyScope(input: unknown, operation: string): InvalidateDomainInput {
   if (typeof input !== 'object' || input === null) {
     invalidArgument(operation);
   }
@@ -89,12 +89,17 @@ function assertRequest(input: unknown, operation: string): ResolveKeyInput {
     invalidArgument('personaId');
   }
   assertDomain(candidate.domain);
-  if (!isKeyPointerFor(candidate.domain, candidate.keyPointer)) {
+  return { personaId: candidate.personaId, domain: candidate.domain };
+}
+
+export function validateKeyRequest(input: unknown, operation: string): ResolveKeyInput {
+  const scope = validateKeyScope(input, operation);
+  const candidate = input as Partial<ResolveKeyInput>;
+  if (!isKeyPointerFor(scope.domain, candidate.keyPointer)) {
     invalidPointer();
   }
   return {
-    personaId: candidate.personaId,
-    domain: candidate.domain,
+    ...scope,
     keyPointer: candidate.keyPointer,
   };
 }
@@ -112,26 +117,16 @@ function pointerOf(composite: string): string {
   return parts[2] ?? '';
 }
 
-function validateSeed(seed: KeySeed): {
-  readonly id: string;
-  readonly stored: Buffer;
-} {
-  if (typeof seed !== 'object' || seed === null) {
-    invalidArgument('seeds');
-  }
-  if (!isPersonaId(seed.personaId)) {
-    invalidArgument('personaId');
-  }
-  if (!MEMORY_KEY_DOMAINS.includes(seed.domain as KeyDomain)) {
-    throw new MemoryGraphError('memory_key_pointer_invalid', { details: { field: 'domain' } });
-  }
-  if (!isKeyPointerFor(seed.domain, seed.keyPointer)) {
-    invalidPointer();
-  }
+export function validateKeySeed(seed: KeySeed): ResolveKeyInput {
+  const request = validateKeyRequest(seed, 'seeds');
   if (!(seed.key instanceof Uint8Array) || seed.key.byteLength !== AEAD_KEY_BYTES) {
     throw new MemoryGraphError('memory_key_invalid');
   }
-  const id = compositeKey(seed);
+  return request;
+}
+
+function validateSeed(seed: KeySeed): { readonly id: string; readonly stored: Buffer } {
+  const id = compositeKey(validateKeySeed(seed));
   // Copy so caller-owned buffers cannot alias or mutate stored key material.
   const stored = Buffer.alloc(AEAD_KEY_BYTES);
   stored.set(seed.key);
@@ -171,7 +166,7 @@ export function createMemoryKeyProvider(seeds: readonly KeySeed[]): MemoryKeyPro
 
   return {
     resolveKey(input: ResolveKeyInput): Uint8Array {
-      const request = assertRequest(input, 'resolveKey');
+      const request = validateKeyRequest(input, 'resolveKey');
       const id = compositeKey(request);
       if (tombstones.has(id)) {
         throw new MemoryGraphError('memory_key_invalidated');
@@ -191,7 +186,7 @@ export function createMemoryKeyProvider(seeds: readonly KeySeed[]): MemoryKeyPro
     },
 
     invalidate(input: InvalidateKeyInput): boolean {
-      const request = assertRequest(input, 'invalidate');
+      const request = validateKeyRequest(input, 'invalidate');
       const id = compositeKey(request);
       const stored = keys.get(id);
       if (stored === undefined) {
@@ -204,13 +199,7 @@ export function createMemoryKeyProvider(seeds: readonly KeySeed[]): MemoryKeyPro
     },
 
     invalidateDomain(input: InvalidateDomainInput): number {
-      if (typeof input !== 'object' || input === null) {
-        invalidArgument('invalidateDomain');
-      }
-      if (!isPersonaId(input.personaId)) {
-        invalidArgument('personaId');
-      }
-      assertDomain(input.domain);
+      validateKeyScope(input, 'invalidateDomain');
       const prefix = `${input.personaId}\n${input.domain}\n`;
       let count = 0;
       for (const [id, stored] of keys) {

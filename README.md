@@ -14,7 +14,7 @@ DSH / Minecraft / QQ / CLI 都是**可选适配器**；不安装它们，Daemon 
 
 **源码运行**　使用 [锁定的 Node 版本](.nvmrc) 和 pnpm 11.7.0。在仓库根目录首次执行 `pnpm install --frozen-lockfile`，随后用 `pnpm start` 构建并启动。已构建的 Windows 工作区也能双击 `start.bat`。
 
-数据默认保存在所在目录的 `data/`。换到新目录前请先确认要使用的数据位置。手动访问端口或分开启动前后端仍显示连接页。详见 [启动说明与故障排查](apps/soul-studio/README.md)。
+数据默认保存在所在目录的 `data/`。首次写入加密记忆后，请在原账户下保留同级的 `data.memory-keys/`，不要随旧业务备份一起回滚。升级前请看[本机密钥与迁移说明](docs/reviews/D1-LOCAL-MEMORY-KEYS.md)。手动访问端口或分开启动前后端仍显示连接页。详见 [启动说明与故障排查](apps/soul-studio/README.md)。
 
 ## 当前状态
 
@@ -31,7 +31,7 @@ Monorepo 根工程化已完成（SH-005）。
 
 SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 整批验收已签署 2026-12-14 PASS；保留项＝E2E 四场景限制/既有 flake/CSP/ajv 卫生；[Studio 验收记录](docs/reviews/SH-011-STUDIO-ACCEPTANCE.md)）。**P2 集成验收已签署（2026-12-18，PASS；[SH-012 验收记录](docs/reviews/SH-012-INTEGRATION-ACCEPTANCE.md)）**。保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix。内部通知、WS v2 服务端、SH-010 或 SH-011 的单独验收不等于 P2 集成验收；P3 现状见下方 SH-013 段落与 P3 行。WS v2 服务端验收记录见 [`docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md`](docs/reviews/CA-OPEN-15-WSV2-ACCEPTANCE.md)。
 
-**SH-013 记忆网络（P3）进行中：** E0 设计已冻结（2026-12-20）；E1 契约、E2 存储底座、E3 memory-graph AEAD/密钥/遗忘原语均已合并并验收；**E4 已合并（2026-12-22，PR #32：`factual-record` 包、migration 0010/0011、`POST /v1/factual/gate` 与 security_mode 切换路由；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](docs/SH-013-E4-PLAN.md) §16）**。E5 提交器、E6 激活与只读接口、[E7 遗忘与恢复](docs/SH-013-E7-R1-ACCEPTANCE.md)、[E7C 显式巩固窗口](docs/SH-013-E7C-PLAN.md) 和 [E8 外部适配器](docs/SH-013-E8-PLAN.md) 已有实现。当前密钥仅驻留内存，重启后无法仅凭密文恢复旧正文。生产密钥托管、备份密钥隔离和真实存量库核验仍待完成。分批计划见 [`docs/P3-MEMORY-PLAN.md`](docs/P3-MEMORY-PLAN.md) §11。
+**SH-013 记忆网络（P3）进行中：** E0 设计已冻结（2026-12-20）；E1 契约、E2 存储底座、E3 memory-graph AEAD/密钥/遗忘原语均已合并并验收；**E4 已合并（2026-12-22，PR #32：`factual-record` 包、migration 0010/0011、`POST /v1/factual/gate` 与 security_mode 切换路由；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](docs/SH-013-E4-PLAN.md) §16）**。E5 提交器、E6 激活与只读接口、[E7 遗忘与恢复](docs/SH-013-E7-R1-ACCEPTANCE.md)、[E7C 显式巩固窗口](docs/SH-013-E7C-PLAN.md) 和 [E8 外部适配器](docs/SH-013-E8-PLAN.md) 已有实现。[D1 本机密钥库](docs/reviews/D1-LOCAL-MEMORY-KEYS.md)支持新写入的记忆跨重启读取。旧版本已经遗失密钥的正文无法恢复。生产密钥托管、密钥库自身的防回滚和真实存量库核验仍待完成。分批计划见 [`docs/P3-MEMORY-PLAN.md`](docs/P3-MEMORY-PLAN.md) §11。
 
 **P1 Runtime 仍不具备认知循环。** 没有主观记忆生成、思维循环、扫描 A/B、检查点装载/写出或真实任务 Handler。本地管理 API 仍是管理与状态查询；外部 Stimulus 入站只有 capability-gated `POST /v1/stimuli`，它不是匿名或通用 transport。**不得把 SH-008E 的等待最终签署写成“已验收”，也不得把 SH-009 的单批复审写成整批验收。**
 

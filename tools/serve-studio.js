@@ -89,7 +89,9 @@ serve().catch((error) => {
   const message =
     error?.code === 'EADDRINUSE'
       ? '端口 18701 已被占用。如果已启动，请在原窗口按回车重新打开 Studio。'
-      : 'Studio 启动失败，请检查 Node 版本、构建产物、数据目录和端口 18700。';
+      : error?.code === 'memory_vault_unavailable'
+        ? '本机记忆密钥库不可用。请使用原 Windows 账户，检查数据目录及其同级的 .memory-keys 目录。请勿删除或覆盖密钥文件。'
+        : 'Studio 启动失败，请检查 Node 版本、构建产物、数据目录和端口 18700。';
   process.stderr.write(message + '\n');
   process.exitCode = 1;
 });

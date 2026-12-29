@@ -1,6 +1,7 @@
 /** SH-014. Cross the real HTTP, process, SQLite and adapter egress boundaries. */
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { backup, DatabaseSync } from 'node:sqlite';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { PersonaId } from '@soul-harness/contracts';
@@ -41,7 +42,9 @@ const denied = { code: 'http', status: 403 };
 beforeAll(() => buildDaemonApp(), 60_000);
 
 it('SH-014 keeps a forget across a killed process, fences old deliveries and accepts a new experience', async () => {
-  const dir = makeTempDir('sh014-restart-');
+  const parent = makeTempDir('sh014-restart-');
+  const dir = join(parent, 'data');
+  const snapshot = join(parent, 'before-forget.db');
   const file = join(dir, 'soul.db');
   let active: ReturnType<typeof spawnDaemon> | undefined;
   let watch: ReturnType<typeof watchChild> | undefined;
@@ -56,7 +59,7 @@ it('SH-014 keeps a forget across a killed process, fences old deliveries and acc
   }
   onTestFinished(async () => {
     await stop(false);
-    removeTempDir(dir);
+    removeTempDir(parent);
   });
   async function boot() {
     const instance = spawnDaemon({ env: { SOUL_DATA_DIR: dir, SOUL_LOG_LEVEL: 'info' } });
@@ -88,6 +91,12 @@ it('SH-014 keeps a forget across a killed process, fences old deliveries and acc
   expect(auth).toStrictEqual([undefined]);
   // Replay the delivery after restart and the proposal here, within the HTTP burst.
   expect(await a.client.propose(a.proposal)).toMatchObject({ status: 'duplicate' });
+  const source = new DatabaseSync(file, { readOnly: true });
+  try {
+    await backup(source, snapshot);
+  } finally {
+    source.close();
+  }
   expect(await api.admin('memory/forget', { personaId })).toMatchObject({
     epoch: 2,
     deletedNodes: 2,
@@ -116,7 +125,7 @@ it('SH-014 keeps a forget across a killed process, fences old deliveries and acc
   expect(existsSync(file + '-wal')).toBe(true);
   api.verifyDisk();
 
-  const second = await boot();
+  await boot();
   expect((await a.client.read(a.request)).take().activeSet).toStrictEqual(empty.activeSet);
   await expect(a.client.sendSubjective(input, sink)).rejects.toMatchObject({
     code: 'invalid_egress',
@@ -126,25 +135,22 @@ it('SH-014 keeps a forget across a killed process, fences old deliveries and acc
     status: 200,
     ack: { eventId: a.proposal.sourceEventId },
   });
-  // An unforgotten graph and a forgotten graph must remain distinguishable.
-  // Default process-local keys cannot decrypt B's surviving ciphertext on reboot.
-  const surviving = (await b.client.read(b.request)).take().activeSet;
-  expect(surviving).toStrictEqual({ ...b.graph, fragments: [] });
-  await second.waitFor(
-    (r) => r['event'] === 'memory_read_fragment_skipped' && r['personaId'] === b.personaId,
-  );
+  // A real process exit must not disable B's recall or its authorized egress.
+  expect((await b.client.read(b.request)).take().activeSet).toStrictEqual(b.graph);
   await expect(
     b.client.sendSubjective(
       { stimulus: b.stimulus, request: b.request, fragmentIds: [b.graph.fragments[0]!.fragmentId] },
       sink,
     ),
-  ).rejects.toMatchObject({ code: 'invalid_egress' });
+  ).resolves.toStrictEqual({ redactedFields: 0 });
+  expect(received[1]).toStrictEqual({ stimulus: CURRENT, fragments: [OTHER] });
+  expect(auth).toStrictEqual([undefined, undefined]);
   const next = await api.encode(a, [NEW]);
   expect(next.graph.baseEpoch).toBe(2);
   expect(next.proposal.sourceEventId).not.toBe(a.proposal.sourceEventId);
   const baseline = (await a.client.read({ personaId, seedMode: 'baseline' })).take().activeSet;
   expect(baseline.fragments.map((f) => f.text)).toEqual([NEW]);
-  expect(received).toHaveLength(1);
+  expect(received).toHaveLength(2);
   await stop(true);
   api.verifyDisk();
   api.verifyDiagnostics(output);
@@ -180,7 +186,57 @@ it('SH-014 keeps a forget across a killed process, fences old deliveries and acc
     store.close();
   }
   api.verifyDisk();
+
+  // Restore ONLY the pre-forget application DB. Old ciphertext and credentials
+  // return, but the external vault has already destroyed A's content keys.
+  expect(existsSync(file + '-wal')).toBe(false);
+  copyFileSync(snapshot, file);
+  const restored = await boot();
+  expect((await a.client.read(a.request)).take().activeSet).toStrictEqual({
+    ...a.graph,
+    fragments: [],
+  });
+  await restored.waitFor(
+    (r) => r['event'] === 'memory_read_fragment_skipped' && r['personaId'] === personaId,
+  );
+  await expect(a.client.sendSubjective(input, sink)).rejects.toMatchObject({
+    code: 'invalid_egress',
+  });
+  expect((await b.client.read(b.request)).take().activeSet).toStrictEqual(b.graph);
+  expect(received).toHaveLength(2);
+  await stop(false);
+  api.verifyDisk();
+  api.verifyDiagnostics(output);
 }, 90_000);
+
+it('D1 preserves unreadable legacy ciphertext while new writes survive a clean restart', async () => {
+  const parent = makeTempDir('d1-upgrade-');
+  const dir = join(parent, 'data');
+  const config = loadConfig({ SOUL_DATA_DIR: dir, ...TEST_POLICY_ENV }, process.cwd());
+  const { logger } = createRecordingLogger();
+  let daemon = new SoulDaemon({ config, logger, keyProvider: createMemoryKeyProvider([]) });
+  onTestFinished(async () => {
+    await daemon.stop('cleanup');
+    removeTempDir(parent);
+  });
+  await daemon.start();
+  const api = memoryApi(dir, CURRENT, FACT, secrets);
+  const old = await api.admit('legacy', [RECALL]);
+  await daemon.stop('upgrade');
+  expect(existsSync(dir + '.memory-keys')).toBe(false);
+
+  daemon = new SoulDaemon({ config, logger });
+  await daemon.start();
+  const missing = { ...old.graph, fragments: [] };
+  expect((await old.client.read(old.request)).take().activeSet).toStrictEqual(missing);
+  const next = await api.admit('post-upgrade', [NEW]);
+  await daemon.stop('clean');
+  daemon = new SoulDaemon({ config, logger });
+  await daemon.start();
+  expect((await old.client.read(old.request)).take().activeSet).toStrictEqual(missing);
+  expect((await next.client.read(next.request)).take().activeSet).toStrictEqual(next.graph);
+  api.verifyDisk();
+}, 60_000);
 
 // These services run on the trusted side. A second connection lets us check
 // durable effects independently of the daemon's HTTP responses and caches.
