@@ -19,6 +19,8 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 const MASK = '[REDACTED]';
+const LOCAL_TOKEN = 'aB2_-'.repeat(8) + 'xY0';
+const STUDIO_TOKEN = 'studio_' + LOCAL_TOKEN;
 const invalid = { code: 'invalid_egress' };
 function selection(text: string, ...indexes: number[]) {
   return { stimulus: stimulus(text), request: READ, fragmentIds: indexes.map(fragment) };
@@ -78,6 +80,9 @@ describe('E8 minimal subjective egress', () => {
     '姓名：示例',
     '10.20.30.40',
     CAP,
+    LOCAL_TOKEN,
+    STUDIO_TOKEN,
+    'stu\u200Bdio_' + LOCAL_TOKEN.slice(0, 19) + ' ' + LOCAL_TOKEN.slice(19),
     PERSONA,
     NODE,
     fragment(0),
@@ -99,6 +104,31 @@ describe('E8 minimal subjective egress', () => {
       );
     },
   );
+
+  it('preserves ordinary words while removing local credentials split across three fields', async () => {
+    const { client, transport } = fixture();
+    const publicText = 'Today I went to the studio with friends to record a short podcast.';
+    transport.mockResolvedValueOnce(
+      json(active('stu', 'dio_' + LOCAL_TOKEN.slice(0, 7), LOCAL_TOKEN.slice(7))),
+    );
+    const sink = vi.fn();
+    const result = await client.sendSubjective(selection(publicText, 0, 1, 2), sink);
+    expect(result).toStrictEqual({ redactedFields: 3 });
+    expect(sink.mock.calls).toStrictEqual([
+      [{ stimulus: publicText, fragments: [MASK, MASK, MASK] }],
+    ]);
+  });
+
+  it('keeps a short public identifier while removing an adjacent standalone launch code', async () => {
+    const { client, transport } = fixture();
+    const publicId = 'id-' + 'q'.repeat(39);
+    transport.mockResolvedValueOnce(json(active('「' + LOCAL_TOKEN + '」')));
+    const sink = vi.fn();
+    await expect(client.sendSubjective(selection(publicId, 0), sink)).resolves.toEqual({
+      redactedFields: 1,
+    });
+    expect(sink.mock.calls).toStrictEqual([[{ stimulus: publicId, fragments: [MASK] }]]);
+  });
 
   it('keeps unrelated fields intact and does not export raw hashes, lengths or tags', async () => {
     const { client, transport } = fixture();
@@ -225,6 +255,8 @@ describe('E8 minimal subjective egress', () => {
       'synthetic@example.invalid',
       'sk-proj-fictitious-token',
       CAP,
+      LOCAL_TOKEN,
+      STUDIO_TOKEN,
       '-----BEGIN PRIVATE KEY-----hidden-----END PRIVATE KEY-----',
       PERSONA,
       'DE89 3704 0044 0532 0130 00',
