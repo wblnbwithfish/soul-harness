@@ -121,8 +121,31 @@ h2 {
 }
 .status-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
+}
+.welcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-color: #355995;
+  background: #142137;
+}
+.welcome h2 {
+  color: #e4edff;
+  margin-bottom: 0.35rem;
+}
+.welcome p {
+  margin: 0;
+  color: #b1bfd4;
+}
+.welcome a {
+  text-decoration: none;
+}
+.welcome a:hover {
+  background: #2459b7;
 }
 .panel-wide {
   grid-column: 1 / -1;
@@ -250,6 +273,9 @@ tr:last-child td {
 }
 
 @media (max-width: 720px) {
+  .status-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .topbar {
     flex-wrap: wrap;
   }

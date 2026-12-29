@@ -22,6 +22,7 @@ export type V2Phase =
   | 'idle'
   | 'connecting'
   | 'authenticating'
+  | 'no_personas'
   | 'syncing'
   | 'live'
   | 'reconnecting'
@@ -134,6 +135,8 @@ export function v2PhaseLabel(phase: V2Phase): string {
       return '连接中';
     case 'authenticating':
       return '认证中';
+    case 'no_personas':
+      return '暂无人格';
     case 'syncing':
       return '同步中';
     case 'live':
@@ -697,7 +700,12 @@ function reduceInvalidation(state: V2State, message: unknown): V2State {
 }
 
 function reduceServerMessage(state: V2State, message: unknown): V2State {
-  if (state.phase === 'failed' || state.phase === 'unsupported' || state.phase === 'closed') {
+  if (
+    state.phase === 'failed' ||
+    state.phase === 'unsupported' ||
+    state.phase === 'closed' ||
+    state.phase === 'no_personas'
+  ) {
     return state;
   }
   if (!isRecord(message) || typeof message['type'] !== 'string') {
@@ -767,7 +775,12 @@ function reduceServerMessage(state: V2State, message: unknown): V2State {
 export function reduceV2(state: V2State, action: V2Action): V2State {
   switch (action.type) {
     case 'start':
-      if (state.phase !== 'idle' && state.phase !== 'closed' && state.phase !== 'failed') {
+      if (
+        state.phase !== 'idle' &&
+        state.phase !== 'closed' &&
+        state.phase !== 'failed' &&
+        state.phase !== 'no_personas'
+      ) {
         return state;
       }
       return {
@@ -786,6 +799,15 @@ export function reduceV2(state: V2State, action: V2Action): V2State {
     case 'transport_error':
       return fail(state, 'transport_error');
     case 'transport_closed':
+      // The daemon has authenticated the client but has no initial subscription.
+      // This is not a live projection. Creation or an explicit refresh can retry.
+      if (
+        state.phase === 'authenticating' &&
+        action.code === 1011 &&
+        action.reason === 'no_personas'
+      ) {
+        return { ...INITIAL_V2_STATE, phase: 'no_personas', generation: state.generation };
+      }
       if (
         action.code === 1008 &&
         (state.phase === 'authenticating' || action.reason === 'studio_session_ended')

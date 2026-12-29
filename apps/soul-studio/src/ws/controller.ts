@@ -179,7 +179,7 @@ export function createV2Controller(options: V2ControllerOptions): V2Controller {
     attempt += 1;
     const willRetry = attempt <= backoff.maxAttempts;
     dispatch({ type: 'transport_closed', code, reason, willRetry, attempt });
-    if (willRetry) scheduleRetry(code);
+    if (willRetry && current.phase === 'reconnecting') scheduleRetry(code);
   };
 
   const openConnection = (reconnecting: boolean): void => {
