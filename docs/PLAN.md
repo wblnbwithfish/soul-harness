@@ -415,7 +415,7 @@ Studio 最小页面、CLI 健康检查、单实例锁。
 
 ### SH-013 记忆网络
 
-**状态：实施中。** E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](SH-013-E4-PLAN.md) §16）；E5 已接入编码提案及幂等，E6 已接入激活与主观读取，E7 已接入遗忘事务、崩溃恢复与显式巩固窗口，E8 已接入适配器记忆客户端与出境过滤。实际运行记录和剩余边界见 [SH-013 工程核验](reviews/SH-013-VERIFICATION.md)。集成验收预留 SH-014。
+**状态：实施中。** E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署与 Owner 授权确认见 [`docs/SH-013-E4-PLAN.md`](SH-013-E4-PLAN.md) §16）；E5 已接入编码提案及幂等，E6 已接入激活与主观读取，E7 已接入遗忘事务、崩溃恢复与显式巩固窗口，E8 已接入适配器记忆客户端与出境过滤。实际运行记录和剩余边界见 [SH-013 工程核验](reviews/SH-013-VERIFICATION.md)。P3 集成场景和工程验收范围见 [SH-014](reviews/SH-014-MEMORY-INTEGRATION.md)。
 
 交付：MemoryNode / MemoryEdge、选择性编码、记忆提交器、FTS、向量索引抽象、来源分组；每人格双安全模式（①主观遗忘默认 / ②完整记录）、独立完整事实存储 `factual-record`（AEAD 密文、按人格密钥、读取闸门、访问审计）与模式切换的数据处置。
 
@@ -594,7 +594,7 @@ Archive 被读取 · 假遗忘 · 梦境外溢 · 幻觉动作 · 会话串记�
 | SH-011 | 实现 Soul Studio 最小界面 | **已实现并验收（2026-12-14，PASS）**：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Connection/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；API-only、不碰 DB/Archive、本机启动登录见 CA-OPEN-17，手动入口保留；保留项见[验收记录](reviews/SH-011-STUDIO-ACCEPTANCE.md) |
 | SH-012 | 完成第一阶段集成验收 | **已验收（2026-12-18，PASS；保留项见验收记录）**：[SH-012 验收记录](reviews/SH-012-INTEGRATION-ACCEPTANCE.md) |
 | SH-013 | P3 记忆网络实施（E0 设计已冻结，E1–E8 已合并） | **E0 已完成（FROZEN 2026-12-20）；E1–E3 已合并并验收；E4 已合并（PR #32：`factual-record` / 0010–0011 / Daemon 闸门与切换路由；P0 安全复核签署与 Owner 授权确认见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 已合并，[工程核验与限制](reviews/SH-013-VERIFICATION.md) 已列明** |
-| SH-014 | P3 记忆网络集成验收 | **预留，未开始** |
+| SH-014 | P3 记忆网络集成验收 | **已接入工程验证**。覆盖跨进程遗忘、两种事实处置、巩固与出境过滤，见[验收矩阵与限制](reviews/SH-014-MEMORY-INTEGRATION.md)。未代签 Owner 验收 |
 
 ### SH-008 代码、审查与验收
 
