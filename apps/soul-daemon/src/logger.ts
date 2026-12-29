@@ -425,6 +425,7 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set([
   'api_token_invalid',
   'api_token_insecure',
   'api_token_io_failed',
+  'memory_vault_unavailable',
   'async_callback_unsupported',
   'check_violation',
   'checkpoint_epoch_mismatch',
@@ -527,6 +528,7 @@ const ALLOWED_STEPS: ReadonlySet<string> = new Set([
   'scheduler_drain',
   'schema_verification',
   'sqlite_open',
+  'memory_vault',
 ]);
 
 const ALLOWED_STATUSES: ReadonlySet<string> = new Set([

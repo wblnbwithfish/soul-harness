@@ -37,11 +37,7 @@ import {
   verifySchema,
   type Store,
 } from '@soul-harness/persistence';
-import {
-  createEmptyKeyProvider,
-  createFactualRecordService,
-  type KeyProvider,
-} from '@soul-harness/factual-record';
+import { createFactualRecordService, type KeyProvider } from '@soul-harness/factual-record';
 import { createAttentionGate } from '@soul-harness/attention';
 import { createMemoryGraphService } from '@soul-harness/memory-graph';
 import { createMemoryDynamics } from '@soul-harness/memory-dynamics';
@@ -76,6 +72,7 @@ import {
   type DaemonNotificationComponents,
   type PersonaRecoveryOutcome,
 } from './components.js';
+import { createLocalKeyProvider, type LocalKeyProvider } from './memory-key-provider.js';
 import { ensureDataDir } from './data-dir.js';
 import { DaemonError, isDaemonError } from './errors.js';
 import { acquireInstanceLock, type InstanceLock } from './lock.js';
@@ -122,10 +119,7 @@ export interface DaemonOptions {
   readonly createNotifications?: typeof createDaemonNotifications;
   /** Internal timer seam for deterministic lifecycle tests. */
   readonly scheduleMaintenance?: ScheduleMaintenance;
-  /**
-   * E4 injected factual key provider (DP2 A). Production defaults to an empty
-   * in-memory provider; no file/env key supply is read here (E7/Daemon).
-   */
+  /** Trusted override. The default opens a local vault under the instance lock. */
   readonly keyProvider?: KeyProvider;
 }
 
@@ -282,6 +276,7 @@ export class SoulDaemon {
   readonly #studioSession: StudioVerifier | undefined;
   readonly #createNotifications: typeof createDaemonNotifications;
   readonly #keyProvider: KeyProvider;
+  readonly #localKeys: LocalKeyProvider | undefined;
   readonly #scheduleMaintenance: ScheduleMaintenance | undefined;
   #maintenance: DaemonMaintenance | null = null;
 
@@ -323,7 +318,12 @@ export class SoulDaemon {
     this.#studioSession = options.studioSession;
     this.#clock = options.clock ?? ((): Date => new Date());
     this.#createNotifications = options.createNotifications ?? createDaemonNotifications;
-    this.#keyProvider = options.keyProvider ?? createEmptyKeyProvider();
+    if (options.keyProvider) {
+      this.#keyProvider = options.keyProvider;
+    } else {
+      this.#localKeys = createLocalKeyProvider(this.#config.dataDir);
+      this.#keyProvider = this.#localKeys;
+    }
     this.#scheduleMaintenance = options.scheduleMaintenance;
     // A shutdown rejection is reported to whoever awaits `whenStopped()`; this
     // handler only prevents an unhandled-rejection crash when nobody does.
@@ -499,6 +499,7 @@ export class SoulDaemon {
       // 5. local API token, before the database is touched. The token is only
       // retained as a verifier; it is never logged or returned.
       this.#apiToken = loadOrCreateApiToken(dataDir);
+      this.#localKeys?.open();
 
       // 6. SQLite
       const databaseFile = join(dataDir, 'soul.db');
@@ -749,14 +750,14 @@ export class SoulDaemon {
     const outcomes: StepOutcome[] = [];
     this.#stopMaintenance(outcomes);
     const apiCloseFailed = await this.#closeApi(outcomes);
-    try {
-      this.#keyProvider.destroyAll?.();
-    } catch {
-      // Key material is best-effort zeroed; shutdown outcome steps stay fixed.
-    }
     this.#closeIngress(outcomes);
     const schedulerFailed = await this.#stopScheduler(outcomes);
     const notificationFailed = await this.#stopNotifications(outcomes);
+    try {
+      if (!this.#localKeys) this.#keyProvider.destroyAll?.();
+    } catch {
+      // Key material is best-effort zeroed; shutdown outcome steps stay fixed.
+    }
     if (
       !apiCloseFailed &&
       !schedulerFailed &&
@@ -864,12 +865,23 @@ export class SoulDaemon {
   }
 
   /**
-   * Store, then lock. A thrown `Store.close()` skips `lock.release()` so the
+   * Local vault, then Store, then lock. A failed close retains the lock so the
    * next process cannot open a file this process failed to close cleanly.
    */
   #releaseStoreAndLock(outcomes: StepOutcome[]): void {
     if (this.#apiCloseFailed) {
       return;
+    }
+    // Shared by normal shutdown and boot unwind, after all users have drained.
+    try {
+      this.#localKeys?.destroyAll();
+    } catch {
+      this.#storeCloseFailed = true;
+      outcomes.push({ step: 'memory_vault', status: 'failed', code: 'memory_vault_unavailable' });
+      this.#logger.error('cleanup_failed', {
+        step: 'memory_vault',
+        code: 'memory_vault_unavailable',
+      });
     }
     let storeCloseFailed = this.#storeCloseFailed;
     const retained: Resource[] = [];

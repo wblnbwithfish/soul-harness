@@ -37,7 +37,13 @@ export {
 } from './crypto/aead.js';
 export type { AeadContext, AeadDomain, AeadEntity, AeadField, AeadOptions } from './crypto/aead.js';
 
-export { MEMORY_KEY_DOMAINS, createMemoryKeyProvider } from './crypto/key-provider.js';
+export {
+  MEMORY_KEY_DOMAINS,
+  createMemoryKeyProvider,
+  validateKeyScope,
+  validateKeyRequest,
+  validateKeySeed,
+} from './crypto/key-provider.js';
 export type {
   InvalidateDomainInput,
   InvalidateKeyInput,

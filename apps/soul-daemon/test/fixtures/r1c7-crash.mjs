@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { existsSync, statSync, writeSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { createMemoryGraphService, createMemoryKeyProvider } from '@soul-harness/memory-graph';
+import { createMemoryGraphService } from '@soul-harness/memory-graph';
 import {
   createAftercareWorker,
   createKeyLedgerWorker,
@@ -24,6 +24,7 @@ import {
 
 import { loadConfig } from '../../dist/config.js';
 import { SoulDaemon } from '../../dist/daemon.js';
+import { createLocalKeyProvider } from '../../dist/memory-key-provider.js';
 import { createLogger } from '../../dist/logger.js';
 
 const dir = process.env.SOUL_DATA_DIR;
@@ -78,7 +79,9 @@ if (phase === 'restart' || phase === 'during-recovery') {
     updatedAt: time,
   });
   const seed = randomBytes(32);
-  const keyProvider = createMemoryKeyProvider([{ ...contentKey, key: seed }]);
+  const keyProvider = createLocalKeyProvider(dir);
+  keyProvider.open();
+  keyProvider.injectKey({ ...contentKey, key: seed });
   seed.fill(0);
   const graph = createMemoryGraphService({ store, keyProvider, now });
   graph.createNode({

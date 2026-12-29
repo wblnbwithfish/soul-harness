@@ -3,7 +3,7 @@
  * timing guesses. Each process hits a real persistence boundary or completes
  * its first startup poll before the parent kills it and waits for close.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -33,9 +33,11 @@ afterEach(() => {
 });
 
 function fixture() {
-  const dir = makeTempDir('sh-r1c7-');
+  const parent = makeTempDir('sh-r1c7-');
+  const dir = join(parent, 'sh-r1c7-data');
+  mkdirSync(dir, { mode: 0o700 });
   const file = join(dir, 'soul.db');
-  dirs.add(dir);
+  dirs.add(parent);
 
   async function crash(phase: Phase, now = T) {
     const processRun = spawnDaemon({
@@ -53,7 +55,7 @@ function fixture() {
       stdout += chunk;
     });
     // Do not delete the database if a child never reports close.
-    dirs.delete(dir);
+    dirs.delete(parent);
     try {
       const marker = await processRun.waitFor(
         (row) =>
@@ -75,7 +77,7 @@ function fixture() {
       expect(child.signalCode).toBeNull();
     } finally {
       await terminateChild({ child, watch });
-      dirs.add(dir);
+      dirs.add(parent);
     }
     expect(child.signalCode).toBe('SIGKILL');
     const canary = 'C7-forgotten-canary';
@@ -87,6 +89,18 @@ function fixture() {
     expect(existsSync(file)).toBe(true);
     for (const path of [file, file + '-wal']) {
       if (existsSync(path)) expect(readFileSync(path).includes(Buffer.from(canary))).toBe(false);
+    }
+    // Inspect the external authority independently. Only the crash *before*
+    // recovery has a live key, even if the application claim is still leased.
+    const vault = new DatabaseSync(join(dir + '.memory-keys', 'envelopes.sqlite'), {
+      readOnly: true,
+    });
+    try {
+      expect(vault.prepare('SELECT wrapped IS NULL AS retired FROM envelopes').all()).toEqual([
+        { retired: phase === 'committed' ? 0 : 1 },
+      ]);
+    } finally {
+      vault.close();
     }
     return records;
   }

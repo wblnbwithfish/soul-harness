@@ -6,6 +6,8 @@ README.md
 packages/*/README.md
 
 # Generated / vendored
+**/*.memory-keys/
+**/.memory-vault-id
 **/dist/
 **/node_modules/
 **/.turbo/
