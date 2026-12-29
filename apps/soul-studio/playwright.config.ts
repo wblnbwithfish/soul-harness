@@ -6,7 +6,7 @@ const channel =
   process.env['PLAYWRIGHT_CHANNEL'] ??
   (existsSync(chromium.executablePath()) ? undefined : 'chrome');
 
-export default defineConfig({
+export const shared = defineConfig({
   testDir: './e2e',
   fullyParallel: false,
   workers: 1,
@@ -14,8 +14,6 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: [['list']],
   preserveOutput: 'never',
-  globalSetup: './e2e/global-setup.ts',
-  globalTeardown: './e2e/global-teardown.ts',
   use: {
     baseURL: 'http://127.0.0.1:18701',
     ...(channel === undefined ? {} : { channel: channel as 'chrome' }),
@@ -23,6 +21,12 @@ export default defineConfig({
     screenshot: 'off',
     video: 'off',
   },
+});
+
+export default defineConfig({
+  ...shared,
+  globalSetup: './e2e/global-setup.ts',
+  globalTeardown: './e2e/global-teardown.ts',
   webServer: {
     command: 'pnpm exec vite preview --host 127.0.0.1 --port 18701 --strictPort',
     url: 'http://127.0.0.1:18701',

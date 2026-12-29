@@ -87,6 +87,7 @@ import {
   type MaintenanceStatus,
   type ScheduleMaintenance,
 } from './memory-maintenance.js';
+import type { StudioVerifier } from './api/studio-session.js';
 import { loadOrCreateApiToken, type ApiTokenVerifier } from './api/token.js';
 import { createDaemonApiFacade } from './api/daemon-api.js';
 import { createLocalApiServer, type LocalApiServer } from './api/server.js';
@@ -115,6 +116,8 @@ export interface DaemonOptions {
   readonly config: DaemonConfig;
   readonly logger: Logger;
   readonly clock?: () => Date;
+  /** Only the co-located Studio launcher provides this scoped verifier. */
+  readonly studioSession?: StudioVerifier;
   /** Test seam / future assembly override; production uses the component factory. */
   readonly createNotifications?: typeof createDaemonNotifications;
   /** Internal timer seam for deterministic lifecycle tests. */
@@ -276,6 +279,7 @@ export class SoulDaemon {
   readonly #config: DaemonConfig;
   readonly #logger: Logger;
   readonly #clock: () => Date;
+  readonly #studioSession: StudioVerifier | undefined;
   readonly #createNotifications: typeof createDaemonNotifications;
   readonly #keyProvider: KeyProvider;
   readonly #scheduleMaintenance: ScheduleMaintenance | undefined;
@@ -316,6 +320,7 @@ export class SoulDaemon {
   constructor(options: DaemonOptions) {
     this.#config = options.config;
     this.#logger = options.logger;
+    this.#studioSession = options.studioSession;
     this.#clock = options.clock ?? ((): Date => new Date());
     this.#createNotifications = options.createNotifications ?? createDaemonNotifications;
     this.#keyProvider = options.keyProvider ?? createEmptyKeyProvider();
@@ -1259,6 +1264,7 @@ export class SoulDaemon {
       this.#api = createLocalApiServer({
         api,
         token,
+        ...(this.#studioSession === undefined ? {} : { studioSession: this.#studioSession }),
         readiness: () => this.#readiness(),
         management: {
           operations: notifications.operations,

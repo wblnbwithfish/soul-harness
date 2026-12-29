@@ -34,6 +34,7 @@ import type { NotificationConsumerRouter } from '@soul-harness/runtime';
 import type { RuntimeLogger } from '@soul-harness/runtime';
 
 import type { DaemonApi } from './daemon-api.js';
+import type { StudioVerifier } from './studio-session.js';
 import type { ApiTokenVerifier } from './token.js';
 import type { SocketSlot } from './ws.js';
 
@@ -251,6 +252,10 @@ export class WsV2Connection {
   readonly #hub: WsV2Hub;
   readonly #slot: SocketSlot;
   readonly #services: WsV2Services;
+  readonly #studioSession: StudioVerifier | undefined;
+  #sessionEnd: AbortSignal | null = null;
+  readonly #onSessionEnd = (): void =>
+    this.#close(CLOSE.unauthorized, 'studio_session_ended', true);
 
   #closed = false;
   #registered = false;
@@ -273,7 +278,14 @@ export class WsV2Connection {
   #reasonBySequence = new Map<string, StatusReason | null>();
   #sweeping = false;
 
-  constructor(socket: WsSocket, hub: WsV2Hub, slot: SocketSlot, services: WsV2Services) {
+  constructor(
+    socket: WsSocket,
+    hub: WsV2Hub,
+    slot: SocketSlot,
+    services: WsV2Services,
+    studioSession?: StudioVerifier,
+  ) {
+    this.#studioSession = studioSession;
     this.#socket = socket;
     this.#hub = hub;
     this.#slot = slot;
@@ -297,8 +309,12 @@ export class WsV2Connection {
       try {
         const auth = parseAuth(data);
         if (!this.#hub.token.verify(auth.token)) {
-          this.#close(CLOSE.unauthorized, 'unauthorized', false);
-          return;
+          this.#sessionEnd = this.#studioSession?.authorize(auth.token) ?? null;
+          if (this.#sessionEnd === null) {
+            this.#close(CLOSE.unauthorized, 'unauthorized', false);
+            return;
+          }
+          this.#sessionEnd.addEventListener('abort', this.#onSessionEnd, { once: true });
         }
         if (!this.#hub.authenticate(this.#slot)) {
           this.#close(CLOSE.serverBusy, 'server_busy', false);
@@ -916,6 +932,8 @@ export class WsV2Connection {
   #close(code: number, reason: string, scheduleDisconnect: boolean): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#sessionEnd?.removeEventListener('abort', this.#onSessionEnd);
+    this.#sessionEnd = null;
     this.#clearAuthTimer();
     this.#coordinator?.stop();
     if (this.#subscriberId !== null) {

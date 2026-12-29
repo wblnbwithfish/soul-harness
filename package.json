@@ -11,6 +11,7 @@
     "pnpm": ">=11.7.0 <12"
   },
   "scripts": {
+    "start": "pnpm run build && node tools/serve-studio.js --launch",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "vitest run",

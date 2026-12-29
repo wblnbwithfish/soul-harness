@@ -105,6 +105,21 @@ describe('Studio API client', () => {
     }
   });
 
+  it('omits credentials on both anonymous probes and refuses redirects on all requests', async () => {
+    const { api, calls } = apiWith(() => json(200, { status: 'ok' }));
+    await api.getLive();
+    await api.getReadiness();
+    await api.getStatus();
+    expect(calls.map(({ init }) => new Headers(init.headers).has('authorization'))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(
+      calls.every(({ init }) => init.redirect === 'error' && init.credentials === 'omit'),
+    ).toBe(true);
+  });
+
   it('maps an HTTP 503 readiness probe to not_ready', async () => {
     const { api } = apiWith(() => json(503, { status: 'not_ready', reason: 'draining' }));
     await expect(api.getReadiness()).resolves.toStrictEqual({

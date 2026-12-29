@@ -131,6 +131,16 @@ afterEach(() => {
 });
 
 describe('Studio E1 shell', () => {
+  it('clears a revoked launch session on HTTP 401 even without a live socket', async () => {
+    sessionStorage.setItem('soul.studio.session.token', 'studio_' + 'a'.repeat(43));
+    vi.stubGlobal('fetch', async () => json({ error: 'not_for_display' }, 401));
+    render(<App />);
+    expect(await screen.findByText(/本机会话已失效/u)).toBeTruthy();
+    expect(screen.getByLabelText('管理 Token')).toBeTruthy();
+    expect(sessionStorage.getItem('soul.studio.session.token')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('not_for_display');
+  });
+
   it('logs in, reads Overview/Personas/Events, creates a Persona, and does not expose the token', async () => {
     installFetch();
     const user = userEvent.setup();

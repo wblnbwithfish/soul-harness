@@ -130,7 +130,11 @@ Soul Harness 要求"记忆可以被真实遗忘，也能形成虚假自传"，�
 因此 P1 **只允许**运行不产生跨域安全承诺的功能：人格注册、事件接入、状态恢复、最小 API。
 **不得**向用户或文档宣称"已隔离"。
 
-**当前本地 API 边界（SH-009 E1–E4、E5.P0、E5A）**：Daemon HTTP/WebSocket 只监听 IPv4 loopback `127.0.0.1:18700`；管理路由使用 `<SOUL_DATA_DIR>/api.token` 的 Bearer Token，Health `live` / `ready` 是匿名最小端点；Host 与 Origin 使用精确 allowlist，无通配 CORS、Cookie Token 或 URL query Token。POSIX 上 Token 文件要求当前用户所有、完整 mode 精确 `0600`，首次创建后复查 dataDir；Windows 上 Node 的 mode 不等同于 ACL，边界依赖 dataDir ACL 与同用户信任。管理 API 只是本地管理与状态查询；外部 Stimulus 入站是另一条 capability-gated `POST /v1/stimuli`，不是管理 Bearer，也不是匿名开放。不提供 Token bootstrap 或热轮换。本地 loopback、令牌与来源校验不等于物理隔离；P1 仍是单 SQLite、同进程。
+**当前本地 API 边界（SH-009 E1–E4、E5.P0、E5A）**：Daemon HTTP/WebSocket 只监听 IPv4 loopback `127.0.0.1:18700`；管理路由默认使用 `<SOUL_DATA_DIR>/api.token` 的 Bearer Token，Health `live` / `ready` 是匿名最小端点；Host 与 Origin 使用精确 allowlist，无通配 CORS、Cookie Token 或 URL query Token。POSIX 上 Token 文件要求当前用户所有、完整 mode 精确 `0600`，首次创建后复查 dataDir；Windows 上 Node 的 mode 不等同于 ACL，边界依赖 dataDir ACL 与同用户信任。管理 API 只是本地管理与状态查询；外部 Stimulus 入站是另一条 capability-gated `POST /v1/stimuli`，不是管理 Bearer，也不是匿名开放。不提供全局管理 Token 的分发或热轮换。本地 loopback、令牌与来源校验不等于物理隔离；P1 仍是单 SQLite、同进程。
+
+**Studio 本机启动登录（CA-OPEN-17，2026-12-29 修订）**　只有显式的一体启动器可以签发受限的临时会话。它在同一进程持有 Daemon、`127.0.0.1:18701` 静态服务和临时会话状态。浏览器不读取 `api.token`。启动器在私有 dataDir 内独占创建一次性 HTML 文件（POSIX 0600，Windows 依赖目录 ACL），通过系统默认浏览器打开。文件路径不含凭证。随机码仅 60 秒有效，顶层表单 POST 至固定 Studio 地址后即失效，兑换、过期和正常关闭时清理文件。异常退出残留文件不能在下一次启动使用。来源为 `null` 不能证明来自本机文件，必须校验随机码并原子消费。静态资源、GET、其他来源和不持码的本地进程均不能取得会话。
+
+会话最长 8 小时，只在当前进程生效，默认使用标签页 `sessionStorage`，存储受限时退回内存。HTTP 仅允许来自精确 Studio Origin 的状态读取、Persona 列表/详情/创建及 Event 元数据读取。WS 仅允许同 Origin 的 v2 首帧认证。到期、重新签发、主动撤销或进程退出即失效，同时关闭相应 WS。无 Cookie、无 URL 凭证、无通用取密钥端点。启动登录不覆盖不受信任的同用户进程、扩展、浏览器配置或被篡改的前端。手动模式仍按原有管理权限处理。
 
 ### 5.2 需要物理隔离的能力及其启用门槛
 

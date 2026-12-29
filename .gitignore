@@ -5,6 +5,9 @@ _backup/
 # 运行时数据目录（人格主观状态、密钥、档案）
 data/
 soul-data/
+api.token
+soul.lock
+.studio-open-*.html
 sealed-archive/
 *.db
 *.db-wal
@@ -25,6 +28,7 @@ _scratch/
 
 # ── 便携包构建产物 ──────────────────────────────────────
 portable/
+/node-runtime/
 soul-harness-portable-*.zip
 
 # ── Node ────────────────────────────────────────────────

@@ -15,6 +15,7 @@ import websocket from '@fastify/websocket';
 import { DaemonError } from '../errors.js';
 import { ApiError, apiErrorEnvelope } from './errors.js';
 import type { DaemonApi } from './daemon-api.js';
+import { isStudioRoute, type StudioVerifier } from './studio-session.js';
 import type { ApiTokenVerifier } from './token.js';
 import type { Readiness } from './wire.js';
 import { API_BODY_LIMIT_BYTES, API_HOST, API_PORT } from './wire.js';
@@ -74,6 +75,7 @@ export interface LocalApiServer {
 export interface LocalApiServerOptions {
   readonly api: DaemonApi;
   readonly token: ApiTokenVerifier;
+  readonly studioSession?: StudioVerifier;
   readonly readiness: () => Readiness;
   /** Tests may use 0; production omits this and gets API_PORT. */
   readonly port?: number;
@@ -128,6 +130,7 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
   const hub = new WebSocketHub({
     api: options.api,
     token: options.token,
+    ...(options.studioSession === undefined ? {} : { studioSession: options.studioSession }),
     ...(options.v2 === undefined ? {} : { v2: options.v2 }),
   });
 
@@ -244,7 +247,14 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
       const capabilityRoute =
         path === '/v1/stimuli' || (request.method === 'POST' && CAPABILITY_POST_ROUTES.has(path));
       if (!capabilityRoute) {
-        assertBearer(request.headers.authorization, options.token);
+        const session = options.studioSession;
+        const allowStudio =
+          session !== undefined && isStudioRoute(origin, request.method, request.routeOptions.url);
+        assertBearer(request.headers.authorization, {
+          verify: (candidate) =>
+            options.token.verify(candidate) ||
+            (allowStudio && session.authorize(candidate) !== null),
+        });
       }
     }
   });

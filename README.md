@@ -8,6 +8,14 @@ DSH / Minecraft / QQ / CLI 都是**可选适配器**；不安装它们，Daemon 
 
 ---
 
+## 启动 Soul Studio
+
+**Windows 便携包**　解压到当前用户的私有目录，双击 `start.bat`。浏览器会自动进入 Studio，无需复制 Token。保留启动窗口，按回车可以重新打开，输入 `q` 再按回车能停止两个服务。
+
+**源码运行**　使用 [锁定的 Node 版本](.nvmrc) 和 pnpm 11.7.0。在仓库根目录首次执行 `pnpm install --frozen-lockfile`，随后用 `pnpm start` 构建并启动。已构建的 Windows 工作区也能双击 `start.bat`。
+
+数据默认保存在所在目录的 `data/`。换到新目录前请先确认要使用的数据位置。手动访问端口或分开启动前后端仍显示连接页。详见 [启动说明与故障排查](apps/soul-studio/README.md)。
+
 ## 当前状态
 
 **P0：架构冻结与工程规范。** 文档主体已完成；`packages/contracts` 已落地（SH-004）；
@@ -86,7 +94,7 @@ SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire s
 └─ vitest.config.ts           # 统一测试入口（projects: packages/*、apps/*）
 ```
 
-`apps/soul-studio` 已实现最小版本（SH-011，PR #71–#76）：Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋`soul.ws.v2` 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；F-01R 对齐 wire `scope.terminalItems` actual＋出站 schema 校验；只经 Daemon HTTP/WS，不碰 DB/Archive，无 bootstrap/Cookie（CA-OPEN-17 仍登记未裁决）。`127.0.0.1:18701` 是开发/预览端口。`soul-cli` 已创建最小版本，只提供 `adapter send`（SH-010 E4）。
+`apps/soul-studio` 已实现最小版本（SH-011，PR #71–#76）：Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋`soul.ws.v2` 客户端（首帧/校准/live/gap/C6/重连）＋真实 Daemon E2E；F-01R 对齐 wire `scope.terminalItems` actual＋出站 schema 校验；只经 Daemon HTTP/WS，不碰 DB/Archive。`127.0.0.1:18701` 用于一体启动或开发预览，本机启动登录见 CA-OPEN-17。`soul-cli` 已创建最小版本，只提供 `adapter send`（SH-010 E4）。
 
 | 包 | 内容 | 状态 |
 |---|---|---|
@@ -98,7 +106,7 @@ SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire s
 | [packages/memory-dynamics](packages/memory-dynamics/README.md) | 主观记忆遗忘、恢复与巩固 | E7C 需要上层显式开启完整观察窗口 |
 | [packages/memory-graph](packages/memory-graph/README.md) | AEAD、内存注入式 KeyProvider（含域级失效/注入）、记忆图读写、一次性明文句柄、词法/向量索引、片段级遗忘原语 | **SH-013 E3 已合并并验收；E4 增补 factual AAD 与 `invalidateDomain`/`injectKey` 已合并** |
 | [packages/factual-record](packages/factual-record/README.md) | `security_mode` 读取/切换编排、complete record 告知、服务级写入、读取闸门、元数据审计、空 KeyProvider 工厂 | **SH-013 E4 已合并（P0 签署见 `docs/SH-013-E4-PLAN.md` §16）**；模式②的生产持久供钥仍待完成 |
-| [apps/soul-studio](apps/soul-studio/README.md) | Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/Snapshot 校准/live/gap/C6/重连）＋真实 Daemon E2E | **已实现并验收（SH-011；E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项见验收记录）**；API-only、不碰 DB/Archive、无 bootstrap/Cookie（CA-OPEN-17 未裁决） |
+| [apps/soul-studio](apps/soul-studio/README.md) | Connection（token sessionStorage）/Overview/Personas（含 create）/Events 元数据＋v2 客户端（首帧/Snapshot 校准/live/gap/C6/重连）＋真实 Daemon E2E | **已实现并验收（SH-011；E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验），PR #71–#76；各批独立审查 PASS；Owner 2026-12-14 PASS；保留项见验收记录）**；API-only、不碰 DB/Archive、本机启动登录见 CA-OPEN-17，无 Cookie |
 | [apps/soul-daemon](apps/soul-daemon/README.md) | 配置、结构化日志、数据目录、单实例锁、SQLite/Migration、Persona/Runtime Recovery、Ingress、空 Handler Scheduler、本地 HTTP/WebSocket/Health、Token 文件、Persona 管理、通知 Dispatcher/Retention/Operations/Projection、WS v2 服务端、adapter 管理/入站、事实闸门、安全模式、提案、记忆读取、显式遗忘与后台恢复 | **SH-007A 生命周期完成；SH-008E 装配已实施/合并，整批等待最终独立验收签署；SH-009 E1–E4、E5.P0、E5A 已通过独立复审，整批未验收。WS v2 服务端 E1–E7 已实现并验收（2026-12-10 PASS）。SH-010 已实现并验收（E1–E6 PR #58–#65，F-01 PR #68；Owner 2026-12-11 PASS）；CA-OPEN-16 CLOSED（2026-12-14）。SH-013 E4 已合并（PR #32；P0 签署见方案稿 §16）。** Scheduler 不派发任务；刺激、记忆读取、编码提案与事实闸门使用适配器凭证，显式遗忘使用管理凭证；无认知循环 |
 | [apps/soul-cli](apps/soul-cli/README.md) | 最小 `adapter send`：文件/stdin 输入、capability env/文件、SDK send | **已实现（SH-010 E4）**；不读 DB、不读管理 Bearer、capability 不进 argv |
 

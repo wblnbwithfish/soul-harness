@@ -24,17 +24,21 @@ export class TokenStore {
   readonly #storage: StorageLike | null;
   #memory: string | null = null;
   #remembered = false;
+  #initialized = false;
 
   constructor(storage: StorageLike | null = defaultStorage()) {
     this.#storage = storage;
   }
 
   load(): string | null {
+    // A refused storage write must never revive a previous admin credential.
+    if (this.#initialized) return this.#memory;
+    this.#initialized = true;
     try {
       const stored = this.#storage?.getItem(TOKEN_STORAGE_KEY) ?? null;
       if (stored !== null && stored.length > 0) {
         this.#remembered = true;
-        return stored;
+        this.#memory = stored;
       }
     } catch {
       // Storage can be disabled by the browser; fall through to memory.
@@ -43,6 +47,7 @@ export class TokenStore {
   }
 
   save(token: string, remember: boolean): void {
+    this.#initialized = true;
     const value = token.trim();
     this.#memory = value;
     this.#remembered = remember;
@@ -58,6 +63,7 @@ export class TokenStore {
   }
 
   clear(): void {
+    this.#initialized = true;
     this.#memory = null;
     this.#remembered = false;
     try {

@@ -45,6 +45,22 @@ describe('Studio token store', () => {
     expect(store.load()).toBeNull();
   });
 
+  it('never falls back to stored admin access if the browser refuses new writes', () => {
+    const store = new TokenStore({
+      getItem: () => 'old-admin',
+      setItem: () => {
+        throw new Error('quota');
+      },
+      removeItem: () => {
+        throw new Error('read only');
+      },
+    });
+    store.save('new-session', true);
+    expect(store.load()).toBe('new-session');
+    store.clear();
+    expect(store.load()).toBeNull();
+  });
+
   it('falls back to memory when storage throws', () => {
     const storage: StorageLike = {
       getItem: () => {

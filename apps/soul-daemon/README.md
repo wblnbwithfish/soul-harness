@@ -183,9 +183,10 @@ API Token 语义：
 - 首次创建完成 fd 关闭后再次检查 dataDir 安全条件；
 - 不自动 chmod、迁移目录或重生成非法 Token；
 - 不通过 HTTP、WebSocket、Status、日志、URL query 或 Cookie 暴露 Token；
-- 没有 Token bootstrap endpoint，也没有热轮换；
+- 独立 Daemon 不签发浏览器会话，不分发管理 Token，也没有热轮换；
 - Windows 上 Node 的 mode 不等于 ACL；安全边界依赖 dataDir ACL 与同用户信任。
-- 当前没有 Studio 应用；未来 Studio 客户端只应在内存中保存手工复制的 Token，不写 localStorage/sessionStorage。
+
+**本机 Studio 登录**　仓库根目录的 `pnpm start` 和 Windows 的 `start.bat` 在同一进程启动两个服务。Studio 端口仅通过一次性表单交接受限会话。Daemon 只接受来自精确 Studio Origin 的状态、Persona 列表/详情/创建、Event 元数据请求以及 WS v2 首帧使用该会话。它不能用于 WS v1、适配器注册、记忆管理或其它管理接口。全局管理 Token 的创建和校验规则不变。见 [Studio 启动与测试](../soul-studio/README.md)。
 
 ## 5. 本地 HTTP API
 
@@ -195,7 +196,7 @@ API Token 语义：
 
 - 只监听 IPv4 loopback；
 - Host 必须是精确的 `127.0.0.1:18700`；
-- Origin 只能是 `http://127.0.0.1:18701`（Studio 预留开发源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
+- Origin 只能是 `http://127.0.0.1:18701`（Studio 固定来源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
 - 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
 - 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）；
 - JSON body 上限 64 KiB；
@@ -238,7 +239,7 @@ API Token 语义：
 - `/v1/factual/gate` 不提供服务级写入端点；请求/响应失败统一返回 contracts `ErrorResponse` 固定码与文案（401 `auth_failed`、400 `schema_invalid`、403 `factual_gate_denied`、429 `rate_limited`、500 `internal_error`），不记录正文、密文、密钥或 capability；审计只落元数据。
 - 闸门 capability 必须含 `factual:gate` 且 `personaIds` 恰为绑定请求的 1 个 persona；无效/无 scope/跨 persona 不写闸门审计。管理切换路由错误仍用本地固定信封（400 `invalid_request` / 404 `not_found` / 409 `conflict` / 500 `internal_error`）。
 - Health 只有最小 live/ready；没有完整健康指标、队列深度、最近提交时间或 health loop/supervisor。
-- 没有 Cookie Token、URL query Token 或 Token bootstrap endpoint。
+- 没有 Cookie Token、URL 凭证或管理 Token 分发端点。
 - 没有 HTTP/WS 管理写命令扩展现有 Persona 写接口之外的能力。
 
 错误状态：
@@ -341,7 +342,7 @@ node apps/soul-daemon/dist/main.js
 | 认知循环 | 无主观记忆生成、思维循环、扫描 A/B、检查点编排 |
 | 完整健康指标 | 只有最小 live/ready |
 | Studio / CLI | 目录不存在；Studio dev port 仅为预留 |
-| Token 热轮换 / bootstrap | 未实现 |
+| 管理 Token 热轮换或分发 | 未提供。Studio 本机启动使用另行签发的临时会话 |
 | 强制 shutdown timeout | 不存在 |
 | Runtime checkpoint | 不写；只记录跳过 |
 | 显式 WAL checkpoint | 应用层未实现 |

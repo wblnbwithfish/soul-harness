@@ -15,6 +15,8 @@ import type { WebSocket as WsSocket } from '@fastify/websocket';
 import { selectWsSubprotocol, WS_V2_SUBPROTOCOL } from '@soul-harness/contracts';
 
 import type { DaemonApi } from './daemon-api.js';
+import type { StudioVerifier } from './studio-session.js';
+import { STUDIO_DEV_ORIGIN } from './wire.js';
 import type { ApiTokenVerifier } from './token.js';
 import {
   WS_CLOSE,
@@ -45,6 +47,7 @@ export function exceedsOutboundQueue(
 export interface WebSocketHubOptions {
   readonly api: DaemonApi;
   readonly token: ApiTokenVerifier;
+  readonly studioSession?: StudioVerifier;
   readonly clock?: () => number;
   readonly v2?: WsV2Services;
 }
@@ -335,6 +338,7 @@ class ClientConnection {
 export class WebSocketHub {
   readonly #api: DaemonApi;
   readonly #token: ApiTokenVerifier;
+  readonly #studioSession: StudioVerifier | undefined;
   readonly #clock: () => number;
   readonly #authTimeoutMs: number;
   readonly #connections = new Set<ConnectionLike>();
@@ -348,6 +352,7 @@ export class WebSocketHub {
   constructor(options: WebSocketHubOptions) {
     this.#api = options.api;
     this.#token = options.token;
+    this.#studioSession = options.studioSession;
     this.#clock = options.clock ?? ((): number => Date.now());
     this.#authTimeoutMs = AUTH_TIMEOUT_MS;
     this.#v2 = options.v2;
@@ -462,7 +467,9 @@ export class WebSocketHub {
           socket.close(WS_CLOSE.serverBusy, 'v2_unavailable');
           return;
         }
-        const connection = new WsV2Connection(socket, this, slot, this.#v2);
+        const session =
+          request.headers.origin === STUDIO_DEV_ORIGIN ? this.#studioSession : undefined;
+        const connection = new WsV2Connection(socket, this, slot, this.#v2, session);
         this.#connections.add(connection);
         return;
       }
