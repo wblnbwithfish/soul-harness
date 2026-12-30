@@ -432,3 +432,7 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
 8. `factual_gate_audits` 与 `persona_security_mode_audits` 都只追加、**默认不自动裁剪**；E4 未启用自动裁剪，保留窗口与裁剪仍待后续策略决定。
 9. P3 部分只有**存储底座**：没有加解密/密钥管理/闸门/模式切换/提交器/activation 引擎/遗忘/隐私过滤/常驻 FTS；
    这些分别属于 E3–E8。`PersonaRow.securityMode` 目前只读。
+
+## 10. SH-015 只读联想快照
+
+`openAssociationSnapshot(store, personaId)` 仅向受信任的运行时提供当前人格可激活的数值图及 `isCurrent()`。只在事务之外调用。节点或边数量超限时拒绝截断。查询不选取密文、密钥指针、片段、事实或事件正文。无需新迁移。快照校验、并发失效与上限见 [SH-015 说明](../../docs/reviews/SH-015-ASSOCIATION.md)。

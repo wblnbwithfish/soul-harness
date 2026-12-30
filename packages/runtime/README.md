@@ -4,7 +4,7 @@ Soul Harness 认知运行时：提供 ID 分配、Persona 生命周期、进程�
 
 ## 状态
 
-**半成品（half-baked）**：P2 已验收，P3 未实现。仅供预览，不保证稳定性。
+**半成品（half-baked）**：P2 已验收，P3 记忆链路和 SH-015 联想入口已接入工程验证。仅供预览，不保证稳定性。
 
 ## 安装
 
@@ -428,3 +428,9 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 3. 明确指定 `policy.recallTrigger = 'activated'` 时，使用 E6 本次实际选中的节点，不提供渲染确认函数。两种触发方式都不会把事实闸门访问计为主观回忆。
 4. 调用 `window.finish(true)` 前必须确认整个周期观察完整。未确认的读取、丢失信号、停机或重启不能补造观察。存在缺口时调用 `window.finish(false)` 或 `window.cancel()`。当次写入失败会回滚并关闭窗口，不凭估计值补跑。
 5. 结果与故障边界见 [E7C 方案](../../docs/SH-013-E7C-PLAN.md)。[读取与巩固用例](test/memory-read-service.test.ts) 验证读取和确认阶段不写库、只强化渲染子集、结算后 E6 排序变化、确认丢失与错配处理。
+
+## 12. SH-015 连续联想
+
+受信任的进程内调用方可使用 `openMemoryAssociation({ store, personaId, explorationSeed? })`。只有 `status === 'ready'` 才能推进。图变化、人格停用、换代或遗忘会使旧会话在下一次核对时关闭。结束、撤权及关库前均应主动 `dispose()`。调用方自行释放已收到的帧和向量。
+
+该入口只返回 ID、数值和运行标志。没有常驻计时器、外部 API 或新权限。E6 召回结果及巩固观察窗口保持请求隔离。见 [接口示例与完整失效条件](../../docs/reviews/SH-015-ASSOCIATION.md)。

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,7 @@ import {
 } from '@soul-harness/memory-graph';
 import {
   createRepositories,
+  forgetPersonaRecordsInTx,
   migrate,
   openStore,
   withRead,
@@ -30,6 +32,7 @@ import {
 
 import {
   beginObservedConsolidation,
+  openMemoryAssociation,
   createMemoryReadService,
   isMemoryReadError,
   type MemoryReadService,
@@ -772,5 +775,208 @@ describe('SH-013 E7C observation via the real E6 reader', () => {
     time.value = window.endMs;
     expect(window.finish(true).status).toBe('closed');
     expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+});
+
+describe('SH-015 trusted association on real subjective memory', () => {
+  function open(personaId = PERSONA) {
+    const session = openMemoryAssociation({ store: fx.store, personaId });
+    if (session.status !== 'ready') throw new Error('expected running session');
+    return session;
+  }
+  function cue(session: ReturnType<typeof open>, nodeId = NODE_1) {
+    const { personaId, baseEpoch } = session;
+    const node = fx.service.listNodes({ personaId }).find((n) => n.nodeId === nodeId)!;
+    return {
+      personaId,
+      baseEpoch,
+      query: new Float32Array([0, 1]),
+      candidates: [{ nodeId, contentEpoch: node.contentEpoch, vector: new Float32Array([0, 1]) }],
+    };
+  }
+  function changes() {
+    return withRead(fx.store, (tx) => tx.prepare('SELECT total_changes() AS changes').get());
+  }
+
+  it('matches emotion, context and meaning without decryption, writes or E6 state leakage', () => {
+    const [one, two] = fx.service.listNodes({ personaId: PERSONA });
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: one!.stateVersion,
+      changes: {
+        emotionJson: {
+          schema: 'soul.memory.emotion.v1',
+          vector: [0.2, -0.3, 1],
+          labels: ['mixed'],
+        },
+      },
+    });
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_2,
+      expectedStateVersion: two!.stateVersion,
+      changes: { sourceImpression: 'heard', subjectiveTime: 'recently' },
+    });
+    const before = changes();
+    const a = open(),
+      b = open(),
+      other = open(OTHER_PERSONA);
+    // No KeyProvider or content handle is available to the session.
+    fx.keyProvider.destroyAll?.();
+    const frame = a.step({
+      now: 0,
+      semantic: cue(a, NODE_3),
+      emotion: [0.2, -0.3, 1],
+      context: { sourceImpression: 'heard', subjectiveTime: 'recently' },
+    });
+    expect(frame.foci).toStrictEqual({ semantic: [NODE_3], emotion: [NODE_1], context: [NODE_2] });
+    expect(b.step({ now: 0 }).idle).toBe(true);
+    expect(other.step({ now: 0, emotion: [0.2, -0.3, 1] }).idle).toBe(true);
+    expect(() => other.step({ now: 100, semantic: cue(a) })).toThrow();
+    expect(
+      fx.readService.read({ body: { personaId: PERSONA }, boundPersonaId: PERSONA }).activeSet
+        .nodes,
+    ).toEqual([]);
+    expect(JSON.stringify(frame)).not.toMatch(
+      /CANARY|subjective:|emotionJson|vector|recently|sourceImpression|payload/i,
+    );
+    expect(changes()).toEqual(before);
+    a.dispose();
+    b.dispose();
+    other.dispose();
+  });
+
+  it('keeps a wave through unrelated commits and rejects a local content replacement', () => {
+    const a = open();
+    a.step({ now: 0, semantic: cue(a) });
+    const repos = createRepositories(fx.store);
+    repos.personas.updateState({
+      id: OTHER_PERSONA,
+      state: 'STOPPED',
+      updatedAt: 1_800_000_000_001,
+    });
+    expect(openMemoryAssociation({ store: fx.store, personaId: OTHER_PERSONA })).toEqual({
+      status: 'not_running',
+    });
+    expect(a.step({ now: 100 }).edges.map((e) => e.edgeId)).toEqual([EDGE_1]);
+    const row = repos.memoryNodes.getById(PERSONA, NODE_1)!;
+    const keyPointer = 'subjective:replacement-001';
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    expect(
+      fx.service.replaceNodeContent({
+        personaId: PERSONA,
+        id: NODE_1,
+        expectedStateVersion: row.stateVersion,
+        expectedContentEpoch: row.contentEpoch,
+        payload: { text: 'replacement canary', keyPointer },
+      }),
+    ).not.toBeNull();
+    expect(() => a.step({ now: 200 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    expect(a.closed).toBe(true);
+    expect(open().step({ now: 210 }).idle).toBe(true);
+  });
+
+  it.each(['connection', 'process'])(
+    'fences a forget from another %s during the step, including its final output',
+    (writer) => {
+      const file = join(fx.dir, 'soul.db');
+      const second = writer === 'connection' ? openStore({ file }) : undefined;
+      function commitForget() {
+        if (second)
+          return withWrite(second, (tx) =>
+            forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_001_000 }),
+          )?.epoch;
+        // The child uses the same built persistence package as the runtime.
+        // Pass only the private test DB path and fixture persona as argv.
+        const code = `
+        import {openStore,withWrite,forgetPersonaRecordsInTx} from '@soul-harness/persistence';
+        const store=openStore({file:process.argv[1]});
+        try {
+          const result=withWrite(store, tx=>forgetPersonaRecordsInTx(tx,{personaId:process.argv[2],now:1800000001000}));
+          process.stdout.write(String(result?.epoch));
+        } finally {store.close();}
+      `;
+        return Number(
+          execFileSync(process.execPath, ['--input-type=module', '--eval', code, file, PERSONA], {
+            encoding: 'utf8',
+            cwd: join(import.meta.dirname, '..'),
+            timeout: 10000,
+            windowsHide: true,
+          }),
+        );
+      }
+      try {
+        const a = open(),
+          b = open(OTHER_PERSONA);
+        const oldCue = cue(a);
+        a.step({ now: 0, semantic: oldCue });
+        b.step({ now: 0, semantic: cue(b, NODE_B) });
+        let commits = 0;
+        expect(() =>
+          a.step({
+            get now() {
+              // The first fence has already run. A separate writer commits while
+              // the numeric session samples its input, before returning its frame.
+              expect(commitForget()).toBe(2);
+              commits++;
+              return 100;
+            },
+          }),
+        ).toThrowError(expect.objectContaining({ code: 'version_conflict' }));
+        expect(commits).toBe(1);
+        expect(a.closed).toBe(true);
+        expect(() => a.step({ now: 200 })).toThrowError(
+          expect.objectContaining({ code: 'closed' }),
+        );
+        expect(b.step({ now: 100 }).nodes[0]?.nodeId).toBe(NODE_B);
+        const fresh = open();
+        expect(fresh.baseEpoch).toBe(2);
+        expect(() => fresh.step({ now: 200, semantic: oldCue })).toThrow();
+        expect(fresh.step({ now: 200 }).idle).toBe(true);
+        const after = fx.readService.read({
+          body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+          boundPersonaId: PERSONA,
+        });
+        expect(after.activeSet.nodes).toEqual([]);
+        expect(after.activeSet.fragments).toEqual([]);
+        expect(JSON.stringify([fx.logs, after])).not.toContain(CANARY_1);
+        fresh.dispose();
+        b.dispose();
+      } finally {
+        second?.close();
+      }
+    },
+    20000,
+  );
+
+  it('refuses uncommitted snapshots, closes on graph edits and on persona stop', () => {
+    const a = open();
+    expect(() => withWrite(fx.store, () => open())).toThrow();
+    expect(() => withRead(fx.store, () => a.step({ now: 0 }))).toThrow();
+    expect(a.closed).toBe(true);
+    const b = open();
+    b.step({ now: 0, semantic: cue(b) });
+    fx.service.deleteEdge(PERSONA, EDGE_1);
+    expect(() => b.step({ now: 100 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    const c = open();
+    createRepositories(fx.store).personas.updateState({
+      id: PERSONA,
+      state: 'STOPPED',
+      updatedAt: 1_800_000_000_001,
+    });
+    expect(() => c.step({ now: 200 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    expect(c.closed).toBe(true);
   });
 });

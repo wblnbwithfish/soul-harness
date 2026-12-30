@@ -47,6 +47,10 @@ export type { NotPromise, ReadTx, Tx } from './tx/coordinator.js';
 
 export { walCheckpointTruncate } from './db/wal-checkpoint.js';
 export type { WalCheckpointResult } from './db/wal-checkpoint.js';
+export {
+  openAssociationSnapshot,
+  type AssociationSnapshot,
+} from './repositories/memory-association.js';
 
 export {
   KEY_DOMAINS,

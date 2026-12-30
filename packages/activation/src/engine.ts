@@ -44,7 +44,7 @@ interface PreparedGraph {
   readonly degree: ReadonlyMap<MemoryNodeId, number>;
 }
 
-function invalid(field: string): never {
+export function invalid(field: string): never {
   throw new ActivationError('activation_invalid_input', { field });
 }
 
@@ -148,7 +148,7 @@ function validateGraphEdge(edge: ActivationGraphEdge, personaId: PersonaId): voi
   if (typeof edge.directional !== 'boolean') invalid('graph.edges.directional');
 }
 
-function prepareGraph(
+export function prepareGraph(
   personaId: PersonaId,
   nodesInput: readonly ActivationGraphNode[],
   edgesInput: readonly ActivationGraphEdge[],
@@ -217,7 +217,7 @@ function prepareGraph(
   return { nodes: eligible, edges, outgoing: outgoingSorted, degree };
 }
 
-function edgeFactor(edge: ActivationGraphEdge): number {
+export function edgeFactor(edge: ActivationGraphEdge): number {
   return (
     clamp01(edge.weight) *
     Math.max(0, edge.gain) *
@@ -226,12 +226,12 @@ function edgeFactor(edge: ActivationGraphEdge): number {
   );
 }
 
-function hubFactor(degree: number, threshold: number): number {
+export function hubFactor(degree: number, threshold: number): number {
   if (degree <= threshold) return 1;
   return Math.min(1, threshold / degree);
 }
 
-function compareNodes(left: ActivatedNode, right: ActivatedNode): number {
+export function compareNodes(left: ActivatedNode, right: ActivatedNode): number {
   const byActivation = right.activation - left.activation;
   if (byActivation !== 0) return byActivation;
   return left.nodeId.localeCompare(right.nodeId);
