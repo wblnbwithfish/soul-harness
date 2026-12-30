@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    />
+    <title>记忆对照实验 · Soul Harness H15</title>
+    <style>
+      __STYLE__
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="spread">
+        <div class="brand">
+          <svg width="38" height="30" viewBox="0 0 38 30" fill="none" aria-hidden="true">
+            <g stroke="currentColor" stroke-width="1.7">
+              <circle cx="13" cy="13" r="9" />
+              <circle cx="24" cy="16" r="9" />
+              <path d="M5 24 30 4" />
+            </g></svg
+          >Soul Harness <small>H15</small>
+        </div>
+        <button id="help" class="quiet" type="button">评阅说明</button>
+      </header>
+      <section id="guide" hidden>
+        <h2>先读线索，再比较两组记忆</h2>
+        <p>
+          每题两组各有三条合成记忆。请按眼前的内容独立判断。两组可以相当，也可以都不合适。第三项选的是有明显跑题内容的一方。
+        </p>
+        <p>
+          方法在各题中随机换边。可以回看和修改，完成所有题目并主动揭晓后才会显示方法，届时答案锁定。本页无网络请求，刷新会清空进度。只有你主动导出时才保存匿名评分文件。
+        </p>
+      </section>
+      <section class="mast spread">
+        <h1>跨会话联想盲评</h1>
+        <div id="progress" role="status"></div>
+      </section>
+      <nav id="steps" aria-label="选择题目"></nav>
+      <section id="exercise">
+        <div class="prompt">
+          <div class="eyebrow" id="question"></div>
+          <h2 id="cue" tabindex="-1"></h2>
+        </div>
+        <div id="pairs"></div>
+        <form id="rating">
+          <div class="spread">
+            <h2>你的判断</h2>
+            <small id="hint">三项均需作答，可返回修改</small>
+          </div>
+          <div id="criteria"></div>
+        </form>
+        <div class="spread actions">
+          <button class="quiet" id="back" type="button">← 上一题</button>
+          <button class="quiet" id="results" type="button" hidden>返回结果</button>
+          <button class="primary" id="next" type="button" disabled>下一题 →</button>
+        </div>
+      </section>
+      <section id="summary" hidden>
+        <div class="eyebrow">评阅完成 · 12 题</div>
+        <h2 id="resultTitle" tabindex="-1">本次评阅结果</h2>
+        <p>
+          前两项看各自被选中的次数。第三项记录被判为跑题的次数，越少越好。相当、两组都有或两组都没有的选择单列。
+        </p>
+        <div id="tables"></div>
+        <details>
+          <summary>两种方法怎样产生这些结果</summary>
+          <p>
+            两种方法读同一组加密合成记忆。词法对照逐词检索，再用 E6
+            最多走两跳。持续联想分别使用受控语义向量、情绪数值或来源与时间线索，随后自主传播。各自取前三条。
+          </p>
+          <p>
+            语义向量来自小型共现样本。情绪和情境由题目预先设定。两种方法接收的线索形式不同。这里比较的是两条完整路径的输出，不能据此评价真实语言模型或单独归因于传播算法。
+          </p>
+        </details>
+        <div class="spread actions">
+          <button class="quiet" id="inspect" type="button">逐题回看</button>
+          <button class="primary" id="save" type="button">导出评分 JSON ↓</button>
+        </div>
+      </section>
+      <footer class="spread"><span>合成样本 · 仅在本页计算</span><span id="edition"></span></footer>
+    </main>
+    <script type="application/json" id="fixture">
+      __DECK__
+    </script>
+    <script type="module">
+      __MODULE__;
+    </script>
+  </body>
+</html>
