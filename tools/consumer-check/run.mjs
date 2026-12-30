@@ -116,7 +116,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 16, 'SH-013 E7C must migrate through 0016');
+  assert.equal(result.currentVersion, 17, 'SH-015 must migrate through 0017');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -971,6 +971,10 @@ try {
     const nodeId = 'mem_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
     const fragmentId = 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
     const canary = 'CONSUMER_MEMORY_CANARY_8f3a7c1e5b2d';
+    // Verify the published runtime, persistence and SQL files work together.
+    const empty = runtime.openMemoryAssociation({ store, personaId: PERSONA });
+    assert.equal(empty.status, 'ready');
+    assert.equal(empty.step({ now: 0 }).idle, true);
     graph.createNode({
       id: nodeId,
       personaId: PERSONA,
@@ -982,6 +986,8 @@ try {
       subjectiveConfidence: 0.5,
       payload: { text: canary, keyPointer: pointer },
     });
+    assert.throws(() => empty.step({ now: 1 }), { code: 'version_conflict' });
+    assert.equal(empty.closed, true);
     graph.createFragment({
       id: fragmentId,
       personaId: PERSONA,
@@ -1055,7 +1061,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 16, 'E7C adds migration 0016');
+    assert.equal(versions.at(-1).version, 17, 'SH-015 adds migration 0017');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');
@@ -1612,5 +1618,5 @@ assert.equal(
 }
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok, SH-015 association invalidation ok`,
 );

@@ -154,7 +154,7 @@ describe('a poisoned store cannot change the database', () => {
     const after = snapshot(store.file);
 
     expect(after).toStrictEqual(before);
-    expect(after.migrations).toHaveLength(16);
+    expect(after.migrations).toHaveLength(17);
     expect(after.personas).toHaveLength(1);
 
     const checksumBefore = (before.migrations[0] as { checksum: string }).checksum;
@@ -172,9 +172,9 @@ describe('the normal lifecycle is unchanged', () => {
     const first = migrate(store);
     expect(first.applied).toStrictEqual([]);
     expect(first.alreadyApplied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
-    expect(first.currentVersion).toBe(16);
+    expect(first.currentVersion).toBe(17);
 
     expect(isStoreUnusable(store)).toBe(false);
   });
@@ -190,19 +190,20 @@ describe('the normal lifecycle is unchanged', () => {
 
   it('still applies a pending migration on a healthy store', () => {
     const store = openMigratedStore();
+    const source = loadMigrationsFromDir(defaultMigrationsDir());
+    const nextVersion = Math.max(...source.map((file) => file.version)) + 1;
     const extra = createMigrationFile(
-      17,
+      nextVersion,
       'add_probe',
-      '/tmp/0017_add_probe.sql',
+      `/tmp/${String(nextVersion).padStart(4, '0')}_add_probe.sql`,
       'CREATE TABLE probe (id TEXT PRIMARY KEY);',
     );
 
     // The applied set must stay visible, otherwise the migrator (correctly)
     // reports that an applied migration is missing from the source tree.
-    const source = loadMigrationsFromDir(defaultMigrationsDir());
     const result = migrate(store, { migrations: [...source, extra] });
 
-    expect(result.applied).toStrictEqual([17]);
+    expect(result.applied).toStrictEqual([nextVersion]);
     expect(
       allRows<{ name: string }>(
         databaseOf(store).prepare(

@@ -64,7 +64,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | 连接与生命周期 | `openStore()` / `Store.close()`；自动创建父目录；不自动执行迁移 |
 | 连接不变量 | `journal_mode=WAL`、`foreign_keys=ON`、`secure_delete=ON`、`busy_timeout`；打开后**读回断言** |
 | Migration | 目录或数组来源统一校验、版本唯一、升序、checksum、逐文件事务 |
-| 结构校验 | `verifySchema()` 对照 0001–0013 全部表/索引/列顺序与 schema 指纹 |
+| 结构校验 | `verifySchema()` 对照 0001–0017 全部表、索引、触发器、列顺序与 schema 指纹 |
 | 事务 | `withWrite` / `withRead`；单写者、同步回调、嵌套拒绝、句柄失效保护 |
 | 字段映射 | snake↔camel 纯机械转换；JSON 列带 schema 标识；布尔 0/1 |
 | Repository | 六张 P1 表的基础 CRUD；错误分类；分页上限 |
@@ -108,6 +108,7 @@ packages/persistence/
 ├─ migrations/0014_memory_key_ledger.sql   # memory_key_ledger + memory_forget_aftercare（E7.R1-B1）
 ├─ migrations/0015_factual_key_exclusivity.sql # ux_factual_persona_key（E7.R1-B2，前置审计 fail-closed）
 ├─ migrations/0016_memory_consolidation_watermarks.sql # 每人格一条巩固进度（E7C）
+├─ migrations/0017_memory_graph_revisions.sql # 每人格一个图快照失效标记（SH-015）
 ├─ src/
 │  ├─ index.ts                     # 唯一公共入口
 │  ├─ errors.ts                    # PersistenceError + 受控错误码
@@ -421,7 +422,7 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
 ## 9. 已知限制
 
 1. **事务回调必须同步**（见 §5）；异步调用方需要在事务外完成 IO。
-2. `verifySchema()` 覆盖 0001–0013 全部表/索引/列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
+2. `verifySchema()` 覆盖 0001–0017 全部表、索引、触发器、列顺序与指纹；新增迁移必须同步更新 `expected-schema.ts`。
 3. 行类型里的 ID 使用 contracts 品牌类型，但**读取不再校验格式**：数据库是存储，不是鉴权边界。
 4. `PersonaState` / `TaskState` 目前定义在本包（contracts 未提供）；迁入 contracts 属后续契约变更。
 5. **WAL checkpoint**：E2 已提供 `walCheckpointTruncate(store)` 显式原语（事务外），但**遗忘事务编排不在 E2**
@@ -435,4 +436,6 @@ Ingress 需要两件现有方法做不到的事：在一个写事务里区分「
 
 ## 10. SH-015 只读联想快照
 
-`openAssociationSnapshot(store, personaId)` 仅向受信任的运行时提供当前人格可激活的数值图及 `isCurrent()`。只在事务之外调用。节点或边数量超限时拒绝截断。查询不选取密文、密钥指针、片段、事实或事件正文。无需新迁移。快照校验、并发失效与上限见 [SH-015 说明](../../docs/reviews/SH-015-ASSOCIATION.md)。
+`openAssociationSnapshot(store, personaId)` 仅向受信任的运行时提供当前人格可激活的数值图及 `isCurrent()`。只在事务之外调用。节点或边数量超限时拒绝截断。查询不选取密文、密钥指针、片段、事实或事件正文。读事务结束后只复核人格状态、代际、版本、图标记和数据库结构版本。
+
+0017 在写入事务里维护 `memory_graph_revisions`，为现有人格补一条初始记录。调用 `migrate` 会自动升级，即使当前没有联想会话，图写入也会维护标记。旧版程序会拒绝已升级的库。不要手动删除迁移记录或回退遗忘代际。升级、并发失效、上限与前向修复见 [SH-015 说明](../../docs/reviews/SH-015-ASSOCIATION.md)。

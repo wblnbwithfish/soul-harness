@@ -15,7 +15,8 @@ import { allRows, oneRow } from '../db/rows.js';
 import type { Store } from '../db/store.js';
 import { fromDbBoolean } from '../mapping.js';
 import { decodeEmotionJson } from '../memory/emotion-codec.js';
-import { currentTransactionMode, withRead } from '../tx/coordinator.js';
+import { verifySchema } from '../migrations/migrator.js';
+import { currentTransactionMode, withRead, type ReadTx } from '../tx/coordinator.js';
 import type { MemoryNodeRow, MemoryEdgeRow } from '../types/rows.js';
 import {
   assertPersonaId,
@@ -68,47 +69,75 @@ interface Projection {
 export type AssociationSnapshot =
   Unavailable | (Projection & { readonly isCurrent: () => boolean });
 
-// Matching order and limits are shared by the initial projection and the
-// recheck. Each subquery can use the existing persona-prefixed index.
-const OWNER = "SELECT epoch, version FROM personas WHERE id = ? AND state = 'RUNNING'";
 const NODES = `SELECT id AS nodeId, persona_id AS personaId, lifecycle, content_epoch AS contentEpoch,
     state_version AS stateVersion, source_impression AS sourceImpression,
     subjective_time AS subjectiveTime, emotion_json AS emotionJson
-  FROM memory_nodes WHERE persona_id = ? AND lifecycle IN ('ACTIVE','FADING')
+  FROM main.memory_nodes WHERE persona_id = ? AND lifecycle IN ('ACTIVE','FADING')
   ORDER BY lifecycle, kind, rowid LIMIT ?`;
 const EDGES = `SELECT id AS edgeId, persona_id AS personaId, src_id AS srcId, dst_id AS dstId,
     relation, weight, gain, decay, confidence, directional, state_version AS stateVersion
-  FROM memory_edges WHERE persona_id = ? ORDER BY src_id, rowid LIMIT ?`;
+  FROM main.memory_edges WHERE persona_id = ? ORDER BY src_id, rowid LIMIT ?`;
 
-// Compare the complete ordered rows, not a count, a sum, or a max version.
-// A delete + insert can reuse a key and version. Preserve round-trip precision
-// of edge weights and exclude emotion labels. No second JS graph is allocated.
-type Guard = { epoch: number; version: number; nodes: string; edges: string };
-function guard(store: Store, personaId: PersonaId): Guard | undefined {
-  return withRead(store, (tx) =>
-    oneRow<Guard>(
-      tx.prepare(`
-  SELECT epoch,version,
-    (SELECT json_group_array(json_array(nodeId,lifecycle,contentEpoch,stateVersion,
-       sourceImpression,subjectiveTime,emotionJson -> '$.vector')) FROM (${NODES})) AS nodes,
-    (SELECT json_group_array(json_array(edgeId,srcId,dstId,relation,stateVersion,directional,
-       printf('%!.17g:%!.17g:%!.17g:%!.17g',weight,gain,decay,confidence))) FROM (${EDGES})) AS edges
-  FROM (${OWNER})`),
-      personaId,
-      MAX_NODES + 1,
-      personaId,
-      MAX_EDGES + 1,
-      personaId,
-    ),
-  );
+// A snapshot may only be opened or checked against committed state. In
+// particular, never join a caller's transaction with an older WAL snapshot.
+function assertCommitted(store: Store): void {
+  if (currentTransactionMode(store) !== 'idle' || readDatabaseOf(store).isTransaction)
+    invalidArgument('transaction', 'association requires committed state');
 }
 
-function project(store: Store, personaId: PersonaId): Projection | Unavailable {
-  return withRead(store, (tx) => {
-    const owner = oneRow<{ epoch: PersonaEpoch; version: number }>(tx.prepare(OWNER), personaId);
+interface Stamp {
+  readonly epoch: PersonaEpoch;
+  readonly version: number;
+  readonly generation: number;
+  readonly revision: number;
+  readonly schemaVersion: number;
+}
+
+// Read both rows and the schema cookie in one SQLite snapshot. A dropped
+// trigger must invalidate existing sessions even if no graph row changed.
+function readStamp(tx: ReadTx, personaId: PersonaId): Stamp | undefined {
+  const stamp = oneRow<Stamp>(
+    tx.prepare(`
+    SELECT p.epoch, p.version, g.generation, g.revision,
+      (SELECT schema_version FROM main.pragma_schema_version) AS schemaVersion
+    FROM main.personas AS p
+    LEFT JOIN main.memory_graph_revisions AS g ON g.persona_id = p.id
+    WHERE p.id = ? AND p.state = 'RUNNING'`),
+    personaId,
+  );
+  if (!stamp) return undefined;
+  assertSafePositiveInt(stamp.epoch, 'epoch');
+  assertSafeNonNegativeInt(stamp.version, 'version');
+  assertSafePositiveInt(stamp.generation, 'generation');
+  assertSafeNonNegativeInt(stamp.revision, 'revision');
+  assertSafeNonNegativeInt(stamp.schemaVersion, 'schemaVersion');
+  return stamp;
+}
+
+// Capture only numbers and the owner, never a graph or a transaction handle.
+function makeGuard(store: Store, personaId: PersonaId, original: Stamp): () => boolean {
+  return () => {
+    assertCommitted(store);
+    const latest = withRead(store, (tx) => readStamp(tx, personaId));
+    return (
+      latest !== undefined &&
+      latest.epoch === original.epoch &&
+      latest.version === original.version &&
+      latest.generation === original.generation &&
+      latest.revision === original.revision &&
+      latest.schemaVersion === original.schemaVersion
+    );
+  };
+}
+
+export function openAssociationSnapshot(store: Store, personaId: PersonaId): AssociationSnapshot {
+  assertPersonaId(personaId);
+  assertCommitted(store);
+  const snapshot = withRead(store, (tx) => {
+    // Even callers outside daemon startup must verify the producer triggers.
+    verifySchema(store);
+    const owner = readStamp(tx, personaId);
     if (!owner) return { status: 'not_running' } as const;
-    assertSafePositiveInt(owner.epoch, 'epoch');
-    assertSafeNonNegativeInt(owner.version, 'version');
     const nodes = allRows<Omit<NodeRow, 'emotion'> & { emotionJson: string | null }>(
       tx.prepare(NODES),
       personaId,
@@ -127,6 +156,7 @@ function project(store: Store, personaId: PersonaId): Projection | Unavailable {
       personaId,
       baseEpoch: owner.epoch,
       baseVersion: owner.version,
+      isCurrent: makeGuard(store, personaId, owner),
       nodes: nodes.map(({ emotionJson, ...rest }) => ({
         ...rest,
         emotion: decodeEmotionJson('emotion_json', emotionJson)?.vector ?? null,
@@ -139,45 +169,7 @@ function project(store: Store, personaId: PersonaId): Projection | Unavailable {
         })),
     } as const;
   });
-}
-
-// Only compare within the same connection, outside *every* transaction.
-// data_version detects other connections, total_changes() detects our writes.
-// A change is a hint to recheck this persona, not grounds to evict a different one.
-function revision(store: Store): string {
-  if (currentTransactionMode(store) !== 'idle')
-    invalidArgument('transaction', 'association requires committed state');
-  const db = readDatabaseOf(store);
-  const external = db.prepare('PRAGMA main.data_version').get()?.['data_version'];
-  const local = db.prepare('SELECT total_changes() AS changes').get()?.['changes'];
-  assertSafeNonNegativeInt(external, 'dataVersion');
-  assertSafeNonNegativeInt(local, 'totalChanges');
-  return external + '/' + local;
-}
-
-export function openAssociationSnapshot(store: Store, personaId: PersonaId): AssociationSnapshot {
-  assertPersonaId(personaId);
-  let stamp = revision(store);
-  const snapshot = project(store, personaId);
-  if (snapshot.status !== 'ready') return snapshot;
-  const original = guard(store, personaId);
-  if (!original || stamp !== revision(store)) return { status: 'stale' };
-  function isCurrent(): boolean {
-    const before = revision(store);
-    if (before === stamp) return true;
-    const latest = guard(store, personaId);
-    if (
-      !original ||
-      !latest ||
-      latest.epoch !== original.epoch ||
-      latest.version !== original.version ||
-      latest.nodes !== original.nodes ||
-      latest.edges !== original.edges ||
-      before !== revision(store)
-    )
-      return false;
-    stamp = before;
-    return true;
-  }
-  return { ...snapshot, isCurrent };
+  // A writer may have committed while we materialized the bounded projection.
+  if (snapshot.status === 'ready' && !snapshot.isCurrent()) return { status: 'stale' };
+  return snapshot;
 }

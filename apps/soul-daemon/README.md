@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0015）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0017）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -63,6 +63,8 @@ https://gitee.com/wblnn/soul_-harness_2.0
 「数据库已打开」「Scheduler 在跑」「HTTP 已监听」都不等于「可以派发任务」或「认知循环已运行」。
 
 ## 2. 启动与关闭
+
+**升级提示**　`MIGRATING` 会自动应用 [0017](../../packages/persistence/migrations/0017_memory_graph_revisions.sql)，为联想快照建立按人格的失效标记。即使没有调用联想入口也会升级。已升级的库须继续使用包含 0017 的程序。参见[升级与回退](../../docs/reviews/SH-015-ASSOCIATION.md#影响与回退)。
 
 ### 2.1 启动顺序
 

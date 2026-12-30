@@ -109,8 +109,10 @@ describe('whole package, real file, two process lifetimes', () => {
 
     const first = openRaw(file);
     const applied = migrate(first);
-    expect(applied.applied).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
-    expect(applied.currentVersion).toBe(16);
+    expect(applied.applied).toStrictEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+    expect(applied.currentVersion).toBe(17);
     verifySchema(first);
 
     const repos = createRepositories(first);
@@ -153,7 +155,7 @@ describe('whole package, real file, two process lifetimes', () => {
     const again = migrate(second);
     expect(again.applied).toStrictEqual([]);
     expect(again.alreadyApplied).toStrictEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
     verifySchema(second);
 
@@ -166,7 +168,7 @@ describe('whole package, real file, two process lifetimes', () => {
     expect(reposTwo.tasks.getById({ personaId: PERSONA, id: TASK })?.payloadJson).toStrictEqual({
       eventId: EVENT,
     });
-    expect(reposTwo.schemaMigrations.getLatest()?.version).toBe(16);
+    expect(reposTwo.schemaMigrations.getLatest()?.version).toBe(17);
 
     const checkpoint = reposTwo.checkpoints.load(PERSONA);
     expect(checkpoint.status).toBe('present');

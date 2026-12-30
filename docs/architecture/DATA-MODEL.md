@@ -30,7 +30,7 @@
 |---|---|---|
 | 人格数据表 | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `runtime_state` / `memory_nodes` / `memory_fragments` / `memory_edges` / `thought_threads` / `dream_sessions` / `action_records` / `factual_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` / `erasure_tombstones` |
 | 全局系统表 | **不带** | `schema_migrations`、`adapter_registry`、`adapter_registry_audits`（`personas` 以自身 `id` 为主键） |
-| 派生索引 / 易失缓存 | 可带可不带；**不带时必须限定单一人格** | `memory_fts`（不带，经 `node_id` 限定，可重建）/ `activation_states`（带 `persona_id`，可重建） |
+| 派生索引 / 易失缓存 | 可带可不带；**不带时必须限定单一人格** | `memory_fts`（不带，经 `node_id` 限定，可重建）/ `activation_states`（带 `persona_id`，可重建）/ `memory_graph_revisions`（按人格派生的快照失效标记） |
 
 ## 2. 权威关系
 
@@ -437,6 +437,14 @@ CREATE TABLE memory_edges (
 CREATE INDEX ix_edges_src ON memory_edges (persona_id, src_id);
 CREATE INDEX ix_edges_dst ON memory_edges (persona_id, dst_id);
 -- 不设"每节点最多 N 条边"的硬上限：靠局部质量、Hub 抑制与衰减回收控制规模。
+
+CREATE TABLE memory_graph_revisions (  -- 0017，仅用于判定进程内图快照是否失效
+  generation INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona_id TEXT NOT NULL UNIQUE REFERENCES personas(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision) = 'integer' AND revision >= 0)
+);
+-- 每个人格一条派生记录。generation 区分人格重建和代际切换，revision 仅在本代内比较相等性。
+-- 不保存节点、边、情绪、正文、密钥或活动时间。触发器与原写入同事务，回滚时一起回滚。
 
 CREATE TABLE activation_states (         -- 易失缓存，可重建，不是权威
   persona_id  TEXT NOT NULL,
@@ -866,6 +874,14 @@ Read Snapshot（事务外，含 version/epoch）
 
 写事务尽量短；不得在事务内调用模型、网络或文件 IO。
 高频激活**不写盘**：活跃子图在内存迭代，批量快照。
+
+### SH-015 · 只读联想快照的失效标记
+
+`memory_graph_revisions` 归 persistence 管理，仅供当前进程的读会话做一致性检查，不能用来授权、决定遗忘下限、完成 OCC 或还原记忆。调用方仍须检查人格是否运行以及 `version` 和 `epoch`。不向外部公开标记。
+
+- 0017 为已有和新建人格建立标记。人格重建、人格状态、安全模式或 epoch 变化时建立新一代，清掉旧代局部计数。删除人格时级联删除。生成编号不可复用。
+- 节点或边的插入、更新、删除均在同一写事务内使相关人格的标记失效。涉及换主及冲突替换时覆盖旧主人和新主人，不依赖连接的递归触发器设置。保守失效可以要求重新打开会话，禁止返回可能过期的帧。
+- 只读会话不更新标记。一次读事务取得完整数值投影及标记，同一投影在计算前、交付前均核验。人格、图或库结构变化时关闭旧会话。迁移不回填旧图操作历史，不引入后台轮询。触发器定义纳入启动时的结构核验。
 
 ## 8. 迁移规则
 
