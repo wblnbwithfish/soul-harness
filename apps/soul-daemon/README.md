@@ -199,8 +199,8 @@ API Token 语义：
 - 只监听 IPv4 loopback；
 - Host 必须是精确的 `127.0.0.1:18700`；
 - Origin 只能是 `http://127.0.0.1:18701`（Studio 固定来源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
-- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
-- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）；
+- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read`、`POST /v1/memory/associate` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
+- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）。S1 的两个阶段各占用一次读取额度。
 - JSON body 上限 64 KiB；
 - 错误使用固定信封：
 
@@ -231,6 +231,7 @@ API Token 语义：
 | POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
 | POST | `/v1/memory/propose` | Adapter capability (`memory:propose`) | E5 单次记忆编码提案；单 persona 绑定、独立限流；daemon-local 响应 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}` |
 | POST | `/v1/memory/read` | Adapter capability (`memory:read`) | E6 只读主观召回；单 persona 绑定、`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空集）或 opt-in `baseline`（确定性基线）；独立限流；响应 `truncated`/`fragmentBudget` additive 字段；`Cache-Control: no-store`；capability 缺失/过期/错 scope → 403 `untrusted_source`，管理 Bearer → 401 `auth_failed`，`schema_invalid` 400、`rate_limited` 429、`internal_error` 500 |
+| POST | `/v1/memory/associate` | Adapter capability (`memory:read`) | S1 按需读取。`prepare` 选候选，`resolve` 按原顺序交回分数。两次都限单人格，复核凭证，与 E6 共用限流，响应 `no-store` |
 | POST | `/v1/memory/forget` | Bearer | 管理 Bearer 专用。请求体 `{personaId, reasonCode?}`。单事务删除内容、写墓碑、递增 epoch、清理激活状态、退役内容密钥并登记 aftercare。提交后依次尝试精确密钥销毁、已注册的派生失效、WAL TRUNCATE。返回 `Cache-Control: no-store`。错误为 400 `invalid_request` / 404 `not_found` / 503 `unavailable`（仅 checkpoint 失败）/ 500 `internal_error` |
 
 补充事实：
@@ -257,6 +258,8 @@ API Token 语义：
 | 429 | `rate_limited` |
 | 500 | `internal_error` |
 | 503 | `unavailable`（draining 或依赖不可用） |
+
+S1 不接收模型地址或查询文本。真实语义编码发生在受信任的本地适配器。回执对发起的那张凭证有效，令牌轮换时不能转给另一张。服务关闭时清理。权限、期限和合成回环验收见 [S1](../../docs/reviews/SH-015-SEMANTIC.md)与 [Daemon 测试](test/sh015-semantic.test.ts)。
 
 ## 6. WebSocket
 

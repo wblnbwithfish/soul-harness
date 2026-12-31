@@ -1,5 +1,6 @@
 /** SH-015 numeric entry channels. No content or embedding provider crosses this port. */
 import {
+  SEMANTIC_WINDOW,
   isSourceImpression,
   isSubjectiveTime,
   type ContentEpoch,
@@ -24,7 +25,7 @@ export const ASSOCIATION_LIMITS = Object.freeze({
   perSource: 2,
   maxHops: 8,
   threshold: 0.05,
-  cueThreshold: 0.7,
+  cueThreshold: SEMANTIC_WINDOW.minimumStrength,
   eventMargin: 0.05,
   halfLifeMs: 1000,
   damping: 0.72,
@@ -48,10 +49,22 @@ export interface SemanticCue {
   }[];
 }
 
+/** Scored cues retain the same owner and content fences as direct vectors. */
+export interface SemanticScores {
+  readonly personaId: PersonaId;
+  readonly baseEpoch: PersonaEpoch;
+  readonly candidates: readonly {
+    readonly nodeId: MemoryNodeId;
+    readonly contentEpoch: ContentEpoch;
+    readonly score: number;
+  }[];
+}
+
 export interface AssociationTick {
   /** Strictly increasing logical milliseconds. No timer or wall clock is read. */
   readonly now: number;
   readonly semantic?: SemanticCue;
+  readonly semanticScores?: SemanticScores;
   readonly emotion?: EmotionJson['vector'];
   /** Only for semantic and emotional evidence about the same event. */
   readonly bindEmotionToEvent?: boolean;
@@ -100,34 +113,54 @@ function norm(vector: Float32Array): number {
   return Math.sqrt(sum);
 }
 
-function matchSemantic(
+function matchSemantic<
+  T extends { readonly nodeId: MemoryNodeId; readonly contentEpoch: ContentEpoch },
+>(
   nodes: ReadonlyMap<MemoryNodeId, AssociationNode>,
-  cue: SemanticCue,
+  cue: {
+    readonly personaId: PersonaId;
+    readonly baseEpoch: PersonaEpoch;
+    readonly candidates: readonly T[];
+  },
   personaId: PersonaId,
   baseEpoch: PersonaEpoch,
+  strength: (entry: T) => number,
 ): ActivatedNode[] {
   if (!cue || cue.personaId !== personaId || cue.baseEpoch !== baseEpoch) invalid('semantic.scope');
-  const { query, candidates } = cue;
-  const length = norm(query);
-  if (!Array.isArray(candidates) || candidates.length > ASSOCIATION_LIMITS.maxSemanticCandidates)
+  if (
+    !Array.isArray(cue.candidates) ||
+    cue.candidates.length > ASSOCIATION_LIMITS.maxSemanticCandidates
+  )
     invalid('semantic.candidates');
   const seen = new Set<MemoryNodeId>();
   const hits: ActivatedNode[] = [];
-  for (const entry of candidates) {
+  for (const entry of cue.candidates) {
     if (!entry || typeof entry !== 'object') invalid('semantic.candidates');
-    const { nodeId, contentEpoch, vector } = entry;
+    const { nodeId, contentEpoch } = entry;
     const node = nodes.get(nodeId);
     if (!node || node.contentEpoch !== contentEpoch || seen.has(nodeId))
       invalid('semantic.candidates');
     seen.add(nodeId);
+    const activation = strength(entry);
+    if (activation >= ASSOCIATION_LIMITS.cueThreshold) hits.push({ nodeId, activation });
+  }
+  return hits;
+}
+
+function cosineWith(query: Float32Array) {
+  const length = norm(query);
+  return ({ vector }: SemanticCue['candidates'][number]) => {
     const divisor = length * norm(vector);
     if (vector.length !== query.length) invalid('semantic.dimension');
     let dot = 0;
     for (let i = 0; i < query.length; i++) dot += query[i]! * vector[i]!;
-    const activation = Math.min(1, dot / divisor);
-    if (activation >= ASSOCIATION_LIMITS.cueThreshold) hits.push({ nodeId, activation });
-  }
-  return hits;
+    return Math.min(1, dot / divisor);
+  };
+}
+
+function calibrated({ score }: SemanticScores['candidates'][number]): number {
+  if (!Number.isFinite(score) || score < 0 || score > 1) invalid('semantic.score');
+  return score;
 }
 
 // The emotion and context channels can match the entire graph. Retain only
@@ -213,13 +246,20 @@ export function matchCues(
   personaId: PersonaId,
   baseEpoch: PersonaEpoch,
 ) {
-  const { semantic, emotion, context, bindEmotionToEvent = false } = tick;
+  const { semantic, semanticScores, emotion, context, bindEmotionToEvent = false } = tick;
+  if (semantic !== undefined && semanticScores !== undefined) invalid('semantic');
+  const cue = semantic !== undefined ? semantic : semanticScores;
   if (
     typeof bindEmotionToEvent !== 'boolean' ||
-    (bindEmotionToEvent && (emotion === undefined || semantic === undefined))
+    (bindEmotionToEvent && (emotion === undefined || cue === undefined))
   )
     invalid('bindEmotionToEvent');
-  const hits = semantic === undefined ? [] : matchSemantic(nodes, semantic, personaId, baseEpoch);
+  const hits =
+    semantic !== undefined
+      ? matchSemantic(nodes, semantic, personaId, baseEpoch, cosineWith(semantic?.query))
+      : semanticScores !== undefined
+        ? matchSemantic(nodes, semanticScores, personaId, baseEpoch, calibrated)
+        : [];
   let truncatedCues = hits.length > ASSOCIATION_LIMITS.perCue;
   const moods: ActivatedNode[] = [];
   const contexts: ActivatedNode[] = [];

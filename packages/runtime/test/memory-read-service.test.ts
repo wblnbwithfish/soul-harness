@@ -33,6 +33,7 @@ import {
 import {
   beginObservedConsolidation,
   openMemoryAssociation,
+  createAssociationReadService,
   createMemoryReadService,
   isMemoryReadError,
   type MemoryReadService,
@@ -1037,5 +1038,224 @@ describe('SH-015 trusted association on real subjective memory', () => {
       expect.objectContaining({ code: 'version_conflict' }),
     );
     expect(c.closed).toBe(true);
+  });
+});
+
+describe('SH-015 two-phase semantic reads', () => {
+  let clock = 0;
+  const base = { personaId: PERSONA, selection: { seedMode: 'baseline' } };
+  const prepare = { ...base, phase: 'prepare' };
+  function bridge(reads = fx.readService) {
+    clock = 0;
+    const service = createAssociationReadService({ store: fx.store, reads, now: () => clock });
+    function request(body: unknown, capabilityId = 'reader', boundPersonaId = PERSONA) {
+      return service.read({ body, capabilityId, boundPersonaId });
+    }
+    function start(cap = 'reader') {
+      const view = request(prepare, cap);
+      if (view.phase !== 'prepared') throw Error('missing candidates');
+      return {
+        view,
+        body: {
+          ...base,
+          phase: 'resolve',
+          receipt: view.receipt,
+          scores: view.candidates.map((c) => Number(c.nodeId === NODE_1)),
+        },
+      };
+    }
+    return { request, start, service };
+  }
+  function append(ordinal: number, text: string) {
+    const id = ('frg_' + BODY + 'X' + String(ordinal).padStart(3, '0')) as MemoryFragmentId;
+    const keyPointer = 'subjective:segment-' + String(ordinal).padStart(8, '0');
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    fx.service.createFragment({
+      id,
+      personaId: PERSONA,
+      nodeId: NODE_1,
+      ordinal,
+      content: { text, keyPointer },
+    });
+    return id;
+  }
+
+  it('returns the exact winning fragment and refuses to realign scores after an insertion', () => {
+    const b = bridge();
+    const old = b.start();
+    const winning = append(1, 'second winning passage');
+    expect(errorCode(() => b.request(old.body))).toBe('untrusted_source');
+    append(2, '雨'.repeat(342));
+    const current = b.start();
+    expect(current.view.truncated).toBe(true);
+    expect(current.view.candidates).toHaveLength(4);
+    const scores = current.view.candidates.map((r) =>
+      r.fragmentId === winning ? 0.91 : r.nodeId === NODE_1 ? 0.74 : 0,
+    );
+    const fresh = b.request({ ...current.body, scores });
+    if (fresh.phase !== 'resolved') throw Error();
+    expect(fresh.truncated).toBe(true);
+    expect(fresh.hits[0]).toMatchObject({
+      nodeId: NODE_1,
+      fragmentId: winning,
+      text: 'second winning passage',
+      semantic: true,
+    });
+    expect(fresh.hits.filter((h) => h.nodeId === NODE_1)).toHaveLength(1);
+    expect(JSON.stringify(fx.logs)).not.toContain('winning passage');
+  });
+
+  it.each([
+    ['bytes', 1024, 18],
+    ['rows', 10, 34],
+  ] as const)('bounds candidate %s and gives each node a first slot', (_reason, size, count) => {
+    for (let i = 1; i <= count; i++) append(i, 'x'.repeat(size));
+    const { view } = bridge().start();
+    expect(view.truncated).toBe(true);
+    expect(new Set(view.candidates.slice(0, 3).map((r) => r.nodeId))).toEqual(
+      new Set([NODE_1, NODE_2, NODE_3]),
+    );
+    expect(view.candidates).toHaveLength(size === 1024 ? 18 : 32);
+    expect(
+      view.candidates.reduce((sum, row) => sum + Buffer.byteLength(row.text), 0),
+    ).toBeLessThanOrEqual(16384);
+  });
+
+  it('invalidates a prepared view when the node content epoch changes', () => {
+    const b = bridge();
+    const stale = b.start();
+    const row = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_1)!;
+    const keyPointer = 'subjective:s1-replacement';
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    fx.service.replaceNodeContent({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: row.stateVersion,
+      expectedContentEpoch: row.contentEpoch,
+      payload: { text: 'new version', keyPointer },
+    });
+    expect(errorCode(() => b.request(stale.body))).toBe('untrusted_source');
+  });
+
+  it('keeps the bridge read-only and joins strongest semantic roots to two real edges', () => {
+    const b = bridge();
+    const changes = () =>
+      withRead(fx.store, (tx) => tx.prepare('SELECT total_changes() AS n').get());
+    const before = changes();
+    const { view, body } = b.start();
+    expect(new Set(view.candidates.map((c) => c.nodeId))).toEqual(
+      new Set([NODE_1, NODE_2, NODE_3]),
+    );
+    expect(view.candidates.every((c) => c.text.includes('CANARY'))).toBe(true);
+    expect(() => b.request(body, 'different')).toThrowError(
+      expect.objectContaining({ code: 'untrusted_source' }),
+    );
+    const result = b.request(body);
+    if (result.phase !== 'resolved') throw Error();
+    expect(result.hits.map((h) => h.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+    expect(result.hits.map((h) => h.semantic)).toEqual([true, false, false]);
+    expect(changes()).toEqual(before);
+    expect(JSON.stringify([fx.logs, b.service])).not.toMatch(/CANARY|subjective:|scores/);
+    expect(JSON.stringify(fx.logs)).not.toContain(view.receipt);
+    expect(errorCode(() => b.request(body))).toBe('untrusted_source');
+    b.service.dispose();
+    expect(errorCode(() => b.request(prepare))).toBe('untrusted_source');
+  });
+
+  it('fences forgotten, replaced, unreadable and changed graphs and new plaintext during scoring', () => {
+    const b = bridge();
+    const v = b.start();
+    const current = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_1)!;
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: current.stateVersion,
+      changes: { salience: 0.57 },
+    });
+    expect(errorCode(() => b.request(v.body))).toBe('untrusted_source');
+    const lost = b.start();
+    fx.keyProvider.invalidate({ personaId: PERSONA, domain: 'subjective', keyPointer: KEY_1 });
+    expect(errorCode(() => b.request(lost.body))).toBe('untrusted_source');
+    const fresh = b.start();
+    withWrite(fx.store, (tx) =>
+      forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+    );
+    expect(errorCode(() => b.request(fresh.body))).toBe('untrusted_source');
+    const after = b.start();
+    expect(after.view.candidates).toEqual([]);
+    expect(b.request(after.body)).toMatchObject({
+      phase: 'resolved',
+      hits: [],
+      baseEpoch: fresh.view.baseEpoch + 1,
+    });
+  });
+
+  it('drops a result when a concurrent forget lands during final fragment delivery', () => {
+    let count = 0;
+    const b = bridge({
+      dispose() {},
+      read(input) {
+        const result = fx.readService.read(input);
+        if (++count === 3)
+          withWrite(fx.store, (tx) =>
+            forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+          );
+        return result;
+      },
+    });
+    const v = b.start();
+    expect(errorCode(() => b.request(v.body))).toBe('untrusted_source');
+    expect(count).toBe(3);
+    expect(JSON.stringify(fx.logs)).not.toContain('CANARY');
+  });
+
+  it('rejects forged selectors, extra fields, mismatched score counts, stale handles and mixed owners', () => {
+    const b = bridge();
+    const first = b.start(),
+      second = b.start();
+    expect(errorCode(() => b.request(first.body))).toBe('untrusted_source');
+    expect(errorCode(() => b.request(second.body, 'reader', OTHER_PERSONA))).toBe(
+      'untrusted_source',
+    );
+    expect(errorCode(() => b.request({ ...second.body, query: CANARY_1 }))).toBe('schema_invalid');
+    expect(errorCode(() => b.request({ ...second.body, scores: [] }))).toBe('schema_invalid');
+    expect(errorCode(() => b.request(second.body))).toBe('untrusted_source');
+    const v = b.start();
+    expect(
+      errorCode(() =>
+        b.request({ ...v.body, selection: { seedMode: 'explicit', seedNodeIds: [NODE_1] } }),
+      ),
+    ).toBe('untrusted_source');
+    const last = b.start();
+    clock += 60_000;
+    expect(errorCode(() => b.request(last.body))).toBe('untrusted_source');
+  });
+
+  it('keeps outstanding work bounded, lets unrelated owners progress and releases idle slots', () => {
+    const b = bridge();
+    for (let i = 0; i < 32; i++) b.start('key-' + i);
+    expect(errorCode(() => b.request(prepare))).toBe('untrusted_source');
+    const other = fx.service.listNodes({ personaId: OTHER_PERSONA })[0]!;
+    const current = b.start('key-3');
+    fx.service.updateNode({
+      personaId: OTHER_PERSONA,
+      id: NODE_B,
+      expectedStateVersion: other.stateVersion,
+      changes: { salience: 0.34 },
+    });
+    expect(b.request(current.body, 'key-3')).toMatchObject({ phase: 'resolved' });
+    b.start('new');
+    clock += 60_000;
+    expect(b.start().view.phase).toBe('prepared');
   });
 });

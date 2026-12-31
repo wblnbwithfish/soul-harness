@@ -55,11 +55,13 @@ assert.equal(
   'v2 shutdown schema must be registered',
 );
 assert.equal(STIMULUS_INPUT_VERSION, 'soul.stimulus.input.v1');
-assert.equal(SCHEMA_IDS.length, 32, 'SH-013 E1 adds 11 schemas to the 21 existing schemas');
+assert.equal(SCHEMA_IDS.length, 34, 'SH-015 adds two local association messages');
 for (const id of [
   'soul.memory.node.v1',
   'soul.memory.encode.proposal.v1',
   'soul.memory.read.response.v1',
+  'soul.memory.association.request.v1',
+  'soul.memory.association.response.v1',
   'soul.memory.rendered_view.v1',
   'soul.factual.gate.request.v1',
   'soul.factual.gate.response.v1',
@@ -1405,6 +1407,21 @@ try {
       ),
       1,
     );
+    const bridge = runtime.createAssociationReadService({ store, reads: readService });
+    const association = (body) =>
+      bridge.read({ body, capabilityId: 'consumer-reader', boundPersonaId: E5_PERSONA });
+    const owner = { personaId: E5_PERSONA, selection: { seedMode: 'baseline' } };
+    const window = association({ ...owner, phase: 'prepare' });
+    assert.equal(window.phase, 'prepared');
+    assert.equal(window.candidates.length, 1);
+    assert.equal(window.candidates[0].text, canary);
+    const ranked = { ...owner, phase: 'resolve', receipt: window.receipt, scores: [0.8] };
+    const found = association(ranked);
+    assert.equal(found.phase, 'resolved');
+    assert.equal(found.hits[0].semantic, true);
+    assert.equal(found.hits[0].text, canary);
+    assert.throws(() => association(ranked), { code: 'untrusted_source' });
+    bridge.dispose();
     readService.dispose();
 
     // E6 volatile vector index over the same real encrypted fragments.
@@ -1618,5 +1635,5 @@ assert.equal(
 }
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok, SH-015 association invalidation ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok, SH-015 association invalidation and single-use semantic reads ok`,
 );

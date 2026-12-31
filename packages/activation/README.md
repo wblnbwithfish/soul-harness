@@ -22,7 +22,9 @@ SH-013 E6 单次读取和 SH-015 连续联想共用纯内存图计算。相同�
 
 ## SH-015 连续联想
 
-`createAssociationSession(graph, { explorationSeed })` 复制单人格的图。每次 `step({ now, semantic?, emotion?, context?, bindEmotionToEvent? })` 先推进上一帧的有效传播，再接收新线索。`now` 必须是严格递增的毫秒整数。没有新输入时持续推进会自然静息。可省略探索种子关闭随机分支。
+`createAssociationSession(graph, { explorationSeed })` 复制单人格的图。每次 `step({ now, semantic?, semanticScores?, emotion?, context?, bindEmotionToEvent? })` 先推进上一帧的有效传播，再接收新线索。`now` 必须是严格递增的毫秒整数。没有新输入时持续推进会自然静息。可省略探索种子关闭随机分支。
+
+`semantic` 用同维非零向量计算余弦。互斥的 `semanticScores` 接受受信任的调用方校准后的 [0, 1] 强度值。两条路径都要验证人格、代次、节点归属、内容代次和唯一性，门槛均为 0.7。数值引擎不接收文本、不加载编码器。跨进程调用方式见 [S1 说明](../../docs/reviews/SH-015-SEMANTIC.md)。
 
 语义与情绪默认独立。两者描述同一件事时可传 `bindEmotionToEvent: true`，优先选择同时符合两条线索的经历。若没有共同命中，尝试保留一条清晰的未标注事件和一条情绪记忆。只有情绪输入时省略开关。
 

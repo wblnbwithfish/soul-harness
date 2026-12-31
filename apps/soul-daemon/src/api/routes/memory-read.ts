@@ -19,7 +19,11 @@ import {
   type ErrorCode,
   type PersonaId,
 } from '@soul-harness/contracts';
-import { isMemoryReadError, type MemoryReadService } from '@soul-harness/runtime';
+import {
+  isMemoryReadError,
+  type AssociationReadService,
+  type MemoryReadService,
+} from '@soul-harness/runtime';
 
 import type { AdapterAuthentication, AdapterRegistryService } from '../../adapters/registry.js';
 import type { AdapterRateLimiter } from '../../adapters/rate-limit.js';
@@ -27,6 +31,7 @@ import type { AdapterRateLimiter } from '../../adapters/rate-limit.js';
 export interface MemoryReadRouteServices {
   readonly registry: AdapterRegistryService;
   readonly readService: MemoryReadService;
+  readonly association?: AssociationReadService;
   readonly rateLimiter: AdapterRateLimiter;
   readonly isManagementBearer: (candidate: string) => boolean;
 }
@@ -56,11 +61,31 @@ function binderPersona(entry: AdapterAuthentication['entry']): PersonaId | null 
   return personaId !== undefined && isPersonaId(personaId) ? personaId : null;
 }
 
+// Rotation may leave two valid credentials in the same rate bucket.
+// A receipt is bound to exactly the credential which prepared the window.
+function owner(auth: AdapterAuthentication) {
+  return auth.capabilitySlot === 'current'
+    ? auth.entry.capabilityId
+    : auth.entry.previousCapabilityId;
+}
+
 export function registerMemoryReadRoutes(
   app: FastifyInstance,
   services: MemoryReadRouteServices,
 ): void {
-  app.post('/v1/memory/read', async (request: FastifyRequest, reply: FastifyReply) => {
+  app.post('/v1/memory/read', (request, reply) => handle(request, reply));
+  const { association } = services;
+  if (association) {
+    app.post('/v1/memory/associate', (request, reply) => handle(request, reply, association));
+    app.addHook('onClose', async () => {
+      association.dispose();
+    });
+  }
+  async function handle(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    bridge?: AssociationReadService,
+  ) {
     reply.header('cache-control', 'no-store');
     try {
       const capability = bearer(request.headers.authorization);
@@ -90,10 +115,22 @@ export function registerMemoryReadRoutes(
       }
 
       try {
-        const result = services.readService.read({
-          body: request.body,
-          boundPersonaId,
-        });
+        const input = { body: request.body, boundPersonaId };
+        const credential = owner(entry);
+        if (!credential) return sendReadError(reply, 'untrusted_source');
+        const result = bridge
+          ? bridge.read({ ...input, capabilityId: credential })
+          : services.readService.read(input);
+        if (bridge) {
+          // Expiry can fall inside projection, scoring or final decryption.
+          try {
+            const latest = services.registry.authenticate(capability);
+            if (owner(latest) !== credential || binderPersona(latest.entry) !== boundPersonaId)
+              return sendReadError(reply, 'untrusted_source');
+          } catch {
+            return sendReadError(reply, 'untrusted_source');
+          }
+        }
         return reply
           .code(200)
           .header('cache-control', 'no-store')
@@ -108,5 +145,5 @@ export function registerMemoryReadRoutes(
     } catch {
       return sendReadError(reply, 'internal_error');
     }
-  });
+  }
 }

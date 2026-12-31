@@ -433,4 +433,10 @@ OPEN-7 的样本量就是那两个 **10000**。不把「统计上永不碰撞」
 
 受信任的进程内调用方可使用 `openMemoryAssociation({ store, personaId, explorationSeed? })`。只有 `status === 'ready'` 才能推进。图变化、人格停用、换代或遗忘会使旧会话在下一次核对时关闭。结束、撤权及关库前均应主动 `dispose()`。调用方自行释放已收到的帧和向量。
 
-该入口只返回 ID、数值和运行标志。没有常驻计时器、外部 API 或新权限。E6 召回结果及巩固观察窗口保持请求隔离。见 [接口示例与完整失效条件](../../docs/reviews/SH-015-ASSOCIATION.md)。
+该入口只返回 ID、数值和运行标志。该进程内会话没有常驻计时器或新权限。E6 召回结果及巩固观察窗口保持请求隔离。见 [接口示例与完整失效条件](../../docs/reviews/SH-015-ASSOCIATION.md)。
+
+## 13. SH-015 S1 按需语义读取
+
+`createAssociationReadService({store, reads})` 供鉴权后的传输层调用，不能将 `boundPersonaId` 和 `capabilityId` 交给请求方指定。`prepare` 用 E6 选出有限片段，`resolve` 用一次性回执、原选择和有序分数重新读库并核对状态。会话只推进最多九帧，释放前后均检查有效性。每凭证最多一批，全局 32 批，60 秒到期。关闭时调用 `dispose()`。此入口不确认呈现、不触发巩固、不保存正文或模型索引。
+
+[运行时测试](test/memory-read-service.test.ts)覆盖跨凭证、内容替换、预算、失效与结果释放期间遗忘。详见 [S1 运行条件](../../docs/reviews/SH-015-SEMANTIC.md)。

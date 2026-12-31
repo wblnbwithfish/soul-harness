@@ -475,11 +475,66 @@ describe('new error codes', () => {
 });
 
 describe('schema registry', () => {
-  it('registers 11 new schemas for 32 total and keeps ids one-to-one', () => {
-    expect(Object.keys(SCHEMAS)).toHaveLength(32);
+  it('registers 34 schemas including two association messages and keeps ids one-to-one', () => {
+    expect(Object.keys(SCHEMAS)).toHaveLength(34);
     expect(isValid('soul.memory.node.v1', nodeDoc)).toBe(true);
     expect(errorsFor('soul.memory.node.v1', { ...nodeDoc, contentEpoch: 0 })).toContain(
       'minimum/contentEpoch',
+    );
+  });
+});
+
+describe('SH-015 local semantic association protocol', () => {
+  const receipt = 'a'.repeat(32);
+  const selection = { seedMode: 'explicit', seedNodeIds: [NODE] };
+  const request = { phase: 'prepare', personaId: PERSONA, selection };
+  const resolved = { ...request, phase: 'resolve', receipt, scores: [0.92] };
+  const accept = (x: unknown) => isValid('soul.memory.association.request.v1', x);
+  it('takes only bounded selectors and calibrated scores on a single-use read', () => {
+    expect(accept(request)).toBe(true);
+    expect(accept({ ...resolved, emotion: [0.1, -0.1, 0] })).toBe(true);
+    expect(accept({ ...request, selection: { seedMode: 'baseline' } })).toBe(true);
+    for (const bad of [
+      { ...request, query: 'private' },
+      { ...request, scores: [1] },
+      { ...request, selection: { seedMode: 'explicit', seedNodeIds: [] } },
+      { ...request, selection: { seedMode: 'baseline', seedNodeIds: [NODE] } },
+      { ...request, selection: { seedMode: 'explicit', seedNodeIds: [NODE, NODE] } },
+      { ...resolved, receipt: 'abc' },
+      { ...resolved, receipt: receipt + '\n' },
+      { ...resolved, vector: [0, 1] },
+      { ...resolved, scores: [1.1] },
+      { ...resolved, scores: [-1] },
+      { ...resolved, scores: Array(33).fill(0) },
+      { ...resolved, emotion: [0, 2, 0] },
+      { ...resolved, emotion: [0, 1] },
+      { ...resolved, body: 'private' },
+    ])
+      expect(accept(bad)).toBe(false);
+  });
+  it('closes both response envelopes and annotates temporary plaintext', () => {
+    const row = { nodeId: NODE, fragmentId: FRAGMENT, text: 'synthetic' };
+    const common = { personaId: PERSONA, baseVersion: 0, baseEpoch: 1, receipt, truncated: false };
+    const a = { ...common, phase: 'prepared', candidates: [row] };
+    const b = {
+      ...common,
+      phase: 'resolved',
+      hits: [{ ...row, activation: 0.8, semantic: true, emotion: false }],
+    };
+    const valid = (x: unknown) => isValid('soul.memory.association.response.v1', x);
+    expect(valid(a)).toBe(true);
+    expect(valid(b)).toBe(true);
+    for (const bad of [
+      { ...a, baseEpoch: 0 },
+      { ...a, hits: [] },
+      { ...a, candidates: [{ ...row, key: 'bad' }] },
+      { ...b, hits: [row] },
+      { ...b, hits: Array(4).fill(b.hits[0]) },
+      { ...b, candidates: [] },
+    ])
+      expect(valid(bad)).toBe(false);
+    expect(JSON.stringify(SCHEMAS['soul.memory.association.response.v1'])).toContain(
+      '"x-ephemeral":true',
     );
   });
 });

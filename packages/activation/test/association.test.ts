@@ -581,3 +581,53 @@ describe('SH-015 event-bound emotion', () => {
     s.dispose();
   });
 });
+
+describe('SH-015 external semantic scores', () => {
+  const g = graph([node(1), node(2, { emotion: [0.8, -0.3, 0.2] }), node(3)], [edge(1, 1, 3)]);
+  const scores = (...ids: number[]) => ({
+    personaId,
+    baseEpoch,
+    candidates: ids.map((n) => ({ nodeId: id(n), contentEpoch, score: 1 })),
+  });
+  it('uses scored and vector inputs identically, including event binding and spread', () => {
+    const a = createAssociationSession(g),
+      b = createAssociationSession(g);
+    const tick = { now: 0, emotion: [0.8, -0.3, 0.2] as const, bindEmotionToEvent: true };
+    try {
+      expect(a.step({ ...tick, semanticScores: scores(1) })).toEqual(
+        b.step({ ...tick, semantic: { ...meaning(1), query: new Float32Array([3, 4]) } }),
+      );
+      expect(a.step({ now: 200 })).toEqual(b.step({ now: 200 }));
+    } finally {
+      a.dispose();
+      b.dispose();
+    }
+  });
+
+  it('validates the entire score list before changing state, even rejected or excess matches', () => {
+    const s = createAssociationSession(g);
+    const bad = scores(1, 2, 3);
+    bad.candidates[2]!.contentEpoch = 2 as ContentEpoch;
+    bad.candidates[2]!.score = 0;
+    for (const invalid of [
+      bad,
+      { ...scores(1), personaId: other },
+      { ...scores(1), baseEpoch: 4 as PersonaEpoch },
+      scores(1, 1),
+      scores(4),
+      ...[NaN, Infinity, -0.1, 1.1].map((score) => ({
+        ...scores(1),
+        candidates: [{ nodeId: id(1), contentEpoch, score }],
+      })),
+    ]) {
+      expect(() => s.step({ now: 0, semanticScores: invalid })).toThrow(ActivationError);
+    }
+    expect(() => s.step({ ...first, semanticScores: scores(1) })).toThrow(ActivationError);
+    const valid = scores(3, 1, 2);
+    valid.candidates[0]!.score = 0.69;
+    valid.candidates[2]!.score = 0.7;
+    expect(s.step({ now: 0, semanticScores: valid }).foci.semantic).toEqual([id(1), id(2)]);
+    expect(s.step({ now: 200, semanticScores: scores(3, 2, 1) }).truncatedCues).toBe(true);
+    s.dispose();
+  });
+});

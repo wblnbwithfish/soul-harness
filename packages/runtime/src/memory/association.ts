@@ -32,6 +32,20 @@ export function openMemoryAssociation(options: MemoryAssociationOptions): OpenAs
   const { store, personaId, explorationSeed } = options;
   const snapshot = openAssociationSnapshot(store, personaId);
   if (snapshot.status !== 'ready') return snapshot;
+  return sessionForProjection(snapshot, explorationSeed);
+}
+
+export type ReadyProjection = Extract<
+  ReturnType<typeof openAssociationSnapshot>,
+  { status: 'ready' }
+>;
+
+// Reuse the same committed projection for context validation and propagation.
+export function sessionForProjection(
+  snapshot: ReadyProjection,
+  explorationSeed?: number,
+): MemoryAssociation {
+  const { personaId } = snapshot;
   const engine = createAssociationSession(
     snapshot,
     explorationSeed === undefined ? {} : { explorationSeed },

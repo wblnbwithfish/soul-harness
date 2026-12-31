@@ -45,6 +45,7 @@ export {
   type AssociationNode,
   type AssociationTick,
   type SemanticCue,
+  type SemanticScores,
 } from './cues.js';
 export {
   createAssociationSession,

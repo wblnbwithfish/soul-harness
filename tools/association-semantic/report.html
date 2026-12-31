@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>语义联想实测 · Soul Harness</title>
+    <style>
+      /* CSS */
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><span>P4　/　S1</span> SOUL HARNESS　·　离线报告</div>
+        <h1>换个说法，还能想起来吗？</h1>
+        <p>
+          从虚构记忆中找一段最相关的经历。这里保留了真实检索结果，包括错配和没有返回的情况。打开此页无需模型，切换题目也不会发送请求。
+        </p>
+      </header>
+      <details id="mood">
+        <summary id="contrast"></summary>
+        <p>
+          同一组 12
+          段经历，两种方式都传入相同的情绪。先用整句话，再只用事件描述，比较哪一段被唤起。仅对这些事先写好的句子分段。此处不计入下方
+          68 题，也不使用真人评分。
+        </p>
+        <div id="contrasts"></div>
+        <div id="pairs"></div>
+      </details>
+      <nav aria-label="选择题库" id="sets">
+        <button type="button">原题复测 <small>26</small></button>
+        <button type="button">追加难题 <small>22</small></button>
+        <button type="button">最终验证 <small>20</small></button>
+      </nav>
+      <div id="overview" class="overview"></div>
+      <div class="toolbar">
+        <div id="filters" aria-label="按结果筛选" role="group"></div>
+        <label
+          >题型
+          <select id="groups"></select
+        ></label>
+      </div>
+      <div class="workspace">
+        <section class="side">
+          <div id="count"></div>
+          <div id="rows" aria-label="选择查询" role="group"></div>
+        </section>
+        <article aria-labelledby="question" aria-live="polite" id="detail">
+          <div id="step"><span id="group"></span><span id="status"></span></div>
+          <h2 id="question"></h2>
+          <div class="block primary">
+            <h3>实际召回</h3>
+            <div id="response"></div>
+            <small id="reason"></small>
+          </div>
+          <div class="block">
+            <h3>预设目标</h3>
+            <div id="expected"></div>
+            <small id="shared"></small>
+          </div>
+          <div id="change"></div>
+          <section class="ranking">
+            <h3>编码器最相近的三段记忆</h3>
+            <ol id="rank"></ol>
+            <small id="elapsed"></small>
+          </section>
+          <div id="move">
+            <button type="button" id="prev">上一题</button
+            ><button type="button" id="next">下一题</button>
+          </div>
+        </article>
+      </div>
+      <footer>
+        <h3>怎样读这份报告</h3>
+        <p>
+          每组使用独立的合成记忆库。前两组用于发现和修正问题，最终验证题在规则固定后编写。三组均使用本地
+          BGE-small-zh-v1.5，经过真实 SDK 和 Daemon。没有使用个人数据库。题目的预设目标不参与打分。
+        </p>
+        <p>
+          判定按第一名计算。找对记忆记为命中，应当留空且未返回记为正确留空，找不到指定记忆记为漏召，返回了错误记忆记为误召。不同主语、否定、反义可能让相似的两句话表达相反的经历。语义联想只能提供候选，不能确认事情发生过。
+        </p>
+        <p>
+          横条是原始余弦相似度，满刻度为 1。最高分低于 0.50 时留空。前两名原始分差小于
+          0.04，或两项都达到 0.65 但换算后的激活分差小于 0.05
+          时，只有文字完全一致的片段可打破平局。检测到直接否定冲突时也会放弃建议。耗时包含本地加载、推理和两次读取。不同机器会有差异。
+        </p>
+      </footer>
+    </main>
+    <script type="application/x-s1" id="dataset">
+      /* DATA */
+    </script>
+    <script>
+      /* SCRIPT */
+    </script>
+  </body>
+</html>

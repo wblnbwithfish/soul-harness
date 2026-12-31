@@ -106,6 +106,7 @@ const CAPABILITY_POST_ROUTES: ReadonlySet<string> = new Set([
   '/v1/factual/gate',
   '/v1/memory/propose',
   '/v1/memory/read',
+  '/v1/memory/associate',
 ]);
 
 interface ServerRuntime {
@@ -269,9 +270,7 @@ function createApp(options: LocalApiServerOptions, getState: () => LocalApiState
     const path = request.url.split('?', 1)[0] ?? '';
     if (
       request.method === 'POST' &&
-      (path === '/v1/factual/gate' ||
-        path === '/v1/memory/propose' ||
-        path === '/v1/memory/read') &&
+      CAPABILITY_POST_ROUTES.has(path) &&
       !(error instanceof ApiError)
     ) {
       const status = (error as { statusCode?: unknown }).statusCode;

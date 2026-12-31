@@ -57,5 +57,8 @@ jobs:
           pnpm exec vitest run --root tools/association-review
           node tools/association-review/check-browser.mjs
 
+      - name: SH-015 S1 scoring and report integrity (offline, no model)
+        run: pnpm exec vitest run --root tools/association-semantic
+
       - name: Cross-package consumer check
         run: pnpm run check:consumer

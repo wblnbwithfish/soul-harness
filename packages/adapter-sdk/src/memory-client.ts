@@ -5,9 +5,11 @@ import {
   type FactualGateResponse,
   type MemoryReadRequest,
   type MemoryReadResponse,
+  type ResolvedAssociation,
   type PersonaId,
 } from '@soul-harness/contracts';
 
+import { associate, type SemanticQuery, type LocalSemanticScorer } from './association.js';
 import { AdapterSdkError } from './errors.js';
 import {
   badResponse,
@@ -31,7 +33,7 @@ import {
 const ORIGIN = 'http://127.0.0.1:18700/v1/';
 const CAPABILITY = /^soul_apt_[A-Za-z0-9_-]{43}$/u;
 const RESPONSE_BYTES = 2 * 1024 * 1024;
-type Route = 'memory/read' | 'memory/propose' | 'factual/gate';
+type Route = 'memory/associate' | 'memory/read' | 'memory/propose' | 'factual/gate';
 
 export interface AdapterMemoryOptions {
   readonly personaId: PersonaId;
@@ -42,6 +44,14 @@ export interface EphemeralRead<T> {
   /** Transfer the only local reference held by the SDK. Never log or persist the result. */
   take(): T;
   dispose(): void;
+}
+
+/** Extended client preserves structural compatibility for existing E8 implementations. */
+export interface SemanticMemoryClient extends AdapterMemoryClient {
+  associate(
+    input: SemanticQuery,
+    local: LocalSemanticScorer,
+  ): Promise<EphemeralRead<ResolvedAssociation>>;
 }
 
 export interface AdapterMemoryClient {
@@ -136,7 +146,7 @@ async function post(route: Route, capability: string, body: string): Promise<unk
   }
 }
 
-export function createAdapterMemoryClient(options: AdapterMemoryOptions): AdapterMemoryClient {
+export function createAdapterMemoryClient(options: AdapterMemoryOptions): SemanticMemoryClient {
   let personaId: PersonaId;
   let capability: string;
   try {
@@ -158,6 +168,13 @@ export function createAdapterMemoryClient(options: AdapterMemoryOptions): Adapte
   return {
     sendSubjective(input, sink) {
       return sendSubjective(input, sink, personaId, active);
+    },
+    async associate(input, local) {
+      return once(
+        await associate(input, local, personaId, (body) =>
+          post('memory/associate', capability, body),
+        ),
+      );
     },
     async read(input) {
       return once(await active(input));
