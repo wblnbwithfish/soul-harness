@@ -342,3 +342,242 @@ describe('SH-015 bounded associative waves', () => {
     expect(s.closed).toBe(true);
   });
 });
+
+describe('SH-015 event-bound emotion', () => {
+  const mood = [0.8, -0.4, 0.2] as const;
+  const frame = (...ids: number[]) => ({
+    now: 0,
+    emotion: mood,
+    bindEmotionToEvent: true,
+    semantic: {
+      personaId,
+      baseEpoch,
+      query: new Float32Array([1, 0]),
+      candidates: ids.map((n) => ({
+        nodeId: id(n),
+        contentEpoch,
+        vector: new Float32Array([1, 0]),
+      })),
+    },
+  });
+  const run = (g: AssociationGraph, tick: ReturnType<typeof frame>) => {
+    const session = createAssociationSession(g);
+    try {
+      return session.step(tick);
+    } finally {
+      session.dispose();
+    }
+  };
+
+  it('keeps a distinct event and feeling ahead of the event detail, without giving the mood branch priority', () => {
+    // The strongest mood memory is in a different episode with a lower id.
+    const s = createAssociationSession(
+      graph(
+        [
+          node(1, { emotion: [...mood] }),
+          node(2, { emotion: [...mood] }),
+          node(3),
+          node(4),
+          node(5),
+        ],
+        [edge(1, 1, 4), edge(2, 3, 5)],
+      ),
+    );
+    const cue = frame(3);
+    cue.semantic.candidates[0]!.vector.set([4, 3]);
+    const initial = s.step(cue);
+    expect(initial.foci).toEqual({ semantic: [id(3)], emotion: [id(1)], context: [] });
+    expect(initial.truncatedCues).toBe(true);
+    expect(initial.nodes.map((n) => n.nodeId)).toEqual([id(3), id(1)]);
+    expect(initial.nodes[0]!.activation).toBeCloseTo(0.8);
+    const next = s.step({ now: 200 });
+    expect(next.nodes.slice(0, 3).map((n) => n.nodeId)).toEqual([id(3), id(1), id(5)]);
+    expect(next.edges[0]?.srcId).toBe(id(3));
+    expect(s.step({ now: 10000 }).idle).toBe(true);
+  });
+
+  it('finds joint evidence before either channel is cut to its two strongest matches', () => {
+    const list = [
+      node(1),
+      node(2),
+      node(3, { emotion: [...mood] }),
+      node(4, { emotion: [...mood] }),
+      node(5, { emotion: [0.6, -0.4, 0.2] }),
+      node(6, { sourceImpression: 'heard' }),
+    ];
+    const cue = frame(1, 2, 5);
+    cue.semantic.candidates[2]!.vector.set([4, 3]);
+    const bound = { ...cue, context: { sourceImpression: 'heard' as const } };
+    const result = run(graph(list), bound);
+    expect(result.foci).toEqual({ semantic: [id(5)], emotion: [id(5)], context: [id(6)] });
+    expect(result.nodes).toHaveLength(2);
+    expect(result.nodes.find((n) => n.nodeId === id(5))?.activation).toBeCloseTo(
+      Math.sqrt(0.8 * (1 - 0.2 / Math.sqrt(3))),
+    );
+    expect(result.truncatedCues).toBe(true);
+    cue.semantic.candidates.reverse();
+    expect(run(graph(list.reverse()), bound)).toEqual(result);
+    expect(JSON.stringify(result)).not.toMatch(/vector|emotionJson|heard|query|candidates/);
+  });
+
+  it('does not guess between an ambiguous pair, or promote a contradictory feeling', () => {
+    const g = graph([
+      node(1, { emotion: [...mood] }),
+      node(2),
+      node(3),
+      node(4, { emotion: [-0.8, 0.5, -0.4] }),
+    ]);
+    for (const cue of [frame(2, 3), frame(4), frame()]) {
+      const result = run(g, cue);
+      expect(result.foci).toEqual({ semantic: [], emotion: [id(1)], context: [] });
+      expect(result.nodes).toEqual([{ nodeId: id(1), activation: 1 }]);
+    }
+    expect(run(g, frame(2)).foci.semantic).toEqual([id(2)]);
+    expect(run(g, frame(3)).foci.semantic).toEqual([id(3)]);
+  });
+
+  it('keeps unbound inputs independent and rejects invalid bindings or stale candidates atomically', () => {
+    const g = graph([node(1, { emotion: [...mood] }), node(2), node(3)]);
+    const s = createAssociationSession(g);
+    expect(() => s.step({ now: 0, bindEmotionToEvent: true })).toThrow(ActivationError);
+    expect(() => s.step({ ...frame(2), bindEmotionToEvent: 1 as unknown as boolean })).toThrow(
+      ActivationError,
+    );
+    const stale = frame(1, 2);
+    stale.semantic.candidates[1]!.contentEpoch = 2 as ContentEpoch;
+    expect(() => s.step(stale)).toThrow(ActivationError);
+    expect(() =>
+      s.step({ ...frame(1), semantic: { ...frame(1).semantic, personaId: other } }),
+    ).toThrow(ActivationError);
+    const unbound = { ...frame(2, 3), bindEmotionToEvent: false };
+    const original = s.step(unbound);
+    expect(original.foci).toEqual({ semantic: [id(2), id(3)], emotion: [id(1)], context: [] });
+    expect(run(g, frame(1)).foci).toEqual({ semantic: [id(1)], emotion: [id(1)], context: [] });
+    s.dispose();
+  });
+
+  it('holds out a near-tie until the semantic input separates the episodes', () => {
+    const g = graph([node(1, { emotion: [...mood] }), node(2), node(3)]);
+    const x = frame(2, 3);
+    x.semantic.candidates[1]!.vector.set([0.98, 0.2]);
+    expect(run(g, x)).toMatchObject({
+      foci: { semantic: [], emotion: [id(1)] },
+      truncatedCues: true,
+    });
+    x.semantic.candidates[1]!.vector.set([0.8, 0.6]);
+    expect(run(g, x)).toMatchObject({
+      foci: { semantic: [id(2)], emotion: [id(1)] },
+      truncatedCues: true,
+    });
+    x.semantic.candidates[0]!.vector.set([-1, 0]);
+    x.semantic.candidates[1]!.vector.set([0, 1]);
+    expect(run(g, x)).toMatchObject({
+      foci: { semantic: [], emotion: [id(1)] },
+      truncatedCues: false,
+    });
+  });
+
+  it('caps multiple joint hits, deduplicates pulses and does not bind the next tick implicitly', () => {
+    const g = graph(
+      [
+        node(1, { emotion: [...mood] }),
+        node(2, { emotion: [...mood] }),
+        node(3, { emotion: [...mood] }),
+        node(4),
+        node(5),
+      ],
+      [edge(1, 1, 5)],
+    );
+    const s = createAssociationSession(g);
+    const f = s.step(frame(3, 2, 1));
+    expect(f.nodes.map((n) => n.nodeId)).toEqual([id(1), id(2)]);
+    expect(f.truncatedCues).toBe(true);
+    expect(f.foci.semantic).toEqual(f.foci.emotion);
+    const second = s.step({ now: 200, semantic: meaning(4), emotion: mood });
+    expect(second.expansions).toBe(1);
+    expect(second.foci).toEqual({ semantic: [id(4)], emotion: [id(1), id(2)], context: [] });
+    expect(second.nodes.every((n) => n.activation <= 1)).toBe(true);
+    s.dispose();
+  });
+
+  it('keeps the strongest event paths while discounting competing weak branches for one wave', () => {
+    const nodes = [node(1, { emotion: [...mood] }), node(2), node(3), node(4), node(5)];
+    const edges = [
+      edge(1, 1, 2, { weight: 0.55 }),
+      edge(2, 1, 3, { weight: 0.95 }),
+      edge(3, 3, 4, { weight: 0.85 }),
+      edge(4, 3, 5, { weight: 0.55 }),
+    ];
+    const trace = (bound: boolean, links = edges) => {
+      const s = createAssociationSession(graph(nodes, links));
+      try {
+        const cue = s.step({ ...frame(1), bindEmotionToEvent: bound });
+        // Returned foci must not be session state.
+        (cue.foci.semantic as MemoryNodeId[]).length = 0;
+        const first = s.step({ now: 200 });
+        const second = s.step({ now: 400 });
+        return [first, second] as const;
+      } finally {
+        s.dispose();
+      }
+    };
+    const [before] = trace(false);
+    const [after, later] = trace(true);
+    expect(after.expansions).toBe(2);
+    expect(after.edges[0]).toEqual(before.edges[0]);
+    const weak = after.edges[1]!.activation;
+    expect(weak).toBeCloseTo(before.edges[1]!.activation * (0.55 / 0.95));
+    expect(after.nodes.find((n) => n.nodeId === id(2))!.activation).toBe(weak);
+    expect(later.edges[0]!.activation).toBeGreaterThan(weak);
+    expect(later.edges[0]!.activation).toBeLessThan(before.edges[1]!.activation);
+    expect(later.edges[1]!.activation / later.edges[0]!.activation).toBeCloseTo(0.55 / 0.85);
+    for (const links of [edges.slice(0, 1), [edges[0]!, edge(2, 1, 3, { weight: 0.55 })]]) {
+      expect(trace(true, links)).toEqual(trace(false, links));
+    }
+  });
+
+  it('compares competing sources after event attenuation and never promotes a sub-threshold edge', () => {
+    const s = createAssociationSession(
+      graph(
+        [
+          node(1, { emotion: [...mood] }),
+          node(2),
+          node(3),
+          node(4, { sourceImpression: 'heard' }),
+          node(5),
+        ],
+        [
+          edge(1, 1, 2, { weight: 0.6 }),
+          edge(2, 1, 3),
+          edge(3, 4, 2, { weight: 0.5 }),
+          edge(4, 1, 5, { weight: 0.15 }),
+        ],
+      ),
+      { explorationSeed: 3 },
+    );
+    s.step({ ...frame(1), context: { sourceImpression: 'heard' } });
+    const next = s.step({ now: 200 });
+    expect(next.expansions).toBe(4);
+    expect(next.edges.find((e) => e.dstId === id(2))?.srcId).toBe(id(4));
+    expect(next.nodes.map((n) => n.nodeId)).not.toContain(id(5));
+    expect(next.exploredNodeId).toBeNull();
+    s.dispose();
+  });
+
+  it('keeps a clear event when no mood is known and rejects incomplete binding', () => {
+    const g = graph([node(2)]);
+    expect(run(g, frame(2))).toMatchObject({
+      foci: { semantic: [id(2)], emotion: [] },
+      truncatedCues: false,
+    });
+    const s = createAssociationSession(g);
+    expect(() => s.step({ now: 1, bindEmotionToEvent: true, emotion: mood })).toThrow(
+      ActivationError,
+    );
+    expect(() => s.step({ now: 1, bindEmotionToEvent: true, semantic: meaning(2) })).toThrow(
+      ActivationError,
+    );
+    expect(s.step({ now: 1, emotion: mood }).idle).toBe(true);
+    s.dispose();
+  });
+});

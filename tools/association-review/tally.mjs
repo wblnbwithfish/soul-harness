@@ -15,7 +15,7 @@ export function tally(paths) {
       if (!info.isFile() || info.size > 65536) throw Error();
       return JSON.parse(decoder.decode(readFileSync(path)));
     });
-    const deck = buildDeck();
+    const deck = buildDeck(records[0]?.edition);
     return { edition: deck.edition, deckId: deck.deckId, ...summarize(deck, records) };
   } catch {
     throw Error(invalid);

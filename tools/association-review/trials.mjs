@@ -22,15 +22,28 @@ import {
   openStore,
 } from '@soul-harness/persistence';
 import { openMemoryAssociation } from '@soul-harness/runtime';
-import { EDITION, encode, episodes, probeCues, prompts, tokens } from './corpus.mjs';
+import * as classic from './corpus.mjs';
+import * as paired from './emotion-corpus.mjs';
+import { tokens } from './corpus.mjs';
+import { emotionEdition } from './scoring.mjs';
 
 const id = (prefix, n) => prefix + '_' + String(n + 1).padStart(26, '0');
 const owner = id('psn', 0),
   other = id('psn', 1);
-const lines = episodes.flatMap((e) => e.lines);
 const canary = 'H15_PRIVATE_' + randomBytes(12).toString('hex');
 const display = (text) => text.replaceAll(' ', '');
-const captions = new Map(lines.map((line, i) => [id('mem', i), display(line)]));
+function fixtureFor(edition) {
+  assert.ok(edition === classic.EDITION || edition === emotionEdition);
+  const corpus = edition === emotionEdition ? paired : classic;
+  const lines = corpus.episodes.flatMap((e) => e.lines);
+  const captions = new Map(lines.map((line, i) => [id('mem', i), display(line)]));
+  function caption(nodeId) {
+    const line = captions.get(nodeId);
+    assert.ok(line, 'Unknown or out-of-scope memory');
+    return line;
+  }
+  return { ...corpus, edition, lines, caption };
+}
 const graphFor = (store, keyProvider) =>
   createMemoryGraphService({ store, keyProvider, now: () => 100 });
 const windowFor = (i) => ({
@@ -41,7 +54,7 @@ const windowFor = (i) => ({
   openedAt: 10 + i * 200,
 });
 
-function writeFixture(store, keys) {
+function writeFixture(store, keys, { episodes, lines }) {
   migrate(store);
   const repos = createRepositories(store);
   for (const personaId of [owner, other])
@@ -128,7 +141,7 @@ function writeFixture(store, keys) {
     });
   }
   // A stronger match under the wrong owner must never reach a review sheet.
-  add(lines.length, other, canary + ' 小船 进港 轮渡 码头', {
+  add(lines.length, other, canary + ' 小船 进港 轮渡 码头 索道 缆车 旅行证件 护照', {
     sourceImpression: 'heard',
     subjectiveTime: 'today',
     emotionJson: {
@@ -140,7 +153,7 @@ function writeFixture(store, keys) {
   assert.equal(repos.sessions.close({ id: id('ses', 0), personaId: owner, closedAt: 200 }), true);
 }
 
-function graphVectors(graph, snapshot) {
+function graphVectors(graph, snapshot, { caption, encode }) {
   const vectors = [];
   try {
     for (const node of snapshot.nodes) {
@@ -192,13 +205,13 @@ function lexical(index, snapshot, text) {
   return { seeds: seeds.length, nodes: result.nodes.slice(0, 3).map((n) => n.nodeId) };
 }
 
-function associate(store, vectors, prompt) {
+function associate(store, vectors, prompt, encode, bind = false) {
   const session = openMemoryAssociation({ store, personaId: owner });
   assert.equal(session.status, 'ready');
   let query;
   try {
     const tick = { now: 0 };
-    if (prompt.channel === 'semantic') {
+    if (prompt.channel === 'semantic' || bind) {
       query = encode(prompt.text);
       if (query.some((v) => v !== 0))
         tick.semantic = {
@@ -207,11 +220,15 @@ function associate(store, vectors, prompt) {
           query,
           candidates: vectors,
         };
-    } else if (prompt.channel === 'context') tick.context = prompt.value;
-    else if (prompt.channel === 'emotion') tick.emotion = prompt.value;
-    else throw Error('Unknown channel');
+    }
+    if (prompt.channel === 'context') tick.context = prompt.value;
+    else if (prompt.channel === 'emotion') {
+      tick.emotion = prompt.value;
+      if (bind && tick.semantic) tick.bindEmotionToEvent = true;
+    } else if (prompt.channel !== 'semantic') throw Error('Unknown channel');
     let frame = session.step(tick);
-    const roots = frame.foci[prompt.channel];
+    const { foci } = frame;
+    const roots = foci[prompt.channel];
     const peaks = new Map();
     for (let step = 0; step < 9; step++) {
       if (step) frame = session.step({ now: 200 * step });
@@ -221,6 +238,7 @@ function associate(store, vectors, prompt) {
     }
     return {
       roots,
+      foci,
       nodes: [...peaks]
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en'))
         .slice(0, 3)
@@ -232,13 +250,8 @@ function associate(store, vectors, prompt) {
   }
 }
 
-function caption(nodeId) {
-  const line = captions.get(nodeId);
-  assert.ok(line, 'Unknown or out-of-scope memory');
-  return line;
-}
-
-function evaluate(store, keys) {
+function evaluate(store, keys, fixture) {
+  const { lines, caption, edition, encode, prompts, probeCues = [] } = fixture;
   const repos = createRepositories(store);
   const first = repos.sessions.getById({ id: id('ses', 0), personaId: owner });
   assert.equal(first?.closedAt, 200);
@@ -250,15 +263,35 @@ function evaluate(store, keys) {
   assert.equal(snapshot.status, 'ready');
   assert.equal(snapshot.nodes.length, lines.length);
   assert.equal(snapshot.edges.length, 30);
-  const vectors = graphVectors(graph, snapshot);
+  const vectors = graphVectors(graph, snapshot, fixture);
   let index;
   const trials = [];
   const probes = [];
+  const comparisons = [];
   try {
     index = openLexicalIndexSession(graph, { personaId: owner });
     for (const prompt of prompts) {
+      const b = associate(store, vectors, prompt, encode);
+      if (prompt.channel === 'emotion') {
+        const bound = associate(store, vectors, prompt, encode, true);
+        const comparison = {
+          prompt: display(prompt.text),
+          emotionOnly: b.nodes.map(caption),
+          eventBound: bound.nodes.map(caption),
+        };
+        assert.equal(comparison.emotionOnly.length, 3);
+        assert.equal(comparison.eventBound.length, 3);
+        comparisons.push({
+          ...comparison,
+          events: bound.foci.semantic.map(caption),
+          feelings: bound.foci.emotion.map(caption),
+        });
+        if (edition === emotionEdition) {
+          trials.push({ ...comparison, channel: prompt.group });
+          continue;
+        }
+      }
       const a = lexical(index, snapshot, prompt.text);
-      const b = associate(store, vectors, prompt);
       assert.equal(a.nodes.length, 3);
       assert.equal(b.nodes.length, 3);
       trials.push({
@@ -273,7 +306,7 @@ function evaluate(store, keys) {
     // node index is available to either ranking algorithm.
     for (const prompt of probeCues) {
       const a = lexical(index, snapshot, prompt.text);
-      const b = associate(store, vectors, prompt);
+      const b = associate(store, vectors, prompt, encode);
       assert.equal(a.seeds, 0);
       probes.push({
         channel: prompt.channel,
@@ -283,6 +316,7 @@ function evaluate(store, keys) {
       });
     }
     assert.ok(snapshot.isCurrent());
+    assert.ok(index.search(tokens(lines[0])[0]).length > 0);
   } finally {
     for (const item of vectors) item.vector.fill(0);
     index?.close();
@@ -294,7 +328,10 @@ function evaluate(store, keys) {
   // Destructive verification is confined to this freshly created fixture.
   const live = openMemoryAssociation({ store, personaId: owner });
   assert.equal(live.status, 'ready');
-  const tick = { now: 0, context: { sourceImpression: 'heard', subjectiveTime: 'today' } };
+  const tick =
+    edition === classic.EDITION
+      ? { now: 0, context: { sourceImpression: 'heard', subjectiveTime: 'today' } }
+      : { now: 0, emotion: prompts[0].value };
   try {
     assert.equal(live.step(tick).idle, false);
     const result = createMemoryDynamics({ store, keyProvider: keys, now: () => 400 }).forgetPersona(
@@ -316,7 +353,7 @@ function evaluate(store, keys) {
   }
   const empty = openLexicalIndexSession(graph, { personaId: owner });
   try {
-    assert.equal(empty.search('码头').length, 0);
+    for (const token of new Set(lines.flatMap(tokens))) assert.equal(empty.search(token).length, 0);
   } finally {
     empty.close();
   }
@@ -328,10 +365,10 @@ function evaluate(store, keys) {
   } finally {
     remaining.text.dispose();
   }
-  return { deck: { edition: EDITION, trials }, probes };
+  return { deck: { edition, trials }, probes, comparisons };
 }
 
-function scan(dir) {
+function scan(dir, lines) {
   for (const name of readdirSync(dir)) {
     const bytes = readFileSync(join(dir, name));
     assert.ok(!bytes.includes(Buffer.from(canary)));
@@ -339,15 +376,16 @@ function scan(dir) {
   }
 }
 
-export function runTrials() {
+export function runTrials(edition = classic.EDITION) {
+  const fixture = fixtureFor(edition);
   const dir = mkdtempSync(join(tmpdir(), 'sh015-h15-'));
   const file = join(dir, 'fixture.db');
   const keys = createMemoryKeyProvider([]);
   try {
     const store = openStore({ file });
     try {
-      writeFixture(store, keys);
-      scan(dir);
+      writeFixture(store, keys, fixture);
+      scan(dir, fixture.lines);
     } finally {
       store.close();
     }
@@ -355,8 +393,8 @@ export function runTrials() {
     const reader = openStore({ file });
     try {
       assert.deepEqual(migrate(reader).applied, []);
-      const review = evaluate(reader, keys);
-      scan(dir);
+      const review = evaluate(reader, keys, fixture);
+      scan(dir, fixture.lines);
       assert.ok(!JSON.stringify(review).includes(canary));
       return review;
     } finally {

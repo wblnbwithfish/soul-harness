@@ -147,6 +147,8 @@ pnpm run check:consumer          # 按包名导入 ESM + d.ts 的实际验证
 
 运行 `pnpm run review:sh015 ./review.html` 生成[跨会话联想盲评](docs/reviews/SH-015-H15.md)。直接打开文件即可独立评阅 12 道合成题。答完并揭晓后可自愿导出评分，使用 `pnpm run tally:sh015 ./first.json ./second.json` 在本地汇总。真人质量结论仍待独立验证。
 
+用 `pnpm run review:sh015 --emotion ./emotion.html` 生成另一套 12 题，专门对照仅用情绪与同时考虑事件的联想。两套评分分开汇总。运行时需由调用方明确提供属于同一事件的语义和情绪，见[同一事件的情绪](docs/reviews/SH-015-ASSOCIATION.md#同一事件的情绪)。
+
 `pnpm run check` 串联格式、静态检查、测试、构建和跨包检查。GitHub CI 另跑 Studio 端到端测试及 SH-015 离线浏览器验证。配置见
 [.github/workflows/ci.yml](.github/workflows/ci.yml)（GitHub Actions 形态）与
 [.workflow/pipeline-ci.yml](.workflow/pipeline-ci.yml)（Gitee Go 流水线，为 PR 合并门禁上报状态；

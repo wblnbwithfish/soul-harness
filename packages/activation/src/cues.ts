@@ -25,6 +25,7 @@ export const ASSOCIATION_LIMITS = Object.freeze({
   maxHops: 8,
   threshold: 0.05,
   cueThreshold: 0.7,
+  eventMargin: 0.05,
   halfLifeMs: 1000,
   damping: 0.72,
 });
@@ -52,6 +53,8 @@ export interface AssociationTick {
   readonly now: number;
   readonly semantic?: SemanticCue;
   readonly emotion?: EmotionJson['vector'];
+  /** Only for semantic and emotional evidence about the same event. */
+  readonly bindEmotionToEvent?: boolean;
   readonly context?: {
     readonly sourceImpression?: SourceImpression;
     readonly subjectiveTime?: SubjectiveTime;
@@ -144,14 +147,78 @@ function offer(winners: ActivatedNode[], nodeId: MemoryNodeId, activation: numbe
   return true;
 }
 
-/** Independent top-k per channel avoids a dense channel starving a rarer cue. */
+function moodSimilarity(a: EmotionJson['vector'], b: EmotionJson['vector']): number {
+  return 1 - Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / Math.sqrt(3);
+}
+
+// Only a caller that knows these cues describe one event should bind them.
+// Inspect the bounded semantic pool before either independent top-k cutoff.
+function bindEvent(
+  profiles: ReadonlyMap<MemoryNodeId, AssociationNode>,
+  hits: ActivatedNode[],
+  emotion: EmotionJson['vector'],
+  moods: ActivatedNode[],
+) {
+  const joint: ActivatedNode[] = [];
+  const unlabelled: ActivatedNode[] = [];
+  for (const hit of hits) {
+    const vector = profiles.get(hit.nodeId)!.emotion;
+    if (!vector) {
+      unlabelled.push(hit);
+      continue;
+    }
+    const mood = moodSimilarity(vector, emotion);
+    if (mood >= ASSOCIATION_LIMITS.cueThreshold) {
+      joint.push({ nodeId: hit.nodeId, activation: Math.sqrt(hit.activation * mood) });
+    }
+  }
+  if (joint.length) {
+    // The same node is reported in both channels but emits only one pulse.
+    const ids = new Set(joint.map((hit) => hit.nodeId));
+    return {
+      events: joint,
+      feelings: joint,
+      omitted: joint.length < hits.length || moods.some((m) => !ids.has(m.nodeId)),
+    };
+  }
+
+  // No joint memory. Don't guess between near ties or let an explicit
+  // emotional mismatch replace a scene with no emotion annotation.
+  unlabelled.sort(compareNodes);
+  const [event, runnerUp] = unlabelled;
+  if (
+    !event ||
+    (runnerUp && event.activation - runnerUp.activation < ASSOCIATION_LIMITS.eventMargin)
+  ) {
+    return { events: [], feelings: moods, omitted: hits.length > 0 };
+  }
+  const strongest = moods[0];
+  // Give a separate mood one wave of attenuation. Keep it visible while
+  // allowing the event's own neighbours to lead the next expansion.
+  const feelings = strongest
+    ? [
+        {
+          nodeId: strongest.nodeId,
+          activation: Math.min(strongest.activation, event.activation * ASSOCIATION_LIMITS.damping),
+        },
+      ]
+    : [];
+  return { events: [event], feelings, omitted: hits.length > 1 || moods.length > 1 };
+}
+
+/** Cues are independent unless this tick explicitly describes one event. */
 export function matchCues(
   nodes: ReadonlyMap<MemoryNodeId, AssociationNode>,
   tick: AssociationTick,
   personaId: PersonaId,
   baseEpoch: PersonaEpoch,
 ) {
-  const { semantic, emotion, context } = tick;
+  const { semantic, emotion, context, bindEmotionToEvent = false } = tick;
+  if (
+    typeof bindEmotionToEvent !== 'boolean' ||
+    (bindEmotionToEvent && (emotion === undefined || semantic === undefined))
+  )
+    invalid('bindEmotionToEvent');
   const hits = semantic === undefined ? [] : matchSemantic(nodes, semantic, personaId, baseEpoch);
   let truncatedCues = hits.length > ASSOCIATION_LIMITS.perCue;
   const moods: ActivatedNode[] = [];
@@ -170,9 +237,7 @@ export function matchCues(
   if (emotion || context)
     for (const [nodeId, node] of nodes) {
       if (emotion && node.emotion) {
-        const [x, y, z] = node.emotion;
-        const activation =
-          1 - Math.hypot(x - emotion[0], y - emotion[1], z - emotion[2]) / Math.sqrt(3);
+        const activation = moodSimilarity(node.emotion, emotion);
         if (activation >= ASSOCIATION_LIMITS.cueThreshold && offer(moods, nodeId, activation))
           truncatedCues = true;
       }
@@ -195,10 +260,17 @@ export function matchCues(
         return nodeId;
       });
   }
-  const foci = { semantic: choose(hits), emotion: choose(moods), context: choose(contexts) };
+  const bound = bindEmotionToEvent && emotion ? bindEvent(nodes, hits, emotion, moods) : undefined;
+  if (bound?.omitted) truncatedCues = true;
+  const foci = {
+    semantic: choose(bound?.events ?? hits),
+    emotion: choose(bound?.feelings ?? moods),
+    context: choose(contexts),
+  };
   return {
     seeds,
     foci,
+    boundEvents: bound?.events.length ? new Set(foci.semantic) : undefined,
     truncatedCues,
   };
 }

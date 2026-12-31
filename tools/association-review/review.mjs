@@ -1,4 +1,4 @@
-/* global document, Blob, allocate, methods, dimensions, answered, summarize */
+/* global document, Blob, allocate, dimensions, answered, summarize, rubric, emotionEdition */
 // Inlined after scoring.mjs as a single module so file:// never needs imports.
 const byId = (id) => document.getElementById(id);
 const make = (tag, text) => {
@@ -7,10 +7,18 @@ const make = (tag, text) => {
   return node;
 };
 const deck = JSON.parse(byId('fixture').textContent);
-const sides = allocate(deck.trials);
+const { methods: reviewMethods, names, sections, prefix } = rubric(deck.edition);
+const sides = allocate(deck.trials, Math.random, deck.edition);
 const votes = sides.map((a, i) => ({ number: i + 1, a }));
-const names = { lexical: '词法两跳', association: '持续联想' };
-const sections = { all: '全部线索', semantic: '语义', emotion: '情绪', context: '情境' };
+if (deck.edition === emotionEdition) {
+  document.title = '情绪联想盲评 · Soul Harness H15';
+  document.querySelector('h1').textContent = '情绪联想盲评';
+  const info = document.querySelectorAll('#summary details p');
+  info[0].textContent =
+    '两种方法使用相同的合成记忆、情绪数值和传播步数。一种只用情绪，另一种还结合事件语义。三条结果都按历次激活峰值排序。';
+  info[1].textContent =
+    '共同命中时优先取同时符合情绪和事件的经历。分开命中时保留具体事件和一条情绪记忆。干扰题检验遇到生词、无关、模糊或矛盾线索时的回退。语义来自小型共现语料，情绪数值已给定。';
+}
 let index = 0;
 let ballot;
 byId('edition').textContent = deck.edition + ' · ' + deck.deckId.slice(0, 8);
@@ -108,7 +116,7 @@ function showQuestion(i, focus = true) {
     '线索 ' + String(i + 1).padStart(2, '0') + (ballot ? ' · ' + sections[trial.channel] : '');
   byId('cue').textContent = trial.prompt;
   const left = sides[i];
-  const right = methods.find((method) => method !== left);
+  const right = reviewMethods.find((method) => method !== left);
   byId('pairs').replaceChildren(card(trial, left, 'A'), card(trial, right, 'B'));
   byId('criteria').replaceChildren(...dimensions.map(criterion));
   update();
@@ -128,7 +136,12 @@ function scoreTable(kind, results) {
   const table = make('table');
   table.setAttribute('aria-label', sections[kind] + '评分');
   const headers = table.createTHead().insertRow();
-  for (const label of ['判断', ...methods.map((method) => names[method]), '相当或都有', '都没有']) {
+  for (const label of [
+    '判断',
+    ...reviewMethods.map((method) => names[method]),
+    '相当或都有',
+    '都没有',
+  ]) {
     const th = make('th', label);
     th.scope = 'col';
     headers.append(th);
@@ -140,7 +153,7 @@ function scoreTable(kind, results) {
     th.title = title;
     th.scope = 'row';
     tr.append(th);
-    for (const key of [...methods, 'both', 'neither'])
+    for (const key of [...reviewMethods, 'both', 'neither'])
       tr.insertCell().textContent = results[id][key];
   }
   section.append(heading, table);
@@ -178,7 +191,7 @@ byId('save').onclick = () => {
   if (!ballot) return;
   const file = new Blob([JSON.stringify(ballot) + '\n'], { type: 'application/json' });
   const link = make('a');
-  link.download = 'H15-' + ballot.ballotId + '.json';
+  link.download = prefix + ballot.ballotId + '.json';
   link.href = URL.createObjectURL(file);
   link.click();
   globalThis.setTimeout(() => URL.revokeObjectURL(link.href), 30000);

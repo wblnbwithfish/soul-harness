@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { buildDeck, renderPage } from './generate.mjs';
-import { channels, dimensions, methods } from './scoring.mjs';
+import { dimensions, emotionEdition, rubric } from './scoring.mjs';
 import { tally } from './tally.mjs';
 
 const { chromium } = createRequire(new URL('../../apps/soul-studio/package.json', import.meta.url))(
@@ -18,6 +18,7 @@ const widths = [1280, 960, 768, 390, 320];
 const dir = mkdtempSync(join(tmpdir(), 'h15-browser-'));
 
 async function exercise(page, file, deck) {
+  const { methods, channels, names, prefix } = rubric(deck.edition);
   const url = pathToFileURL(file).href;
   const errors = [];
   const downloads = [];
@@ -67,7 +68,10 @@ async function exercise(page, file, deck) {
     assert.equal(await get('summary').isVisible(), false);
     assert.equal(await page.locator('article li').count(), 6);
     assert.equal(await page.getByRole('radiogroup').count(), 3);
-    assert.doesNotMatch(await visible(), /词法|持续联想|semantic|association|lexical/u);
+    assert.doesNotMatch(
+      await visible(),
+      /词法|持续联想|仅情绪|事件加情绪|emotionOnly|eventBound|semantic|association|lexical/u,
+    );
   }
   await fresh();
   await get('help').click();
@@ -100,7 +104,10 @@ async function exercise(page, file, deck) {
     await page.setViewportSize({ width: widths[i % widths.length], height: 800 });
     if (i === 11) await jump(i);
     assert.equal(await get('cue').textContent(), trial.prompt);
-    assert.doesNotMatch(await visible(), /词法|持续联想|semantic|association|lexical/u);
+    assert.doesNotMatch(
+      await visible(),
+      /词法|持续联想|仅情绪|事件加情绪|emotionOnly|eventBound|semantic|association|lexical/u,
+    );
     const groups = await page
       .locator('article ol')
       .evaluateAll((lists) => lists.map((list) => [...list.children].map((li) => li.textContent)));
@@ -130,8 +137,7 @@ async function exercise(page, file, deck) {
   await get('inspect').click();
   assert.equal(await page.locator('input:disabled').count(), 12);
   assert.equal(await page.locator('input:checked').count(), 3);
-  assert.match(await visible(), /词法两跳/u);
-  assert.match(await visible(), /持续联想/u);
+  for (const name of Object.values(names)) assert.ok((await visible()).includes(name));
   await get('next').click();
   assert.equal(await get('cue').textContent(), deck.trials[1].prompt);
   await get('results').click();
@@ -140,7 +146,8 @@ async function exercise(page, file, deck) {
   const download = page.waitForEvent('download');
   await get('save').click();
   const saved = await download;
-  assert.match(saved.suggestedFilename(), /^H15-[a-f0-9]{32}\.json$/u);
+  assert.ok(saved.suggestedFilename().startsWith(prefix));
+  assert.match(saved.suggestedFilename().slice(prefix.length), /^[a-f0-9]{32}\.json$/u);
   await saved.saveAs(fileName);
   const data = readFileSync(fileName, 'utf8');
   assert.doesNotMatch(
@@ -157,8 +164,8 @@ async function exercise(page, file, deck) {
   assert.equal(totals.ballots, 1);
   for (const kind of channels)
     assert.deepEqual(totals.results[kind].match, {
-      lexical: 2,
-      association: 2,
+      [methods[0]]: 2,
+      [methods[1]]: 2,
       both: 0,
       neither: 0,
     });
@@ -172,13 +179,13 @@ async function exercise(page, file, deck) {
   assert.deepEqual(errors, []);
 }
 
-try {
-  const deck = buildDeck();
+async function check(edition, path) {
+  const deck = buildDeck(edition);
   const html = renderPage(deck);
-  const path = process.argv[2] ?? join(dir, 'review.html');
-  if (process.argv[2])
+  const target = path ?? join(dir, deck.edition + '.html');
+  if (path)
     assert.ok(readFileSync(path, 'utf8') === html, 'page differs from fresh synthetic output');
-  else writeFileSync(path, html, { flag: 'wx' });
+  else writeFileSync(target, html, { flag: 'wx' });
   const browser = await chromium.launch(channel ? { channel } : {});
   try {
     const page = await browser.newPage({
@@ -186,7 +193,7 @@ try {
       acceptDownloads: true,
       reducedMotion: 'reduce',
     });
-    await exercise(page, path, deck);
+    await exercise(page, target, deck);
   } finally {
     await browser.close();
   }
@@ -194,6 +201,19 @@ try {
     'H15 offline review OK · 12 trials · 36 choices · 5 widths · balanced sides · lock, export, aggregate, reset · ' +
       deck.deckId,
   );
+}
+try {
+  const args = process.argv.slice(2);
+  if (!args.length) {
+    await check();
+    await check(emotionEdition);
+  } else if (args[0] === '--emotion') {
+    assert.ok(args.length <= 2);
+    await check(emotionEdition, args[1]);
+  } else {
+    assert.equal(args.length, 1);
+    await check(undefined, args[0]);
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

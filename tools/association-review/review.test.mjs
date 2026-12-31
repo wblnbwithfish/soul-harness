@@ -8,19 +8,35 @@ import { test } from 'vitest';
 
 import { encode, episodes, probeCues, prompts, tokens } from './corpus.mjs';
 import { buildDeck, generate, renderPage } from './generate.mjs';
-import { allocate, answered, channels, dimensions, methods, summarize } from './scoring.mjs';
+import {
+  episodes as newEpisodes,
+  prompts as newPrompts,
+  encode as newEncode,
+} from './emotion-corpus.mjs';
+import {
+  allocate,
+  answered,
+  channels,
+  dimensions,
+  methods,
+  summarize,
+  emotionEdition,
+  rubric,
+} from './scoring.mjs';
 import { tally } from './tally.mjs';
 import { runTrials } from './trials.mjs';
 
-const { deck: sample, probes } = runTrials();
+const { deck: sample, probes, comparisons } = runTrials();
 const deck = buildDeck();
+const paired = runTrials(emotionEdition);
+const emotionDeck = buildDeck(emotionEdition);
 const clean = (line) => line.replaceAll(' ', '');
 const caption = (n) => clean(episodes[n].lines[0]);
-const control = (letter = 'a') => ({
-  edition: deck.edition,
-  deckId: deck.deckId,
+const control = (letter = 'a', subject = deck) => ({
+  edition: subject.edition,
+  deckId: subject.deckId,
   ballotId: letter.repeat(32),
-  rows: allocate(deck.trials, () => 0.51).map((a, i) => ({
+  rows: allocate(subject.trials, () => 0.51, subject.edition).map((a, i) => ({
     number: i + 1,
     a,
     match: 0,
@@ -221,5 +237,123 @@ test(
       writeFileSync(invalid, payload);
       assert.throws(() => tally([invalid]));
     }
+  },
+);
+
+test('keeps the classic deck stable and recovers both the train and the relief in the extra pass', () => {
+  assert.equal(deck.deckId, '26379bab6b39a0a14fbd5dd06b602d1410a8131c77035e1a1b9d3a94a5e3c692');
+  assert.equal(comparisons.length, 4);
+  for (const [i, c] of comparisons.entries()) {
+    assert.deepEqual(c.emotionOnly, deck.trials[i * 3 + 1].association);
+    if (i === 2) {
+      // Keep the old third result in the classic deck. In the additional
+      // bound pass a weak cross-episode link must not displace the team photo.
+      assert.equal(c.emotionOnly[2], caption(4));
+      assert.deepEqual(c.eventBound, episodes[6].lines.map(clean));
+    } else if (i !== 1) assert.deepEqual(c.eventBound, c.emotionOnly);
+  }
+  const train = comparisons[1];
+  assert.deepEqual(train.emotionOnly, episodes[5].lines.map(clean));
+  assert.deepEqual(train.events, [caption(3)]);
+  assert.deepEqual(train.feelings, [caption(5)]);
+  assert.deepEqual(train.eventBound, [caption(3), caption(5), clean(episodes[3].lines[1])]);
+});
+
+test('unseen event words recover a joint focus or an event, a feeling and an event detail', () => {
+  assert.deepEqual({ ...paired.deck, deckId: emotionDeck.deckId }, emotionDeck);
+  assert.equal(emotionDeck.trials.length, 12);
+  const terms = new Set(newEpisodes.flatMap((e) => e.lines.flatMap(tokens)));
+  const allowed = new Set(newEpisodes.flatMap((e) => e.lines.map(clean)));
+  assert.equal(allowed.size, 36);
+  // The oracle only lives in this test. It never reaches the trial runner.
+  const targets = [0, 9, null, 11, null, 1, 10, 3, null, 2, null, 8];
+  const splitMoods = [4, 5, 6, 7];
+  for (const [i, index] of targets.entries()) {
+    const trial = emotionDeck.trials[i];
+    const { events, feelings, ...display } = paired.comparisons[i];
+    assert.deepEqual(trial, { ...display, channel: newPrompts[i].group });
+    for (const method of rubric(emotionEdition).methods) {
+      assert.equal(new Set(trial[method]).size, 3);
+      for (const line of trial[method]) assert.ok(allowed.has(line));
+    }
+    if (index === null) {
+      assert.equal(trial.channel, 'control');
+      assert.deepEqual(events, []);
+      assert.deepEqual(trial.eventBound, trial.emotionOnly);
+      continue;
+    }
+    assert.ok(tokens(newPrompts[i].text).every((t) => !terms.has(t)));
+    const [root, detail] = newEpisodes[index].lines.map(clean);
+    assert.deepEqual(events, [root]);
+    assert.notEqual(trial.emotionOnly[0], root);
+    assert.equal(trial.eventBound[0], root);
+    if (index >= 8) {
+      assert.equal(trial.channel, 'joint');
+      assert.deepEqual(feelings, [root]);
+      assert.deepEqual(trial.eventBound, newEpisodes[index].lines.map(clean));
+    } else {
+      assert.equal(trial.channel, 'split');
+      const feeling = clean(newEpisodes[splitMoods[index]].lines[0]);
+      assert.deepEqual(feelings, [feeling]);
+      assert.deepEqual(trial.eventBound, [root, feeling, detail]);
+    }
+  }
+});
+
+test('controls actually include an empty encoding, a high tie, a nonempty orthogonal vector and a conflict', () => {
+  const [empty, tie, unrelated, conflict] = newPrompts.filter((p) => p.group === 'control');
+  const norm = (v) => Math.hypot(...v);
+  const scores = (prompt) => {
+    const q = newEncode(prompt.text);
+    return newEpisodes.map((e) => {
+      const v = newEncode(e.lines[0]);
+      return q.reduce((s, x, i) => s + x * v[i], 0) / (norm(q) * norm(v));
+    });
+  };
+  assert.equal(norm(newEncode(empty.text)), 0);
+  const tied = scores(tie);
+  assert.equal(tied[0], tied[3]);
+  assert.equal(tied.filter((s) => s >= 0.7).length, 2);
+  assert.ok(norm(newEncode(unrelated.text)) > 0);
+  assert.ok(scores(unrelated).every((x) => x === 0));
+  assert.equal(scores(conflict)[5], 1);
+  assert.ok(newEpisodes[5].emotion[0] * conflict.value[0] < 0);
+});
+
+test(
+  'the separate emotion CLI round trips, balances each family and rejects mixed ballots',
+  { timeout: 30000 },
+  ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'h15-emotion-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const html = join(dir, 'emotion.html');
+    const generated = cli('generate.mjs', '--emotion', html);
+    assert.equal(generated.status, 0, generated.stderr);
+    assert.equal(readFileSync(html, 'utf8'), renderPage(emotionDeck));
+    assert.equal(
+      emotionDeck.deckId,
+      '7e0274eb2a4c55409226ecbf1369acb2c51a09607dbfed748350625b02df775d',
+    );
+    const vote = control('b', emotionDeck);
+    const file = join(dir, 'paired.json');
+    const classic = join(dir, 'classic.json');
+    writeFileSync(file, JSON.stringify(vote));
+    writeFileSync(classic, JSON.stringify(control()));
+    const counts = tally([file]);
+    assert.equal(counts.edition, emotionEdition);
+    assert.equal(counts.deckId, emotionDeck.deckId);
+    for (const kind of rubric(emotionEdition).channels)
+      for (const { id } of dimensions)
+        assert.deepEqual(counts.results[kind][id], {
+          emotionOnly: 2,
+          eventBound: 2,
+          both: 0,
+          neither: 0,
+        });
+    assert.throws(() => tally([classic, file]));
+    assert.throws(() => tally([file, classic]));
+    vote.rows[0].a = 'lexical';
+    assert.throws(() => summarize(emotionDeck, [vote]));
+    assert.throws(() => buildDeck('unknown'));
   },
 );

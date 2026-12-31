@@ -215,14 +215,17 @@ export const tokens = (text) =>
     .normalize('NFKC')
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu) ?? [];
-const features = contexts.map((line) => new Set(tokens(line)));
-
-export function encode(text) {
-  const result = new Float32Array(features.length);
-  for (const token of new Set(tokens(text))) {
-    features.forEach((doc, i) => {
-      if (doc.has(token)) result[i]++;
-    });
-  }
-  return result;
+export function createEncoder(sentences) {
+  const features = sentences.map((line) => new Set(tokens(line)));
+  return function encodeText(text) {
+    const result = new Float32Array(features.length);
+    for (const token of new Set(tokens(text))) {
+      features.forEach((doc, i) => {
+        if (doc.has(token)) result[i]++;
+      });
+    }
+    return result;
+  };
 }
+
+export const encode = createEncoder(contexts);

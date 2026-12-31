@@ -847,6 +847,65 @@ describe('SH-015 trusted association on real subjective memory', () => {
     other.dispose();
   });
 
+  it('binds an event to mood without reading fragments and fences both channels together', () => {
+    const current = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_3)!;
+    const emotion = [0.74, -0.42, 0.2] as const;
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_3,
+      expectedStateVersion: current.stateVersion,
+      changes: {
+        emotionJson: { schema: 'soul.memory.emotion.v1', vector: emotion, labels: ['mixed'] },
+      },
+    });
+    const s = open();
+    const other = open(OTHER_PERSONA);
+    try {
+      const semantic = cue(s);
+      semantic.candidates[0]!.vector.set([0.6, 0.8]);
+      const tick = { now: 0, semantic, emotion, bindEmotionToEvent: true };
+      const before = changes();
+      fx.keyProvider.destroyAll?.();
+      expect(() => other.step(tick)).toThrow();
+      expect(() =>
+        s.step({
+          ...tick,
+          semantic: {
+            ...semantic,
+            baseEpoch: other.baseEpoch,
+            candidates: cue(other, NODE_B).candidates,
+          },
+        }),
+      ).toThrow();
+      const start = s.step(tick);
+      expect(start.nodes.map((n) => n.nodeId)).toEqual([NODE_1, NODE_3]);
+      expect(start.foci).toEqual({ semantic: [NODE_1], emotion: [NODE_3], context: [] });
+      const follow = s.step({ now: 200 });
+      expect(follow.nodes.some((n) => n.nodeId === NODE_2)).toBe(true);
+      expect(JSON.stringify([start, follow])).not.toMatch(
+        /CANARY|subjective:|emotionJson|vector|query|payload/i,
+      );
+      expect(changes()).toEqual(before);
+      withWrite(fx.store, (tx) =>
+        forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+      );
+      expect(() => s.step({ now: 400 })).toThrowError(
+        expect.objectContaining({ code: 'version_conflict' }),
+      );
+      expect(s.closed).toBe(true);
+      const fresh = open();
+      try {
+        expect(() => fresh.step(tick)).toThrow();
+        expect(fresh.step({ now: 0, emotion }).idle).toBe(true);
+      } finally {
+        fresh.dispose();
+      }
+    } finally {
+      s.dispose();
+      other.dispose();
+    }
+  });
+
   it('keeps a wave through unrelated commits and rejects a local content replacement', () => {
     const a = open();
     a.step({ now: 0, semantic: cue(a) });

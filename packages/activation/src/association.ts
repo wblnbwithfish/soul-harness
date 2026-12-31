@@ -129,6 +129,7 @@ function spread(
   frontier: ReadonlyMap<MemoryNodeId, number>,
   seeds: ReadonlyMap<MemoryNodeId, number>,
   random: number | undefined,
+  previousEvents: ReadonlySet<MemoryNodeId> | undefined,
 ) {
   const sources = [];
   for (const [nodeId, depth] of frontier) {
@@ -141,7 +142,14 @@ function spread(
   sources.sort(compareNodes);
   let expansions = 0;
   let budgetHit = false;
-  const best = new Map<MemoryNodeId, Signal>();
+  const peak = previousEvents && new Map<MemoryNodeId, number>();
+  const candidates: {
+    src: MemoryNodeId;
+    dst: MemoryNodeId;
+    edge: ActivationGraphEdge;
+    activation: number;
+    depth: number;
+  }[] = [];
   // Round-robin by edge position. A hub cannot exhaust the entire allowance
   // before another focus has examined even its first edge.
   rounds: for (let i = 0; ; i++) {
@@ -159,22 +167,27 @@ function spread(
       if (active.has(arc.to) || seeds.has(arc.to)) continue;
       const activation =
         source.activation * source.hub * limits.damping * Math.min(1, edgeFactor(arc.edge));
-      if (activation < limits.threshold || activation <= (best.get(arc.to)?.activation ?? 0))
-        continue;
-      best.set(arc.to, {
-        nodeId: arc.to,
-        activation,
-        depth: source.depth + 1,
-        edge: {
-          edgeId: arc.edge.edgeId,
-          srcId: source.nodeId,
-          dstId: arc.to,
-          relation: arc.edge.relation,
-          activation,
-        },
-      });
+      if (activation < limits.threshold) continue;
+      const src = source.nodeId;
+      if (previousEvents?.has(src)) peak?.set(src, Math.max(peak.get(src) ?? 0, activation));
+      candidates.push({ src, dst: arc.to, edge: arc.edge, activation, depth: source.depth + 1 });
     }
     if (!pending) break;
+  }
+
+  // Only a bound event's first hop competes with its own strongest path.
+  // Compare adjusted transmissions across sources, without rescanning edges.
+  const best = new Map<MemoryNodeId, Signal>();
+  for (const { src, dst, edge, activation: raw, depth } of candidates) {
+    const max = peak?.get(src);
+    const activation = max === undefined ? raw : raw * (raw / max);
+    if (activation < limits.threshold || activation <= (best.get(dst)?.activation ?? 0)) continue;
+    best.set(dst, {
+      nodeId: dst,
+      activation,
+      depth,
+      edge: { edgeId: edge.edgeId, srcId: src, dstId: dst, relation: edge.relation, activation },
+    });
   }
 
   const chosen: Signal[] = [];
@@ -211,6 +224,7 @@ export function createAssociationSession(
   let last: number | undefined;
   let active = new Map<MemoryNodeId, number>();
   let frontier = new Map<MemoryNodeId, number>();
+  let previousEvents: ReadonlySet<MemoryNodeId> | undefined;
   let busy = false;
 
   function step(tick: AssociationTick): AssociationFrame {
@@ -221,7 +235,12 @@ export function createAssociationSession(
       const now = tick?.now;
       if (!Number.isSafeInteger(now) || now < 0 || (last !== undefined && now <= last))
         invalid('now');
-      const { seeds, foci, truncatedCues } = matchCues(profiles, tick, personaId, baseEpoch);
+      const { seeds, foci, truncatedCues, boundEvents } = matchCues(
+        profiles,
+        tick,
+        personaId,
+        baseEpoch,
+      );
       if (!graph) throw new ActivationError('activation_state_closed');
       const decay = 0.5 ** ((now - (last ?? now)) / limits.halfLifeMs);
       const current = new Map<MemoryNodeId, number>();
@@ -231,7 +250,7 @@ export function createAssociationSession(
       }
       // Propagate only the surviving energy from the previous tick. A repeated
       // cue neither cancels that pulse nor resurrects one after a long pause.
-      const wave = spread(graph, current, frontier, seeds, random);
+      const wave = spread(graph, current, frontier, seeds, random, previousEvents);
       for (const [nodeId, value] of seeds) {
         current.set(nodeId, Math.max(current.get(nodeId) ?? 0, value));
       }
@@ -255,6 +274,7 @@ export function createAssociationSession(
       random = wave.random;
       active = retained;
       frontier = next;
+      previousEvents = boundEvents;
       return {
         personaId,
         baseEpoch,
@@ -282,6 +302,7 @@ export function createAssociationSession(
       graph = undefined;
       active.clear();
       frontier.clear();
+      previousEvents = undefined;
     },
   };
 }

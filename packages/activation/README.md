@@ -22,6 +22,8 @@ SH-013 E6 单次读取和 SH-015 连续联想共用纯内存图计算。相同�
 
 ## SH-015 连续联想
 
-`createAssociationSession(graph, { explorationSeed })` 复制单人格的图。每次 `step({ now, semantic?, emotion?, context? })` 先推进上一帧的有效传播，再接收新线索。`now` 必须是严格递增的毫秒整数。没有新输入时持续推进会自然静息。可省略探索种子关闭随机分支。
+`createAssociationSession(graph, { explorationSeed })` 复制单人格的图。每次 `step({ now, semantic?, emotion?, context?, bindEmotionToEvent? })` 先推进上一帧的有效传播，再接收新线索。`now` 必须是严格递增的毫秒整数。没有新输入时持续推进会自然静息。可省略探索种子关闭随机分支。
+
+语义与情绪默认独立。两者描述同一件事时可传 `bindEmotionToEvent: true`，优先选择同时符合两条线索的经历。若没有共同命中，尝试保留一条清晰的未标注事件和一条情绪记忆。只有情绪输入时省略开关。
 
 上限、传播顺序和验证方法见 [SH-015 说明](../../docs/reviews/SH-015-ASSOCIATION.md)。纯内存会话无法发现数据库变化。读取真实记忆请使用 runtime 的 `openMemoryAssociation`，它会在计算前后核对快照。调用方负责停止过期会话并丢弃自己的向量和旧输出。
