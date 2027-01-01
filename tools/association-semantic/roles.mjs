@@ -15,9 +15,14 @@ const prefix =
 const surname =
   /^[赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦许何吕张孔曹严华金魏陶姜谢邹苏潘范彭郎鲁韦马苗方俞任袁柳唐薛雷贺倪汤罗郝安常傅齐康余顾孟黄萧尹姚邓林高夏蔡田胡刘郭徐董付叶梁江程石杜段廖曾钟熊丁谭陆汪戴宋卢白贾肖]/u;
 
+// A recipient can be followed immediately by the object of 发给. Use
+// this boundary only after the messaging verb, never to infer a subject.
+const messageObject =
+  /^(?:照片|相片|合照|图片|消息|信息|短信|邮件|文件|附件|链接|地址|视频|名片|通知)(?:了|吗|呢)?$/u;
+
 // Prefer explicit pronouns, kinship and appellations. A plain personal
 // name needs a boundary, so objects and verbs are not consumed as names.
-function participant(value) {
+function participant(value, recipient = false) {
   let rest = value;
   for (let k = 0; k < 6; k++) {
     const next = rest.replace(prefix, '');
@@ -41,7 +46,13 @@ function participant(value) {
       for (let n = 2; n <= letters.length; n++) {
         const id = letters.slice(0, n).join('');
         const tail = rest.slice(id.length);
-        if (!tail || nameBoundary.test(tail) || directStart.test(tail) || transaction.test(tail))
+        if (
+          !tail ||
+          nameBoundary.test(tail) ||
+          directStart.test(tail) ||
+          transaction.test(tail) ||
+          (recipient && messageObject.test(tail))
+        )
           return { id, tail };
       }
     }
@@ -173,6 +184,15 @@ function nominal(part) {
     toFamily: inverse ? family : undefined,
   };
 }
+
+// "是不是" asks about a claim. Keep the copula in a named relationship,
+// but do not turn an action such as "是不是把书借给" into a denial.
+export function questionClause(part) {
+  const statement = part.replace('是不是', '是');
+  if (statement !== part && nominal(statement)) return statement;
+  return part.replace(/是不是|是否|有没有/u, '');
+}
+
 function incompatibleTerms(a, b) {
   return (
     (a.fromFamily && b.fromFamily && a.fromFamily !== b.fromFamily) ||
@@ -272,7 +292,7 @@ function clauseRole(part, previous, inner = false) {
   }
   for (const verb of text.matchAll(direct)) {
     const left = text.slice(0, verb.index);
-    const peer = participant(text.slice(verb.index + verb[0].length));
+    const peer = participant(text.slice(verb.index + verb[0].length), verb[0].startsWith('发'));
     if (!peer) continue;
     const negative = negated(left) || negated(left.split(/把|将/u)[0]);
     if (verb[0] === '请' && !/^(?:去|来|到|一起|吃|喝|参加)/u.test(peer.tail)) continue;

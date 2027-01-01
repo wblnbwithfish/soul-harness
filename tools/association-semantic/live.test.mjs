@@ -214,6 +214,27 @@ test.each([
     detail: '我那天在挑相纸。',
   },
   {
+    label: 'question about a teacher',
+    query: '你还记得顾妍是田松的老师吗？',
+    same: '田松是顾妍的学生。',
+    reverse: '田松是顾妍的老师。',
+    detail: '教室里有两块黑板。',
+  },
+  {
+    label: 'yes-no question about a loan',
+    query: '小齐是不是把折叠椅借给了老范？',
+    same: '小齐把露营用的折叠椅借给了老范。',
+    reverse: '老范把露营用的折叠椅借给了小齐。',
+    detail: '帐篷外面有一盏灯。',
+  },
+  {
+    label: 'message recipient in a question',
+    query: '顾宁有没有给我发照片？',
+    same: '顾宁把照片发给了我。',
+    reverse: '我发给顾宁照片。',
+    detail: '那天的天空很蓝。',
+  },
+  {
     label: 'outcome',
     query: '上个月的演讲比赛并没有取消。',
     // Keep a strong equivalent in the graph. A distant alternative is

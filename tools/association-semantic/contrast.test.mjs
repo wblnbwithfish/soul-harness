@@ -419,3 +419,62 @@ test('common subjects and intensifiers do not identify the object of a preferenc
     assert.deepEqual(selected(q, [no, same], [0.91, 0.86]), [same], q);
   }
 });
+
+// The person being asked to remember is not an actor in the event.
+// Check both scoring and the independent veto on an unscored neighbour.
+test.each([
+  ['你还记得顾妍是田松的老师吗？', '田松是顾妍的学生。', '田松是顾妍的老师。'],
+  ['您记得，李倩是林泽的上级吗？', '林泽是李倩的下属。', '李倩是林泽的下属。'],
+  ['请问赵岚是不是吴慧的女儿？', '吴慧是赵岚的母亲。', '赵岚是吴慧的母亲。'],
+  ['你记不记得阿彦把钥匙给了我？', '阿彦给我钥匙。', '我给阿彦钥匙。'],
+  ['请问，周晨是否向方雨道歉了？', '方雨收到周晨的道歉。', '周晨收到方雨的道歉。'],
+  ['小齐是不是把折叠椅借给了老范？', '小齐把椅子借给了老范。', '老范把椅子借给了小齐。'],
+  ['顾宁有没有给我发照片？', '顾宁把照片发给了我。', '我发给顾宁照片。'],
+  ['你还记得我是不是没有给苏敏发照片吗？', '我没给苏敏发照片。', '我给苏敏发照片了。'],
+  ['你还记得林薇不是顾青的老师吗？', '顾青不是林薇的学生。', '林薇是顾青的老师。'],
+  ['请问周末的展览是不是取消了？', '周末的展览已经取消。', '周末的展览没有取消。'],
+  ['周末的展览有没有取消？', '周末的展览已经取消。', '周末的展览照常举行。'],
+  ['你还记得周末的展览并没有取消吗？', '周末的展览照常举行。', '周末的展览取消了。'],
+])('keeps the inner claim in a question: %s', (query, same, opposite) => {
+  const accept = localScorer('offline').acceptAssociationHit;
+  assert.deepEqual(selected(query, [opposite], [0.94]), []);
+  assert.equal(accept(query, opposite), false);
+  assert.deepEqual(selected(query, [opposite, same], [0.91, 0.85]), [same]);
+  assert.equal(accept(query, same), true);
+  assert.deepEqual(selected(query, [same, opposite], [0.86, 0.86]), [same]);
+});
+
+test('keeps actual remembering, denial, ambiguity and the original numeric bounds', () => {
+  for (const [query, wrong] of [
+    ['你还记得车锁密码吗？', '你忘记了车锁密码。'],
+    ['你记不记得车锁密码？', '你忘记了车锁密码。'],
+    ['请问，你记不记得门牌号？', '你想不起门牌号。'],
+    ['你已经不记得门牌号了。', '你还记得门牌号。'],
+    ['我记得那一年。', '我忘记了那一年。'],
+    ['我不是她的学生。', '她是我的老师。'],
+    ['你还记得我借小齐三百块吗？', '我借给小齐三百块。'],
+  ]) {
+    assert.deepEqual(selected(query, [wrong], [0.93]), [], query);
+  }
+  const q = '请问小贺是不是小楼的师傅？';
+  const same = '小楼是小贺的徒弟。';
+  const wrong = '小贺是小楼的徒弟。';
+  assert.deepEqual(selected(q, [same], [0.49]), []);
+  assert.deepEqual(selected(q, [wrong, same], [0.97, 0.81]), []);
+  assert.deepEqual(selected(q, [same, same], [0.91, 0.91]), []);
+});
+
+test('distinguishes the recipient before a short message object, even after propagation', () => {
+  const accept = localScorer('offline').acceptAssociationHit;
+  for (const name of ['吴晴', '王思敏', '杨欣']) {
+    for (const object of ['邮件', '文件', '照片', '地址', '视频', '链接']) {
+      const query = name + '是不是给我发了' + object + '？';
+      const wrong = '我发给' + name + object + '。';
+      const right = name + '把' + object + '发给我了。';
+      assert.equal(accept(query, wrong), false, wrong);
+      assert.equal(accept(wrong, right), false, right);
+      assert.equal(accept(query, right), true, right);
+      assert.deepEqual(selected(query, [wrong, right], [0.93, 0.87]), [right]);
+    }
+  }
+});
