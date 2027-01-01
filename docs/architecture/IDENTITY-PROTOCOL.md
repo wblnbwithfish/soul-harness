@@ -21,7 +21,7 @@
    |---|---|---|
    | **人格数据表**（持有或指向主观内容、审计、人格状态） | **必须 `NOT NULL`** | `sessions` / `events` / `tasks` / `thought_threads` / `memory_nodes` / `memory_fragments` / `memory_edges` / `dream_sessions` / `action_records` / `factual_records` / `archive_records` / `archive_decisions` / `archive_conflict_records` |
    | **全局系统表**（部署级，不属任何人格） | **不带** | `schema_migrations`；`personas` 以自身 `id` 为主键 |
-   | **派生索引 / 易失缓存**（可从权威表重建） | 可带可不带；**不带时任何查询必须限定到单一人格** | `memory_fts`（经 `node_id` 限定）、`activation_states`（本身带 `persona_id`） |
+   | **派生索引 / 易失缓存**（可从权威表重建） | 可带可不带；**不带时任何查询必须限定到单一人格** | `memory_fts`（经 `node_id` 限定）、`activation_states`、`memory_graph_revisions`（均带 `persona_id`，重建失效标记时须丢弃旧快照） |
 
 ## 2. 六类 ID 总表
 

@@ -5,6 +5,7 @@ export type AdapterSdkErrorCode =
   | 'invalid_stimulus'
   | 'invalid_nonce'
   | 'invalid_memory_request'
+  | 'semantic_unavailable'
   | 'invalid_egress'
   | 'egress_failed'
   | 'ephemeral_consumed'

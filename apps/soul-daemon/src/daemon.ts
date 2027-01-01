@@ -50,6 +50,7 @@ import {
   MEMORY_ENCODE_TASK_KIND,
   createEncodeTaskHandler,
   createMemoryEncodeSessionCleanup,
+  createAssociationReadService,
   createMemoryReadService,
   createMemorySubmitter,
   type MemoryEncodeSubmitter,
@@ -1294,6 +1295,7 @@ export class SoulDaemon {
         memoryRead: {
           registry: adapterRegistry,
           readService: memoryReadService,
+          association: createAssociationReadService({ store, reads: memoryReadService }),
           rateLimiter: memoryReadRateLimiter,
           isManagementBearer: (candidate) => token.verify(candidate),
         },

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>海港的午后 · Soul Harness 联想回放</title>
+    <style>
+      /* SH015_STYLE */
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="brand">
+          <svg viewBox="0 0 34 34" fill="none" aria-hidden="true">
+            <rect width="34" height="34" rx="10" fill="#006858" />
+            <path
+              d="M6 17q5-10 11 0t11 0M6 23q5-10 11 0t11 0"
+              stroke="#fff"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+            <circle cx="22" cy="10" r="3" fill="#f6c778" />
+          </svg>
+          Soul Harness <span>联想实验室</span>
+        </div>
+        <div class="right"><i></i>离线回放 · 合成数据</div>
+      </div>
+    </header>
+    <main>
+      <div class="row hero">
+        <div>
+          <div class="overline">SH-015 · 联想回放</div>
+          <h1>海港的午后</h1>
+          <p>切换线索对比扩散，点选节点查看联想路径。</p>
+        </div>
+        <div class="options" role="group" aria-label="输入线索与探索">
+          <button class="cue" data-bit="1" aria-pressed="true" title="语义向量接近港口">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M8 7h8M8 11h5M4 20l4-4h10a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7q0 2 1 2z"
+              /></svg
+            >语义
+          </button>
+          <button class="cue" data-bit="2" aria-pressed="true" title="情绪向量接近安心">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 21L4 13C-3 6 6-1 12 6c6-7 15 0 8 7z" /></svg
+            >情绪
+          </button>
+          <button class="cue" data-bit="4" aria-pressed="true" title="很久以前的直接经历匹配旧船票">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 21c10-9 10-18 0-18S2 12 12 21z" />
+              <circle cx="12" cy="10" r="2.5" /></svg
+            >情境
+          </button>
+          <button
+            class="cue"
+            data-bit="8"
+            aria-pressed="true"
+            title="固定随机种子，每帧最多多走一条候选路径"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M3 6h2c6 0 8 12 14 12h2l-3 3m3-3-3-3M3 18h2c6 0 8-12 14-12h2l-3 3m3-3-3-3"
+              /></svg
+            >随机探索
+          </button>
+        </div>
+      </div>
+      <section class="board" aria-label="联想回放">
+        <div class="graph">
+          <div class="summary"><strong id="phase"></strong><span id="count"></span></div>
+          <svg id="network" role="group" aria-label="记忆图，选择节点可查看激活曲线"></svg>
+          <div class="legend">
+            <span><i></i>已激活</span><span><i class="outline"></i>未激活</span>
+            <span><i class="history"></i>历史传播</span><span><i class="dash"></i>本帧传播</span
+            ><span><i class="special"></i>探索命中</span>
+          </div>
+        </div>
+        <aside aria-label="节点详情">
+          <div>
+            <div class="small">所选节点 · 激活强度</div>
+            <div class="row">
+              <h2 id="name"></h2>
+              <output id="value"></output>
+            </div>
+            <svg
+              id="curve"
+              role="img"
+              aria-label="激活强度随时间变化"
+              viewBox="0 0 260 80"
+              preserveAspectRatio="none"
+            >
+              <path d="M4 7H256M4 39H256M4 71H256" stroke="#d6e1df" stroke-dasharray="3 3" />
+              <path id="area" opacity=".10" />
+              <path id="line" fill="none" stroke-width="2.2" stroke-linejoin="round" />
+              <path id="marker" stroke-width="1.2" />
+              <circle id="position" r="4.2" stroke="white" stroke-width="1.5" />
+            </svg>
+            <div class="row axis"><span>0 s</span><span id="end"></span></div>
+          </div>
+          <div class="line"></div>
+          <div>
+            <h3>激活原因</h3>
+            <p id="explanation"></p>
+          </div>
+          <div>
+            <h3>传播路径</h3>
+            <div class="path" id="path"></div>
+          </div>
+          <div class="stats">
+            <div><small>本帧新传播</small><strong id="total"></strong></div>
+            <div><small>本帧检查的边</small><strong id="work"></strong></div>
+          </div>
+        </aside>
+        <div class="bar">
+          <div class="transport">
+            <button id="prev" aria-label="上一帧">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 3h2v14H3zM17 3v14L6 10z" />
+              </svg>
+            </button>
+            <button id="play">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path id="icon" /></svg
+              ><span id="action"></span>
+            </button>
+            <button id="next" aria-label="下一帧">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M15 3h2v14h-2zM3 3v14l11-7z" />
+              </svg>
+            </button>
+          </div>
+          <label id="timeline"><input type="range" aria-label="回放进度" min="0" step="1" /></label>
+          <output id="clock" aria-live="off"></output>
+          <select id="speed" aria-label="回放倍速">
+            <option value=".25">0.25×</option>
+            <option value=".5" selected>0.5×</option>
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+          </select>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span><b>回放条件</b>　起点注入一次线索，每 200 毫秒推进一跳，随机种子固定。</span
+      ><span>本页无需联网，不读取本机记忆。</span>
+    </footer>
+    <script id="data" type="application/json">
+      __SH015_DATA__
+    </script>
+    <script>
+      /* SH015_SCRIPT */
+    </script>
+  </body>
+</html>

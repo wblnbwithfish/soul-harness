@@ -34,7 +34,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 ---
 
 - **地位**：应用层。只做装配、生命周期与本地管理传输，业务逻辑在 `packages/`（[MODULES](../../docs/architecture/MODULES.md) §4）。
-- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0015）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
+- **状态**：已装配配置、结构化日志、数据目录、单实例锁、API Token、SQLite、Migration（0001–0017）、Schema 校验、Persona 归一、`recoverRuntime`、进程内 Ingress、Scheduler，以及本地 HTTP / WebSocket / Health。**SH-013 E5（编码提交器，提交器侧）已落地**：Scheduler Handler Map 注册 1 个 `stimulus.encode` 处理器（`handlerKinds=1`、`dispatchesTasks=true`、`taskDispatch=available_stimulus_encode`）；Ingress 接受后由 `attention`/`perception` 最小门禁写 `attention_outcome` 并排入 `stimulus.encode`；新增 `POST /v1/memory/propose`（capability `memory:propose`、单 persona 绑定、独立 per-capability 限流；contracts 固定错误面）；`ingressBufferTtlMs` 默认值对齐 60s（S7）。**SH-013 E6（activation 数值引擎＋只读主观召回 API）已落地**：新增 `POST /v1/memory/read`（capability `memory:read`、单 persona 绑定、独立 per-capability 限流、contracts 固定错误面、`Cache-Control: no-store`）；Daemon 使用同一注入式 `KeyProvider` 装配 `memory-graph` 与只读 read service；`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空活跃集；旧请求兼容），适配器显式选 `seedMode:'baseline'` 时才用内核确定性基线种子；做单次激活并一次性解密活跃片段；不写权威库、无新 migration；向量索引为 `memory-graph` 进程内易失能力，不参与该 HTTP 读路径。**这不表示认知循环、记忆功能或遗忘已完成**；仅"编码提交器（提交器侧）已落地"和"activation 数值引擎＋只读主观召回 API 已落地"。**E4（已合并；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）**新增：注入式 `KeyProvider`（装配默认使用 `factual-record` 的 `createEmptyKeyProvider()`，失败关闭；不读文件/env）、`POST /v1/factual/gate`（capability 鉴权、单 persona 绑定、独立 per-capability 限流、contracts 固定错误）、`GET/POST /v1/personas/:personaId/security-mode`（管理 Bearer）与 `PersonaView.securityMode`。生产密钥文件/包裹/轮换未交付（E7/Daemon）。
 - **上位文档**：[RUNTIME-LIFECYCLE](../../docs/architecture/RUNTIME-LIFECYCLE.md) §2/§3/§10、[PLAN](../../docs/PLAN.md) §6/§7、[MODULES](../../docs/architecture/MODULES.md) §1/§4、[TRUST-BOUNDARIES](../../docs/architecture/TRUST-BOUNDARIES.md) §5.1。
 
 ## 1. 职责与非职责
@@ -63,6 +63,8 @@ https://gitee.com/wblnn/soul_-harness_2.0
 「数据库已打开」「Scheduler 在跑」「HTTP 已监听」都不等于「可以派发任务」或「认知循环已运行」。
 
 ## 2. 启动与关闭
+
+**升级提示**　`MIGRATING` 会自动应用 [0017](../../packages/persistence/migrations/0017_memory_graph_revisions.sql)，为联想快照建立按人格的失效标记。即使没有调用联想入口也会升级。已升级的库须继续使用包含 0017 的程序。参见[升级与回退](../../docs/reviews/SH-015-ASSOCIATION.md#影响与回退)。
 
 ### 2.1 启动顺序
 
@@ -197,8 +199,8 @@ API Token 语义：
 - 只监听 IPv4 loopback；
 - Host 必须是精确的 `127.0.0.1:18700`；
 - Origin 只能是 `http://127.0.0.1:18701`（Studio 固定来源）或 `http://127.0.0.1:18700`，无 Origin 的 CLI 请求允许；
-- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
-- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）；
+- 管理路由必须带 `Authorization: Bearer <token>`（仅 `path=/v1/stimuli` 与精确的 `POST /v1/factual/gate`、`POST /v1/memory/propose`、`POST /v1/memory/read`、`POST /v1/memory/associate` 豁免，改由 adapter capability 鉴权；变形路径不豁免）；
+- 全局 Token Bucket 为 20 个令牌、每秒补充 2 个（含 Health）；闸门另有独立 per-capability 桶（`SOUL_FACTUAL_GATE_RATE_*`）；`POST /v1/memory/propose` 与 `POST /v1/memory/read` 分别有独立 per-capability 桶（`SOUL_MEMORY_PROPOSE_RATE_*` / `SOUL_MEMORY_READ_RATE_*`）。S1 的两个阶段各占用一次读取额度。
 - JSON body 上限 64 KiB；
 - 错误使用固定信封：
 
@@ -229,6 +231,7 @@ API Token 语义：
 | POST | `/v1/factual/gate` | Adapter capability (`factual:gate`) | 一次性读取 complete record；`Cache-Control: no-store`；契约固定错误信封 |
 | POST | `/v1/memory/propose` | Adapter capability (`memory:propose`) | E5 单次记忆编码提案；单 persona 绑定、独立限流；daemon-local 响应 `{status, sourceEventId, nodeIds, edgeIds, fragmentIds}` |
 | POST | `/v1/memory/read` | Adapter capability (`memory:read`) | E6 只读主观召回；单 persona 绑定、`seedMode` 默认 `explicit`（仅显式 `seedNodeIds`，无有效种子为空集）或 opt-in `baseline`（确定性基线）；独立限流；响应 `truncated`/`fragmentBudget` additive 字段；`Cache-Control: no-store`；capability 缺失/过期/错 scope → 403 `untrusted_source`，管理 Bearer → 401 `auth_failed`，`schema_invalid` 400、`rate_limited` 429、`internal_error` 500 |
+| POST | `/v1/memory/associate` | Adapter capability (`memory:read`) | S1 按需读取。`prepare` 选候选，`resolve` 按原顺序交回分数。两次都限单人格，复核凭证，与 E6 共用限流，响应 `no-store` |
 | POST | `/v1/memory/forget` | Bearer | 管理 Bearer 专用。请求体 `{personaId, reasonCode?}`。单事务删除内容、写墓碑、递增 epoch、清理激活状态、退役内容密钥并登记 aftercare。提交后依次尝试精确密钥销毁、已注册的派生失效、WAL TRUNCATE。返回 `Cache-Control: no-store`。错误为 400 `invalid_request` / 404 `not_found` / 503 `unavailable`（仅 checkpoint 失败）/ 500 `internal_error` |
 
 补充事实：
@@ -255,6 +258,8 @@ API Token 语义：
 | 429 | `rate_limited` |
 | 500 | `internal_error` |
 | 503 | `unavailable`（draining 或依赖不可用） |
+
+S1 不接收模型地址或查询文本。真实语义编码发生在受信任的本地适配器。回执对发起的那张凭证有效，令牌轮换时不能转给另一张。服务关闭时清理。权限、期限和合成回环验收见 [S1](../../docs/reviews/SH-015-SEMANTIC.md)与 [Daemon 测试](test/sh015-semantic.test.ts)。
 
 ## 6. WebSocket
 

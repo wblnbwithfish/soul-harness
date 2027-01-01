@@ -32,7 +32,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 
 - **地位**：线协议（HTTP / WS / IPC / JSON）的**唯一权威定义**。任何模块需要跨边界传数据，
   类型与 Schema 都取自本包，不得各自复制一份。
-- **状态**：**已实现（协议层）**。类型、枚举、32 份 JSON Schema 与纯格式校验已落地并有测试；
+- **状态**：**已实现（协议层）**。类型、枚举、34 份 JSON Schema 与纯格式校验已落地并有测试；
   测试路径 `packages/contracts/test/`，命令见本文末尾。
 - **契约版本**：`CONTRACTS_VERSION = 1.3.0`（1.3.0 加入 SH-013 E1 的 P3 记忆网络与 factual gate wire 契约；不表示运行时已实现）。
 
@@ -60,7 +60,7 @@ https://gitee.com/wblnn/soul_-harness_2.0
 | Memory wire | `memory.encode` proposal、只读 active set/request/response、`RenderedMemoryView`、emotion v1、node/fragment/edge 完整视图 |
 | Factual gate | `factual.gate` request/response；只含一次性明文与必要元数据，不含 Archive/密文/密钥/哈希 |
 | Capability | `memory:read` / `memory:propose` / `factual:gate` 的 scope 常量与纯成员校验 |
-| Schema | 32 份 draft-07 JSON Schema（既有 21 份 + SH-013 E1 11 份），按 `$id` 注册在 `SCHEMAS` 中 |
+| Schema | 34 份 draft-07 JSON Schema（既有 21 份 + SH-013 E1 11 份 + SH-015 S1 2 份），按 `$id` 注册在 `SCHEMAS` 中 |
 | 常量 | 两个协议版本、错误码到 HTTP 状态码的映射、错误文案目录、可重试错误码 |
 
 ## 2. 不负责什么（硬边界）
@@ -97,7 +97,7 @@ packages/contracts/
 │  ├─ memory/{enums,registry,types}.ts
 │  ├─ factual/types.ts
 │  ├─ capability/scopes.ts
-│  └─ schemas/               # 32 份 draft-07 Schema + SCHEMAS 注册表（含 v2/memory/factual wire）
+│  └─ schemas/               # 34 份 draft-07 Schema + SCHEMAS 注册表（含 v2/memory/factual wire）
 └─ test/                     # vitest + fixtures
 ```
 
@@ -199,11 +199,13 @@ TypeScript 用四型联合表达，JSON Schema 用四分支 `oneOf`（每支封�
 
 - `MemoryEncodeProposal` 的 `baseVersion` / `baseEpoch` 为**批级必填**，语义固定为参照 `personas.version` / `personas.epoch`；`baseVersion ≥ 0`、`baseEpoch ≥ 1`。
 - `soul.memory.read.response.v1` 顶层必填 `baseVersion`（`personas.version` 快照）；`soul.memory.active_set.v1` 自身携带 `personaId` + `baseEpoch`，不得无作用域单独使用。**SH-013 E6 窄批澄清**：`ActiveMemorySet.baseEpoch` 的语义与品牌类型为 `PersonaEpoch`（Persona 遗忘代际），线协议仍为 `integer ≥ 1`，与节点 `contentEpoch` 不可互换。
-- **SH-013 E6 additive 入口种子**：`MemoryReadRequest` 新增可选 `seedNodeIds?: MemoryNodeId[]`（最多 20 个、唯一、合法节点 ID；缺省/空数组合法，保持既有 `{ personaId, limit? }` 请求兼容）；Schema 不校验节点归属/lifecycle（归 E6 读服务，跨 persona/不存在 seed 不采纳且不泄漏）。**DP4 澄清**：新增可选 `seedMode?: 'explicit' | 'baseline'`（默认 `explicit`；旧请求不带该字段仍合法且行为＝仅显式种子；`baseline` 由适配器显式 opt-in 选择内核确定性基线，入口策略决定权仍在适配器/外部，符合 E0 §6.1）。`soul.memory.read.request.v1` 仍为 32 份 Schema 之一，无破坏性线协议变更。
+- **SH-013 E6 additive 入口种子**：`MemoryReadRequest` 新增可选 `seedNodeIds?: MemoryNodeId[]`（最多 20 个、唯一、合法节点 ID；缺省/空数组合法，保持既有 `{ personaId, limit? }` 请求兼容）；Schema 不校验节点归属/lifecycle（归 E6 读服务，跨 persona/不存在 seed 不采纳且不泄漏）。**DP4 澄清**：新增可选 `seedMode?: 'explicit' | 'baseline'`（默认 `explicit`；旧请求不带该字段仍合法且行为＝仅显式种子；`baseline` 由适配器显式 opt-in 选择内核确定性基线，入口策略决定权仍在适配器/外部，符合 E0 §6.1）。`soul.memory.read.request.v1` 仍为 34 份 Schema 之一，无破坏性线协议变更。
 - **SH-013 E6 additive 响应预算字段（TASKBOOK 增量）**：`soul.memory.read.response.v1` 新增可选顶层 `truncated?: boolean` 与 `fragmentBudget?: { maxFragments, maxBytes, returnedFragments, returnedBytes, truncated }`（`additionalProperties:false`）；旧响应 `{ baseVersion, activeSet }` 仍合法，属非破坏性 additive；具体预算计算与截断语义归 runtime read service。
 - `MemoryNode.contentEpoch ≥ 1`；`stateVersion ≥ 0`。`ContentEpoch`、`PersonaEpoch` 与 `StateVersion` 在类型上不可互换。
 - 提案 `nodes` 允许 `minItems: 0`；空批由 E5 校验 `edges=0` 后作 no-op done。提案节点 `text` 可选（B2）。
 - `tempId` 只保证形状；批内唯一、端点 ∈ 本批、空批规则与未注册 kind/relation 的拒绝均归 E5。`tempId` 可以形似正式 ID，但绝不可用来查库。
+
+**SH-015 S1** 新增 `soul.memory.association.request.v1` 和 `soul.memory.association.response.v1`。`prepare` 返回按选择读取的限量正文和回执，`resolve` 提交回执、原选择、有限分数与可选情绪，返回最多三个联想节点及对应片段。`SEMANTIC_WINDOW` 定义单段字节数、候选数量和强度门槛。请求不接受查询正文、模型地址或嵌入向量。回执、正文、分数和情绪输入仅供本次使用。见 [协议正反例](test/memory.test.ts)和 [S1 范围](../../docs/reviews/SH-015-SEMANTIC.md)。
 
 ### 7.3 错误与 `x-ephemeral`
 
@@ -251,7 +253,7 @@ pnpm --filter @soul-harness/contracts build
 | `test/type-assertions.test.ts` | `append` 响应联合与 memory/factual 边界的**编译期**负例（`@ts-expect-error`） |
 | `test/schemas.test.ts` | 注册表结构一致性、Schema 的 meta-schema 合法性、`$id` 与注册表一致、双层差异、错误文案钉死、响应无内容字段 |
 | `test/fixtures.test.ts` | 30 个正反 fixture 逐一过真实 ajv 校验器 |
-| `test/memory.test.ts` | E1 的 ID/注册表/枚举、11 份新 Schema 正反例、系统字段禁入、x-ephemeral 注册与存在性、新错误码不可重试、32 份注册表 |
+| `test/memory.test.ts` | E1 的 ID/注册表/枚举、11 份 E1 和 2 份 S1 Schema 正反例、系统字段禁入、x-ephemeral 注册与存在性、新错误码不可重试、34 份注册表 |
 
 **测试是真实调用 Schema 校验器**（ajv，`strict: true`），没有 mock 校验结果。
 

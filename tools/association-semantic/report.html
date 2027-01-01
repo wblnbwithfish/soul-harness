@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>方向与反义对照 · Soul Harness</title>
+    <style>
+      /* CSS */
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><span>P4　/　S2</span> SOUL HARNESS　·　离线报告</div>
+        <h1>谁把东西给了谁？</h1>
+        <p>
+          把两个人的位置对调，或者把「取消」改成「没有取消」，同一段记忆还合适吗？这里可以逐题比较两版结果，也能看移除正确经历后会发生什么。
+        </p>
+        <div id="highlights" aria-label="七组实测汇总"></div>
+        <p id="total" class="caption"></p>
+      </header>
+      <details id="mood">
+        <summary id="contrast"></summary>
+        <p>
+          同一组 12
+          段经历，两种方式都传入相同的情绪。先用整句话，再只用事件描述，比较哪一段被唤起。仅对这些事先写好的句子分段。此处不计入下方
+          188 题，也不使用真人评分。
+        </p>
+        <div id="contrasts"></div>
+        <div id="pairs"></div>
+      </details>
+      <nav aria-label="选择题库" id="sets"></nav>
+      <div class="dataset-bar">
+        <p id="summary"></p>
+        <p id="stage"></p>
+      </div>
+      <div id="overview" class="overview"></div>
+      <div class="toolbar">
+        <div id="filters" aria-label="按结果筛选" role="group"></div>
+        <label
+          >对比
+          <select id="subset">
+            <option value="all">全部结果</option>
+            <option value="changed">两版建议不同</option>
+            <option value="missing">移除目标后仍有建议</option>
+          </select>
+        </label>
+        <label
+          >题型
+          <select id="groups"></select
+        ></label>
+      </div>
+      <div class="workspace">
+        <section class="side">
+          <div id="count"></div>
+          <div id="rows" aria-label="选择查询" role="group"></div>
+        </section>
+        <article aria-labelledby="question" aria-live="polite" id="detail">
+          <div id="step"><span id="group"></span><span id="status"></span></div>
+          <h2 id="question"></h2>
+          <div class="comparison">
+            <div class="block">
+              <h3>S1　原版</h3>
+              <div id="previous"></div>
+            </div>
+            <div class="block primary">
+              <h3>S2　本版</h3>
+              <div id="response"></div>
+              <small id="reason"></small>
+            </div>
+          </div>
+          <div class="block">
+            <h3>预设目标</h3>
+            <div id="expected"></div>
+            <small id="shared"></small>
+          </div>
+          <div id="change"></div>
+          <section id="omission" class="block">
+            <h3>移除正确经历，再查一次</h3>
+            <p id="without-before"></p>
+            <p id="without-after"></p>
+            <small id="without-explain"></small>
+          </section>
+          <section class="ranking">
+            <h3>编码器最相近的三段记忆</h3>
+            <ol id="rank"></ol>
+            <small id="elapsed"></small>
+          </section>
+          <div id="move">
+            <button type="button" id="prev">上一题</button
+            ><button type="button" id="next">下一题</button>
+          </div>
+        </article>
+      </div>
+      <footer>
+        <h3>怎样读这份报告</h3>
+        <p>
+          七组共 188 条虚构提问，含 S1 的 68 题、人物与反义 30 题、扩展题和 S2 验证各 32
+          题，另有关系与态度 26
+          题。所有题目都由项目开发者编写，在修正口语句式与人物身份后复测，不能据此推算真实用户的记忆准确率。
+        </p>
+        <p>
+          S2 通过真实 SDK 和临时服务检索。另对有目标的 111 题，移除对应经历，重新授权并编码。S1
+          对照使用同批原始相似度按旧规则重算。移除后返回别的候选不一定表示语义相反。情绪对照单独计分。
+        </p>
+        <p>
+          按首位判断。首位命中、正确留空、漏召和误召分开计数。横条是原始余弦相似度，满刻度为
+          1，不代表事实成立的概率。高分候选若存在角色或状态冲突会被排除。改用其他片段时需有独立支持，原始分至少
+          0.65，落后不超过 0.12。多个可用候选仍然接近时先留空。
+        </p>
+        <p>仅使用给定的虚构记忆。页面完全离线，不读取个人记忆，不执行新推理，不发送请求。</p>
+      </footer>
+    </main>
+    <script type="application/json" id="dataset">
+      /* DATA */
+    </script>
+    <script>
+      /* SCRIPT */
+    </script>
+  </body>
+</html>

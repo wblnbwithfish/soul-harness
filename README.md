@@ -10,6 +10,8 @@ DSH / Minecraft / QQ / CLI 都是**可选适配器**；不安装它们，Daemon 
 
 ## 启动 Soul Studio
 
+**已有数据库请先看[升级与回退](docs/reviews/SH-015-ASSOCIATION.md#影响与回退)。** 本版 Daemon 启动时会自动应用 0017。仅支持到 0016 的程序无法再打开升级后的库。试用离线回放无需启动 Daemon。
+
 **Windows 便携包**　解压到当前用户的私有目录，双击 `start.bat`。浏览器会自动进入 Studio，无需复制 Token。保留启动窗口，按回车可以重新打开，输入 `q` 再按回车能停止两个服务。
 
 **源码运行**　使用 [锁定的 Node 版本](.nvmrc) 和 pnpm 11.7.0。在仓库根目录首次执行 `pnpm install --frozen-lockfile`，随后用 `pnpm start` 构建并启动。已构建的 Windows 工作区也能双击 `start.bat`。
@@ -41,6 +43,7 @@ SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire s
 | P1 | Monorepo 骨架、Daemon 生命周期、Persistence、最小 API | **Monorepo（SH-005）**、**Persistence（SH-006A–D）**、**Daemon 生命周期（SH-007A）**、**SH-008D 整批验收** 已完成。SH-008E 的 E1–E5、AUDIT-001、E6 已实施/合并，整批等待最终独立验收签署。SH-009 E1–E4、E5.P0、E5A 已通过独立复审，E5B 文档同步已提交，等待独立复审，整批未验收。Daemon 已装配 Persona / Runtime Recovery、Ingress、Scheduler 与本地 HTTP/WS/Health；Scheduler Handler Map 为空，P1 认知循环未运行 |
 | P2 | 内部 Event 状态通知（E1–E6b）；WS v2 服务端（E1–E7）；SH-010 Adapter SDK / 事件接入；SH-011 Studio | 通知：已实现并验收（PR #33–#39；2026-12-05 PASS）。WS v2 服务端：E1–E7 已实现并验收（2026-12-10 PASS）；**CA-OPEN-15 CLOSED（2026-12-14）**。SH-010：E1–E6（PR #58–#65）＋F-01（PR #68）；Owner 验收已签署（2026-12-11 PASS）；**CA-OPEN-16 CLOSED（2026-12-14）**。SH-011 Studio：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验）已实现并验收（PR #71–#76；各批独立审查 PASS；2026-12-14 PASS；保留项见 Studio 验收记录）。**SH-012 集成验收已签署（2026-12-18 PASS）**；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix |
 | P3 | 记忆网络（SH-013） | **SH-013：E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 已实现，[SH-014 集成验收](docs/reviews/SH-014-MEMORY-INTEGRATION.md) 已接入工程验证，可运行 `pnpm run test:sh014` 复跑。** |
+| P4 | 持续激活与联想 | [SH-015 工程验证](docs/reviews/SH-015-ASSOCIATION.md)覆盖三类线索、跨步扩散、自然静息与按人格失效。可离线回放合成图并做[跨会话盲评](docs/reviews/SH-015-H15.md)，另可用 [S1 真实语义](docs/reviews/SH-015-SEMANTIC.md)在本地重排授权片段。[S2 人物与反义](docs/reviews/SH-015-DIRECTION.md)检查短句中的人物方向、否定和事件结果。未启用常驻调度。 |
 
 目录和文档存在**不代表**功能完成。任何"已实现"必须以测试与验收记录为凭。
 目前按当时记录交付的是 `packages/contracts`（SH-004）、`packages/persistence` 的 SH-006A–D、
@@ -74,7 +77,7 @@ SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire s
 │  └─ soul-cli/               # 最小 adapter send（SH-010 E4）；无 DB/管理 Bearer
 ├─ packages/
 │  ├─ contracts/              # 协议契约包（SH-004，零运行时依赖）
-│  ├─ persistence/            # SQLite 持久化，迁移 0001–0016，含密钥账本、遗忘恢复与巩固进度
+│  ├─ persistence/            # SQLite 持久化，迁移 0001–0017，含密钥账本、遗忘恢复、巩固进度与联想失效标记
 │  ├─ adapter-sdk/            # 刺激接入、单人格记忆客户端、出境脱敏、测试替身
 │  ├─ attention/              # E5 注意门禁
 │  ├─ perception/             # E5 感知门禁
@@ -140,7 +143,15 @@ pnpm run build                   # turbo build
 pnpm run check:consumer          # 按包名导入 ESM + d.ts 的实际验证
 ```
 
-`pnpm run check` 按顺序串联以上全部步骤，与 CI 完全一致；CI 配置见
+运行 `pnpm run test:sh015` 验证连续联想和按需语义读取。测试使用临时 Daemon，需要本机 18700 空闲。普通启动、常规测试和 CI 不需要模型。复测中文换说法或使用本地试问工具时，请按[语义联想说明](docs/reviews/SH-015-SEMANTIC.md)单独配置可信的编码器。已经生成的 [S2 对照报告](docs/reviews/SH-015-DIRECTION.md)可直接离线查看。
+
+运行 `pnpm run replay:sh015 ./harbor.html` 后用浏览器打开新生成的文件。它使用独立临时数据库中的合成数据，无需启动 Daemon、登录 Studio 或提供令牌。文件已存在时请用另一个文件名。
+
+运行 `pnpm run review:sh015 ./review.html` 生成[跨会话联想盲评](docs/reviews/SH-015-H15.md)。直接打开文件即可独立评阅 12 道合成题。答完并揭晓后可自愿导出评分，使用 `pnpm run tally:sh015 ./first.json ./second.json` 在本地汇总。真人质量结论仍待独立验证。
+
+用 `pnpm run review:sh015 --emotion ./emotion.html` 生成另一套 12 题，专门对照仅用情绪与同时考虑事件的联想。两套评分分开汇总。运行时需由调用方明确提供属于同一事件的语义和情绪，见[同一事件的情绪](docs/reviews/SH-015-ASSOCIATION.md#同一事件的情绪)。
+
+`pnpm run check` 串联格式、静态检查、测试、构建和跨包检查。GitHub CI 另跑 Studio 端到端测试及 SH-015 离线浏览器验证。配置见
 [.github/workflows/ci.yml](.github/workflows/ci.yml)（GitHub Actions 形态）与
 [.workflow/pipeline-ci.yml](.workflow/pipeline-ci.yml)（Gitee Go 流水线，为 PR 合并门禁上报状态；
 全量测试以 `--maxWorkers=1 --testTimeout=20000` 串行执行，与本仓验证口径一致）。

@@ -1,0 +1,11 @@
+{
+  "name": "sh015-optional-encoder",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "dependencies": {
+    "@huggingface/tokenizers": "0.3.0",
+    "onnxruntime-web": "1.24.3"
+  },
+  "description": "Offline verification only. Install in an isolated directory outside the workspace."
+}

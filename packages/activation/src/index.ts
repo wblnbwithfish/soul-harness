@@ -8,7 +8,7 @@
  * What this package is NOT:
  *   - no persistence/sqlite/file/network IO, no writes to authoritative memory tables
  *   - no fragment/payload content access, no vector embedding, no HTTP/daemon/logging
- *   - no cognition strategy, entry policy, rendering, forgetting or dreams
+ *   - no cognition policy, rendering, forgetting or dreams
  */
 
 export {
@@ -39,3 +39,18 @@ export {
   stepActivation,
   type CreateActivationEngineOptions,
 } from './engine.js';
+
+export {
+  ASSOCIATION_LIMITS,
+  type AssociationNode,
+  type AssociationTick,
+  type SemanticCue,
+  type SemanticScores,
+} from './cues.js';
+export {
+  createAssociationSession,
+  type AssociationFrame,
+  type AssociationGraph,
+  type AssociationOptions,
+  type AssociationSession,
+} from './association.js';

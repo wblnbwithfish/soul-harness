@@ -51,7 +51,7 @@
 | `attention` | 前注意过滤、优先级、唤醒分级、注意结果（ignored/queued/aware） | 不理解内容；不生成回应 | 未实现 |
 | `perception` | 感知规范化、选择性编码判定、短暂缓冲（TTL） | 不长期保存原文；不建立关联 | 未实现 |
 | `memory-graph` | 节点/边/片段、聚类、FTS 与向量索引抽象、来源分组 | 不决定是否编码；不做遗忘决策 | 未实现 |
-| `activation` | 稀疏子图激活迭代、抑制、Hub 抑制、随机探索、传播预算 | 不生成回答；不写权威库 | 未实现 |
+| `activation` | 稀疏子图激活迭代、回返抑制、Hub 抑制、随机探索、传播预算 | 不生成回答，不写权威库 | E6 单步激活、[SH-015 独立连续会话](../reviews/SH-015-ASSOCIATION.md)已接入工程验证 |
 | `cognition` | **外部认知适配器职责（非 Daemon 内核实现）**：ThoughtProcess、inner/external 通道、意识渲染（ActivatedMemorySet → 有限视角）；内核保留 `activation` 数值引擎 | 不做外部动作；不直连 Archive | 未实现（外部适配器；P3/P5 设计） |
 | `memory-dynamics` | 巩固、重构、来源演化、衰退、真实遗忘事务 | 不授权动作；不读 Archive | 未实现 |
 | `sleep-dream` | 睡眠功能周期调度、Dream Sandbox、场景生成与体验者隔离、醒后切换 | 无真实工具/网络/文件权限；**不得仅靠 Worker Thread 隔离** | 未实现 |
@@ -75,14 +75,14 @@
 | `perception` | contracts | 规范化、编码判定、TTL 缓冲 |
 | `memory-graph` | contracts, persistence | 节点/边 CRUD、查询、索引维护；主观记忆 AEAD、KeyProvider（含按 persona 域失效与内存注入）、一次性明文（EphemeralText） |
 | `factual-record` | contracts, persistence, memory-graph | 模式②完整事实写入/读取闸门（模式①拒绝）；复用 memory-graph 的 AEAD/KeyProvider/EphemeralText，采用独立 factual AAD 规范串 |
-| `activation` | contracts, memory-graph | `step(dt)` → 活跃集 |
+| `activation` | contracts, memory-graph | `stepActivation` 返回单次活跃集，`createAssociationSession().step` 在同一快照上推进一帧 |
 | `cognition` | contracts；activation / memory-graph / models / factual-record（均经 HTTP/WS 契约，不直接 import） | 外部认知适配器接口；模式②经 `factual-record` 闸门读取完整事实 |
 | `memory-dynamics` | contracts, persistence, memory-graph | 巩固/重构/遗忘事务 |
 | `sleep-dream` | contracts, persistence, memory-graph；models（经 HTTP/WS 契约） | 睡眠周期、梦境会话 |
 | `models` | contracts | `propose(kind, input)` → 校验前的原始提案 |
 | `action-gateway` | contracts | `request` / `receipt` / `revoke`（独立进程） |
 | `archive-writer` | contracts, persistence | `append` / `status` / `compare`（**无 `read`**；`status` 只回三字段、`compare` 只回判定） |
-| `adapter-sdk` | contracts | 适配器接口定义与校验工具 |
+| `adapter-sdk` | contracts | 适配器接口定义与校验工具，含 S1 按需语义评分回调。具体模型在受信任的外部本地适配器中运行 |
 
 **注**：`runtime` 允许依赖很多模块，但**它不被任何模块依赖**（除 apps）。这保证编排逻辑只有一处。
 
@@ -122,6 +122,12 @@
 - **P2 集成验收已签署（2026-12-18，PASS）**；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix；P3 仍 DRAFT/未启动；SH-011 Studio 已实现并验收（2026-12-14 PASS；真实 v2 客户端已实现）；**CA-OPEN-15 / CA-OPEN-16 CLOSED（2026-12-14，Owner 委托）**。
 
 外部 Stimulus 入站是 loopback `POST /v1/stimuli`：**per-adapter capability** 鉴权，Registry 是 `adapterId` / `source` / `personaId` scope 的唯一授权源；管理与 Adapter capability 完全隔离，不匿名开放。没有 Token bootstrap、URL query Token 或 Cookie Token。未来可换 Windows 命名管道 / Unix socket，但**语义不变**。
+
+### SH-015 S1 语义联想
+
+[按需语义读取](../reviews/SH-015-SEMANTIC.md)沿用单人格 `memory:read`。适配器两次调用回环 `POST /v1/memory/associate`，在本地为第一步取得的有限片段打分。Daemon 每次检验授权，第二步按同一窗口重新取数，核对顺序、状态和分数。`activation` 只处理数值，`runtime` 负责只读编排和失效。新路径不读取 Archive 或完整事实，不修改 E6 种子策略，不持有模型文件或模型凭证。
+
+示例编码器和合成验收工具位于 `tools/association-semantic`。编码器不依赖内核包。只有测试夹具负责启动隔离的 Daemon、提供临时密钥和构造合成记忆。普通工作区安装与启动不装载推理依赖。长期推理调度、模型网关与自动出境不在本次范围。
 
 ## 6. 模块 README 要求
 

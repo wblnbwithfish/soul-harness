@@ -113,7 +113,7 @@ describe('R1-B2 — migration 0015 factual key exclusivity', () => {
     const store = openStore({ file: dbPathIn(dir) });
     try {
       const result = migrate(store);
-      expect(result.currentVersion).toBe(16);
+      expect(result.currentVersion).toBe(17);
       expect(indexExists(store)).toBe(true);
       // verifySchema must know the new index (expected schema registry).
       expect(() => verifySchema(store)).not.toThrow();
@@ -153,7 +153,7 @@ describe('R1-B2 — migration 0015 factual key exclusivity', () => {
     rawInsert(fx, RECORD_B, PERSONA_B, FACTUAL_KEY, SHA_B, null);
 
     const result = migrate(fx.store);
-    expect(result.applied).toEqual([15, 16]);
+    expect(result.applied).toEqual([15, 16, 17]);
     expect(indexExists(fx.store)).toBe(true);
   });
 
@@ -163,7 +163,7 @@ describe('R1-B2 — migration 0015 factual key exclusivity', () => {
     rawInsert(fx, RECORD_B, PERSONA_A, FACTUAL_KEY_B, SHA_B, null);
 
     const result = migrate(fx.store);
-    expect(result.applied).toEqual([15, 16]);
+    expect(result.applied).toEqual([15, 16, 17]);
     expect(indexExists(fx.store)).toBe(true);
 
     // Post-migration, the repository pre-check and the index both reject a

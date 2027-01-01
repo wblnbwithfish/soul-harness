@@ -31,6 +31,7 @@ import {
   type MemoryEncodeProposal,
   type MemoryNodeId,
   type MemoryReadFragmentBudget,
+  type AssociationReadRequest,
   type MemoryReadRequest,
   type MemoryReadResponse,
   type MemoryReadSeedMode,
@@ -545,6 +546,25 @@ export const consumerBadReadSeed: MemoryReadRequest = {
   personaId: CONSUMER_PERSONA,
   // @ts-expect-error a PersonaId is not a MemoryNodeId seed
   seedNodeIds: [CONSUMER_PERSONA],
+};
+// The published association port only accepts opaque IDs and calibrated strengths.
+export const semanticWindow: AssociationReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  phase: 'prepare',
+  selection: { seedMode: 'explicit', seedNodeIds: [consumerSeedNode] },
+};
+export const noSemanticText: AssociationReadRequest = {
+  ...semanticWindow,
+  // @ts-expect-error a raw query must stay in local adapter code
+  text: 'outside the transport',
+};
+export const noSemanticVectors: AssociationReadRequest = {
+  personaId: CONSUMER_PERSONA,
+  phase: 'resolve',
+  selection: { seedMode: 'baseline' },
+  receipt: 'a'.repeat(32),
+  // @ts-expect-error one number per passage, never a raw embedding
+  scores: [new Float32Array([1])],
 };
 export const consumerActiveSet: ActiveMemorySet = {
   personaId: CONSUMER_PERSONA,

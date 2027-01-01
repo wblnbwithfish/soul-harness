@@ -49,5 +49,16 @@ jobs:
       - name: Studio E2E (real daemon)
         run: pnpm --filter @soul-harness/soul-studio run test:e2e
 
+      - name: SH-015 offline association replay (temporary SQLite + Chromium)
+        run: node tools/association-replay/check-browser.mjs
+
+      - name: SH-015 H15 offline review (reopened SQLite + blind ratings + Chromium)
+        run: |
+          pnpm exec vitest run --root tools/association-review
+          node tools/association-review/check-browser.mjs
+
+      - name: SH-015 S1 scoring and report integrity (offline, no model)
+        run: pnpm exec vitest run --root tools/association-semantic
+
       - name: Cross-package consumer check
         run: pnpm run check:consumer

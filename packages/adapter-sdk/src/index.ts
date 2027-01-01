@@ -11,9 +11,11 @@
 export {
   createAdapterMemoryClient,
   type AdapterMemoryClient,
+  type SemanticMemoryClient,
   type AdapterMemoryOptions,
   type EphemeralRead,
 } from './memory-client.js';
+export type { LocalSemanticScorer, SemanticQuery } from './association.js';
 export type { AdapterMemoryProposal, AdapterProposalReceipt } from './memory-wire.js';
 export type {
   RedactionCounts,

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,7 @@ import {
 } from '@soul-harness/memory-graph';
 import {
   createRepositories,
+  forgetPersonaRecordsInTx,
   migrate,
   openStore,
   withRead,
@@ -30,6 +32,8 @@ import {
 
 import {
   beginObservedConsolidation,
+  openMemoryAssociation,
+  createAssociationReadService,
   createMemoryReadService,
   isMemoryReadError,
   type MemoryReadService,
@@ -772,5 +776,486 @@ describe('SH-013 E7C observation via the real E6 reader', () => {
     time.value = window.endMs;
     expect(window.finish(true).status).toBe('closed');
     expect(metrics()).toEqual([0.4, 0.4, 0.4]);
+  });
+});
+
+describe('SH-015 trusted association on real subjective memory', () => {
+  function open(personaId = PERSONA) {
+    const session = openMemoryAssociation({ store: fx.store, personaId });
+    if (session.status !== 'ready') throw new Error('expected running session');
+    return session;
+  }
+  function cue(session: ReturnType<typeof open>, nodeId = NODE_1) {
+    const { personaId, baseEpoch } = session;
+    const node = fx.service.listNodes({ personaId }).find((n) => n.nodeId === nodeId)!;
+    return {
+      personaId,
+      baseEpoch,
+      query: new Float32Array([0, 1]),
+      candidates: [{ nodeId, contentEpoch: node.contentEpoch, vector: new Float32Array([0, 1]) }],
+    };
+  }
+  function changes() {
+    return withRead(fx.store, (tx) => tx.prepare('SELECT total_changes() AS changes').get());
+  }
+
+  it('matches emotion, context and meaning without decryption, writes or E6 state leakage', () => {
+    const [one, two] = fx.service.listNodes({ personaId: PERSONA });
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: one!.stateVersion,
+      changes: {
+        emotionJson: {
+          schema: 'soul.memory.emotion.v1',
+          vector: [0.2, -0.3, 1],
+          labels: ['mixed'],
+        },
+      },
+    });
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_2,
+      expectedStateVersion: two!.stateVersion,
+      changes: { sourceImpression: 'heard', subjectiveTime: 'recently' },
+    });
+    const before = changes();
+    const a = open(),
+      b = open(),
+      other = open(OTHER_PERSONA);
+    // No KeyProvider or content handle is available to the session.
+    fx.keyProvider.destroyAll?.();
+    const frame = a.step({
+      now: 0,
+      semantic: cue(a, NODE_3),
+      emotion: [0.2, -0.3, 1],
+      context: { sourceImpression: 'heard', subjectiveTime: 'recently' },
+    });
+    expect(frame.foci).toStrictEqual({ semantic: [NODE_3], emotion: [NODE_1], context: [NODE_2] });
+    expect(b.step({ now: 0 }).idle).toBe(true);
+    expect(other.step({ now: 0, emotion: [0.2, -0.3, 1] }).idle).toBe(true);
+    expect(() => other.step({ now: 100, semantic: cue(a) })).toThrow();
+    expect(
+      fx.readService.read({ body: { personaId: PERSONA }, boundPersonaId: PERSONA }).activeSet
+        .nodes,
+    ).toEqual([]);
+    expect(JSON.stringify(frame)).not.toMatch(
+      /CANARY|subjective:|emotionJson|vector|recently|sourceImpression|payload/i,
+    );
+    expect(changes()).toEqual(before);
+    a.dispose();
+    b.dispose();
+    other.dispose();
+  });
+
+  it('binds an event to mood without reading fragments and fences both channels together', () => {
+    const current = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_3)!;
+    const emotion = [0.74, -0.42, 0.2] as const;
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_3,
+      expectedStateVersion: current.stateVersion,
+      changes: {
+        emotionJson: { schema: 'soul.memory.emotion.v1', vector: emotion, labels: ['mixed'] },
+      },
+    });
+    const s = open();
+    const other = open(OTHER_PERSONA);
+    try {
+      const semantic = cue(s);
+      semantic.candidates[0]!.vector.set([0.6, 0.8]);
+      const tick = { now: 0, semantic, emotion, bindEmotionToEvent: true };
+      const before = changes();
+      fx.keyProvider.destroyAll?.();
+      expect(() => other.step(tick)).toThrow();
+      expect(() =>
+        s.step({
+          ...tick,
+          semantic: {
+            ...semantic,
+            baseEpoch: other.baseEpoch,
+            candidates: cue(other, NODE_B).candidates,
+          },
+        }),
+      ).toThrow();
+      const start = s.step(tick);
+      expect(start.nodes.map((n) => n.nodeId)).toEqual([NODE_1, NODE_3]);
+      expect(start.foci).toEqual({ semantic: [NODE_1], emotion: [NODE_3], context: [] });
+      const follow = s.step({ now: 200 });
+      expect(follow.nodes.some((n) => n.nodeId === NODE_2)).toBe(true);
+      expect(JSON.stringify([start, follow])).not.toMatch(
+        /CANARY|subjective:|emotionJson|vector|query|payload/i,
+      );
+      expect(changes()).toEqual(before);
+      withWrite(fx.store, (tx) =>
+        forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+      );
+      expect(() => s.step({ now: 400 })).toThrowError(
+        expect.objectContaining({ code: 'version_conflict' }),
+      );
+      expect(s.closed).toBe(true);
+      const fresh = open();
+      try {
+        expect(() => fresh.step(tick)).toThrow();
+        expect(fresh.step({ now: 0, emotion }).idle).toBe(true);
+      } finally {
+        fresh.dispose();
+      }
+    } finally {
+      s.dispose();
+      other.dispose();
+    }
+  });
+
+  it('keeps a wave through unrelated commits and rejects a local content replacement', () => {
+    const a = open();
+    a.step({ now: 0, semantic: cue(a) });
+    const repos = createRepositories(fx.store);
+    repos.personas.updateState({
+      id: OTHER_PERSONA,
+      state: 'STOPPED',
+      updatedAt: 1_800_000_000_001,
+    });
+    expect(openMemoryAssociation({ store: fx.store, personaId: OTHER_PERSONA })).toEqual({
+      status: 'not_running',
+    });
+    expect(a.step({ now: 100 }).edges.map((e) => e.edgeId)).toEqual([EDGE_1]);
+    const row = repos.memoryNodes.getById(PERSONA, NODE_1)!;
+    const keyPointer = 'subjective:replacement-001';
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    expect(
+      fx.service.replaceNodeContent({
+        personaId: PERSONA,
+        id: NODE_1,
+        expectedStateVersion: row.stateVersion,
+        expectedContentEpoch: row.contentEpoch,
+        payload: { text: 'replacement canary', keyPointer },
+      }),
+    ).not.toBeNull();
+    expect(() => a.step({ now: 200 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    expect(a.closed).toBe(true);
+    expect(open().step({ now: 210 }).idle).toBe(true);
+  });
+
+  it.each(['connection', 'process'])(
+    'fences a forget from another %s during the step, including its final output',
+    (writer) => {
+      const file = join(fx.dir, 'soul.db');
+      const second = writer === 'connection' ? openStore({ file }) : undefined;
+      function commitForget() {
+        if (second)
+          return withWrite(second, (tx) =>
+            forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_001_000 }),
+          )?.epoch;
+        // The child uses the same built persistence package as the runtime.
+        // Pass only the private test DB path and fixture persona as argv.
+        const code = `
+        import {openStore,withWrite,forgetPersonaRecordsInTx} from '@soul-harness/persistence';
+        const store=openStore({file:process.argv[1]});
+        try {
+          const result=withWrite(store, tx=>forgetPersonaRecordsInTx(tx,{personaId:process.argv[2],now:1800000001000}));
+          process.stdout.write(String(result?.epoch));
+        } finally {store.close();}
+      `;
+        return Number(
+          execFileSync(process.execPath, ['--input-type=module', '--eval', code, file, PERSONA], {
+            encoding: 'utf8',
+            cwd: join(import.meta.dirname, '..'),
+            timeout: 10000,
+            windowsHide: true,
+          }),
+        );
+      }
+      try {
+        const a = open(),
+          b = open(OTHER_PERSONA);
+        const oldCue = cue(a);
+        a.step({ now: 0, semantic: oldCue });
+        b.step({ now: 0, semantic: cue(b, NODE_B) });
+        let commits = 0;
+        expect(() =>
+          a.step({
+            get now() {
+              // The first fence has already run. A separate writer commits while
+              // the numeric session samples its input, before returning its frame.
+              expect(commitForget()).toBe(2);
+              commits++;
+              return 100;
+            },
+          }),
+        ).toThrowError(expect.objectContaining({ code: 'version_conflict' }));
+        expect(commits).toBe(1);
+        expect(a.closed).toBe(true);
+        expect(() => a.step({ now: 200 })).toThrowError(
+          expect.objectContaining({ code: 'closed' }),
+        );
+        expect(b.step({ now: 100 }).nodes[0]?.nodeId).toBe(NODE_B);
+        const fresh = open();
+        expect(fresh.baseEpoch).toBe(2);
+        expect(() => fresh.step({ now: 200, semantic: oldCue })).toThrow();
+        expect(fresh.step({ now: 200 }).idle).toBe(true);
+        const after = fx.readService.read({
+          body: { personaId: PERSONA, seedNodeIds: [NODE_1] },
+          boundPersonaId: PERSONA,
+        });
+        expect(after.activeSet.nodes).toEqual([]);
+        expect(after.activeSet.fragments).toEqual([]);
+        expect(JSON.stringify([fx.logs, after])).not.toContain(CANARY_1);
+        fresh.dispose();
+        b.dispose();
+      } finally {
+        second?.close();
+      }
+    },
+    20000,
+  );
+
+  it('refuses uncommitted snapshots, closes on graph edits and on persona stop', () => {
+    const a = open();
+    expect(() => withWrite(fx.store, () => open())).toThrow();
+    expect(() => withRead(fx.store, () => a.step({ now: 0 }))).toThrow();
+    expect(a.closed).toBe(true);
+    const b = open();
+    b.step({ now: 0, semantic: cue(b) });
+    fx.service.deleteEdge(PERSONA, EDGE_1);
+    expect(() => b.step({ now: 100 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    const c = open();
+    createRepositories(fx.store).personas.updateState({
+      id: PERSONA,
+      state: 'STOPPED',
+      updatedAt: 1_800_000_000_001,
+    });
+    expect(() => c.step({ now: 200 })).toThrowError(
+      expect.objectContaining({ code: 'version_conflict' }),
+    );
+    expect(c.closed).toBe(true);
+  });
+});
+
+describe('SH-015 two-phase semantic reads', () => {
+  let clock = 0;
+  const base = { personaId: PERSONA, selection: { seedMode: 'baseline' } };
+  const prepare = { ...base, phase: 'prepare' };
+  function bridge(reads = fx.readService) {
+    clock = 0;
+    const service = createAssociationReadService({ store: fx.store, reads, now: () => clock });
+    function request(body: unknown, capabilityId = 'reader', boundPersonaId = PERSONA) {
+      return service.read({ body, capabilityId, boundPersonaId });
+    }
+    function start(cap = 'reader') {
+      const view = request(prepare, cap);
+      if (view.phase !== 'prepared') throw Error('missing candidates');
+      return {
+        view,
+        body: {
+          ...base,
+          phase: 'resolve',
+          receipt: view.receipt,
+          scores: view.candidates.map((c) => Number(c.nodeId === NODE_1)),
+        },
+      };
+    }
+    return { request, start, service };
+  }
+  function append(ordinal: number, text: string) {
+    const id = ('frg_' + BODY + 'X' + String(ordinal).padStart(3, '0')) as MemoryFragmentId;
+    const keyPointer = 'subjective:segment-' + String(ordinal).padStart(8, '0');
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    fx.service.createFragment({
+      id,
+      personaId: PERSONA,
+      nodeId: NODE_1,
+      ordinal,
+      content: { text, keyPointer },
+    });
+    return id;
+  }
+
+  it('returns the exact winning fragment and refuses to realign scores after an insertion', () => {
+    const b = bridge();
+    const old = b.start();
+    const winning = append(1, 'second winning passage');
+    expect(errorCode(() => b.request(old.body))).toBe('untrusted_source');
+    append(2, '雨'.repeat(342));
+    const current = b.start();
+    expect(current.view.truncated).toBe(true);
+    expect(current.view.candidates).toHaveLength(4);
+    const scores = current.view.candidates.map((r) =>
+      r.fragmentId === winning ? 0.91 : r.nodeId === NODE_1 ? 0.74 : 0,
+    );
+    const fresh = b.request({ ...current.body, scores });
+    if (fresh.phase !== 'resolved') throw Error();
+    expect(fresh.truncated).toBe(true);
+    expect(fresh.hits[0]).toMatchObject({
+      nodeId: NODE_1,
+      fragmentId: winning,
+      text: 'second winning passage',
+      semantic: true,
+    });
+    expect(fresh.hits.filter((h) => h.nodeId === NODE_1)).toHaveLength(1);
+    expect(JSON.stringify(fx.logs)).not.toContain('winning passage');
+  });
+
+  it.each([
+    ['bytes', 1024, 18],
+    ['rows', 10, 34],
+  ] as const)('bounds candidate %s and gives each node a first slot', (_reason, size, count) => {
+    for (let i = 1; i <= count; i++) append(i, 'x'.repeat(size));
+    const { view } = bridge().start();
+    expect(view.truncated).toBe(true);
+    expect(new Set(view.candidates.slice(0, 3).map((r) => r.nodeId))).toEqual(
+      new Set([NODE_1, NODE_2, NODE_3]),
+    );
+    expect(view.candidates).toHaveLength(size === 1024 ? 18 : 32);
+    expect(
+      view.candidates.reduce((sum, row) => sum + Buffer.byteLength(row.text), 0),
+    ).toBeLessThanOrEqual(16384);
+  });
+
+  it('invalidates a prepared view when the node content epoch changes', () => {
+    const b = bridge();
+    const stale = b.start();
+    const row = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_1)!;
+    const keyPointer = 'subjective:s1-replacement';
+    fx.keyProvider.injectKey({
+      personaId: PERSONA,
+      domain: 'subjective',
+      keyPointer,
+      key: randomBytes(32),
+    });
+    fx.service.replaceNodeContent({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: row.stateVersion,
+      expectedContentEpoch: row.contentEpoch,
+      payload: { text: 'new version', keyPointer },
+    });
+    expect(errorCode(() => b.request(stale.body))).toBe('untrusted_source');
+  });
+
+  it('keeps the bridge read-only and joins strongest semantic roots to two real edges', () => {
+    const b = bridge();
+    const changes = () =>
+      withRead(fx.store, (tx) => tx.prepare('SELECT total_changes() AS n').get());
+    const before = changes();
+    const { view, body } = b.start();
+    expect(new Set(view.candidates.map((c) => c.nodeId))).toEqual(
+      new Set([NODE_1, NODE_2, NODE_3]),
+    );
+    expect(view.candidates.every((c) => c.text.includes('CANARY'))).toBe(true);
+    expect(() => b.request(body, 'different')).toThrowError(
+      expect.objectContaining({ code: 'untrusted_source' }),
+    );
+    const result = b.request(body);
+    if (result.phase !== 'resolved') throw Error();
+    expect(result.hits.map((h) => h.nodeId)).toEqual([NODE_1, NODE_2, NODE_3]);
+    expect(result.hits.map((h) => h.semantic)).toEqual([true, false, false]);
+    expect(changes()).toEqual(before);
+    expect(JSON.stringify([fx.logs, b.service])).not.toMatch(/CANARY|subjective:|scores/);
+    expect(JSON.stringify(fx.logs)).not.toContain(view.receipt);
+    expect(errorCode(() => b.request(body))).toBe('untrusted_source');
+    b.service.dispose();
+    expect(errorCode(() => b.request(prepare))).toBe('untrusted_source');
+  });
+
+  it('fences forgotten, replaced, unreadable and changed graphs and new plaintext during scoring', () => {
+    const b = bridge();
+    const v = b.start();
+    const current = fx.service.listNodes({ personaId: PERSONA }).find((n) => n.nodeId === NODE_1)!;
+    fx.service.updateNode({
+      personaId: PERSONA,
+      id: NODE_1,
+      expectedStateVersion: current.stateVersion,
+      changes: { salience: 0.57 },
+    });
+    expect(errorCode(() => b.request(v.body))).toBe('untrusted_source');
+    const lost = b.start();
+    fx.keyProvider.invalidate({ personaId: PERSONA, domain: 'subjective', keyPointer: KEY_1 });
+    expect(errorCode(() => b.request(lost.body))).toBe('untrusted_source');
+    const fresh = b.start();
+    withWrite(fx.store, (tx) =>
+      forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+    );
+    expect(errorCode(() => b.request(fresh.body))).toBe('untrusted_source');
+    const after = b.start();
+    expect(after.view.candidates).toEqual([]);
+    expect(b.request(after.body)).toMatchObject({
+      phase: 'resolved',
+      hits: [],
+      baseEpoch: fresh.view.baseEpoch + 1,
+    });
+  });
+
+  it('drops a result when a concurrent forget lands during final fragment delivery', () => {
+    let count = 0;
+    const b = bridge({
+      dispose() {},
+      read(input) {
+        const result = fx.readService.read(input);
+        if (++count === 3)
+          withWrite(fx.store, (tx) =>
+            forgetPersonaRecordsInTx(tx, { personaId: PERSONA, now: 1_800_000_002_000 }),
+          );
+        return result;
+      },
+    });
+    const v = b.start();
+    expect(errorCode(() => b.request(v.body))).toBe('untrusted_source');
+    expect(count).toBe(3);
+    expect(JSON.stringify(fx.logs)).not.toContain('CANARY');
+  });
+
+  it('rejects forged selectors, extra fields, mismatched score counts, stale handles and mixed owners', () => {
+    const b = bridge();
+    const first = b.start(),
+      second = b.start();
+    expect(errorCode(() => b.request(first.body))).toBe('untrusted_source');
+    expect(errorCode(() => b.request(second.body, 'reader', OTHER_PERSONA))).toBe(
+      'untrusted_source',
+    );
+    expect(errorCode(() => b.request({ ...second.body, query: CANARY_1 }))).toBe('schema_invalid');
+    expect(errorCode(() => b.request({ ...second.body, scores: [] }))).toBe('schema_invalid');
+    expect(errorCode(() => b.request(second.body))).toBe('untrusted_source');
+    const v = b.start();
+    expect(
+      errorCode(() =>
+        b.request({ ...v.body, selection: { seedMode: 'explicit', seedNodeIds: [NODE_1] } }),
+      ),
+    ).toBe('untrusted_source');
+    const last = b.start();
+    clock += 60_000;
+    expect(errorCode(() => b.request(last.body))).toBe('untrusted_source');
+  });
+
+  it('keeps outstanding work bounded, lets unrelated owners progress and releases idle slots', () => {
+    const b = bridge();
+    for (let i = 0; i < 32; i++) b.start('key-' + i);
+    expect(errorCode(() => b.request(prepare))).toBe('untrusted_source');
+    const other = fx.service.listNodes({ personaId: OTHER_PERSONA })[0]!;
+    const current = b.start('key-3');
+    fx.service.updateNode({
+      personaId: OTHER_PERSONA,
+      id: NODE_B,
+      expectedStateVersion: other.stateVersion,
+      changes: { salience: 0.34 },
+    });
+    expect(b.request(current.body, 'key-3')).toMatchObject({ phase: 'resolved' });
+    b.start('new');
+    clock += 60_000;
+    expect(b.start().view.phase).toBe('prepared');
   });
 });

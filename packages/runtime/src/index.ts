@@ -278,3 +278,16 @@ export type {
   ObservedConsolidationOptions,
   ObservedMemoryRead,
 } from './memory/consolidation.js';
+
+export {
+  createAssociationReadService,
+  type AssociationReadService,
+} from './memory/association-read.js';
+
+// SH-015 trusted, explicitly advanced association sessions.
+export {
+  openMemoryAssociation,
+  type MemoryAssociation,
+  type MemoryAssociationOptions,
+  type OpenAssociationResult,
+} from './memory/association.js';

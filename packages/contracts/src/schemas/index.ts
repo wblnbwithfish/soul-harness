@@ -9,6 +9,7 @@
  * validate against; `soul.stimulus.v1` is the internal normalized form.
  */
 
+import { associationReadRequestSchema, associationReadResponseSchema } from './association.js';
 import { ackResponseSchema } from './ack.js';
 import { archiveAppendRequestSchema, archiveAppendResponseSchema } from './archive-append.js';
 import { archiveCompareRequestSchema, archiveCompareResponseSchema } from './archive-compare.js';
@@ -58,6 +59,8 @@ export const SCHEMA_IDS = [
   'soul.memory.edge.v1',
   'soul.memory.emotion.v1',
   'soul.memory.active_set.v1',
+  'soul.memory.association.request.v1',
+  'soul.memory.association.response.v1',
   'soul.memory.read.request.v1',
   'soul.memory.read.response.v1',
   'soul.memory.encode.proposal.v1',
@@ -95,6 +98,8 @@ export const SCHEMAS: Readonly<Record<SchemaId, JsonSchema>> = {
   'soul.memory.edge.v1': memoryEdgeSchema,
   'soul.memory.emotion.v1': emotionV1Schema,
   'soul.memory.active_set.v1': activeMemorySetSchema,
+  'soul.memory.association.request.v1': associationReadRequestSchema,
+  'soul.memory.association.response.v1': associationReadResponseSchema,
   'soul.memory.read.request.v1': memoryReadRequestSchema,
   'soul.memory.read.response.v1': memoryReadResponseSchema,
   'soul.memory.encode.proposal.v1': memoryEncodeProposalSchema,
@@ -116,6 +121,7 @@ export const SCHEMAS: Readonly<Record<SchemaId, JsonSchema>> = {
 
 export type { JsonSchema } from './types.js';
 export { stimulusInputV1Schema, stimulusV1Schema } from './stimulus.js';
+export { associationReadRequestSchema, associationReadResponseSchema } from './association.js';
 export { ackResponseSchema } from './ack.js';
 export { errorResponseSchema, ERROR_MESSAGE_MAX_LENGTH } from './error.js';
 export { EPHEMERAL_KEYWORD } from './ephemeral.js';

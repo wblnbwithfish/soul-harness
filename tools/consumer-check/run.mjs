@@ -55,11 +55,13 @@ assert.equal(
   'v2 shutdown schema must be registered',
 );
 assert.equal(STIMULUS_INPUT_VERSION, 'soul.stimulus.input.v1');
-assert.equal(SCHEMA_IDS.length, 32, 'SH-013 E1 adds 11 schemas to the 21 existing schemas');
+assert.equal(SCHEMA_IDS.length, 34, 'SH-015 adds two local association messages');
 for (const id of [
   'soul.memory.node.v1',
   'soul.memory.encode.proposal.v1',
   'soul.memory.read.response.v1',
+  'soul.memory.association.request.v1',
+  'soul.memory.association.response.v1',
   'soul.memory.rendered_view.v1',
   'soul.factual.gate.request.v1',
   'soul.factual.gate.response.v1',
@@ -116,7 +118,7 @@ try {
     .map((migration) => migration.version);
   assert.deepEqual(result.applied, expectedMigrations, 'the shipped migrations must apply');
   assert.equal(result.currentVersion, expectedMigrations.at(-1));
-  assert.equal(result.currentVersion, 16, 'SH-013 E7C must migrate through 0016');
+  assert.equal(result.currentVersion, 17, 'SH-015 must migrate through 0017');
 
   const repos = createRepositories(store);
   assert.equal(typeof repos.events.setAttentionOutcome, 'function');
@@ -971,6 +973,10 @@ try {
     const nodeId = 'mem_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
     const fragmentId = 'frg_01JQ8Z3K5M7P9R2T4V6X8Z0AB1';
     const canary = 'CONSUMER_MEMORY_CANARY_8f3a7c1e5b2d';
+    // Verify the published runtime, persistence and SQL files work together.
+    const empty = runtime.openMemoryAssociation({ store, personaId: PERSONA });
+    assert.equal(empty.status, 'ready');
+    assert.equal(empty.step({ now: 0 }).idle, true);
     graph.createNode({
       id: nodeId,
       personaId: PERSONA,
@@ -982,6 +988,8 @@ try {
       subjectiveConfidence: 0.5,
       payload: { text: canary, keyPointer: pointer },
     });
+    assert.throws(() => empty.step({ now: 1 }), { code: 'version_conflict' });
+    assert.equal(empty.closed, true);
     graph.createFragment({
       id: fragmentId,
       personaId: PERSONA,
@@ -1055,7 +1063,7 @@ try {
     const versions = persistence.withRead(store, (tx) =>
       tx.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all(),
     );
-    assert.equal(versions.at(-1).version, 16, 'E7C adds migration 0016');
+    assert.equal(versions.at(-1).version, 17, 'SH-015 adds migration 0017');
 
     // Canary scan: no plaintext marker on disk or in WAL.
     const canaryBytes = Buffer.from(canary, 'utf8');
@@ -1399,6 +1407,21 @@ try {
       ),
       1,
     );
+    const bridge = runtime.createAssociationReadService({ store, reads: readService });
+    const association = (body) =>
+      bridge.read({ body, capabilityId: 'consumer-reader', boundPersonaId: E5_PERSONA });
+    const owner = { personaId: E5_PERSONA, selection: { seedMode: 'baseline' } };
+    const window = association({ ...owner, phase: 'prepare' });
+    assert.equal(window.phase, 'prepared');
+    assert.equal(window.candidates.length, 1);
+    assert.equal(window.candidates[0].text, canary);
+    const ranked = { ...owner, phase: 'resolve', receipt: window.receipt, scores: [0.8] };
+    const found = association(ranked);
+    assert.equal(found.phase, 'resolved');
+    assert.equal(found.hits[0].semantic, true);
+    assert.equal(found.hits[0].text, canary);
+    assert.throws(() => association(ranked), { code: 'untrusted_source' });
+    bridge.dispose();
     readService.dispose();
 
     // E6 volatile vector index over the same real encrypted fragments.
@@ -1612,5 +1635,5 @@ assert.equal(
 }
 
 console.log(
-  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok`,
+  `consumer-check ok: package-name imports resolved, ${SCHEMA_IDS.length} schemas, persistence E2E ok, runtime persona lifecycle and P1 ingress ok, recovery and scheduler E2E ok, Store lease mutual exclusion ok, recovered task redispatch ok, memory-graph AEAD/key/forget/index/canary/vector E2E ok, factual-record E4 write/gate/mode/audit/canary E2E ok, attention/perception gates E5 encoder submitter batch/canary E2E ok, E6 activation numeric engine and read-only memory read/vector E2E ok, E7 memory-dynamics forget/tombstone/epoch/checkpoint/canary E2E ok, E7C observed consolidation E2E ok, SH-015 association invalidation and single-use semantic reads ok`,
 );

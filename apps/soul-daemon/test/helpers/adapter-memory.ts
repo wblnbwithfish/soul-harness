@@ -15,6 +15,7 @@ import {
 import {
   type AdapterEventRef,
   type AdapterId,
+  type EmotionJson,
   type PersonaId,
   type SourceId,
 } from '@soul-harness/contracts';
@@ -118,19 +119,21 @@ export function memoryApi(
     name: string,
     texts: readonly string[],
     edges: AdapterMemoryProposal['edges'] = [],
+    emotions: readonly (EmotionJson | undefined)[] = [],
   ) {
     const {
       persona: { id: personaId },
     } = await admin<{ persona: { id: PersonaId } }>('personas', { displayName: name }, 201);
     await admin('personas/' + personaId + '/start', {});
     const owner = await issue(personaId, name, ['memory:read', 'memory:propose']);
-    return encode(owner, texts, edges);
+    return encode(owner, texts, edges, emotions);
   }
 
   async function encode(
     owner: Awaited<ReturnType<typeof issue>>,
     texts: readonly string[],
     edges: AdapterMemoryProposal['edges'] = [],
+    emotions: readonly (EmotionJson | undefined)[] = [],
   ) {
     const { personaId, client, adapterId, capability } = owner;
     const { stimulus } = createDelivery({
@@ -150,7 +153,12 @@ export function memoryApi(
       sourceEventId: accepted.ack.eventId,
       baseVersion: baseline.baseVersion,
       baseEpoch: baseline.activeSet.baseEpoch,
-      nodes: texts.map((text, i) => ({ tempId: 'n' + i, kind: 'Experience', text })),
+      nodes: texts.map((text, i) => ({
+        tempId: 'n' + i,
+        kind: 'Experience',
+        text,
+        ...(emotions[i] ? { emotionJson: emotions[i] } : {}),
+      })),
       edges,
     };
     const receipt = await client.propose(proposal);

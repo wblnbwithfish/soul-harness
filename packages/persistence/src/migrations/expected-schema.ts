@@ -6,14 +6,14 @@
  *   - the field-mapping tests (batch B) — every column round-trips snake↔camel
  *
  * Derived from DATA-MODEL.md §3. When a migration adds or renames a column,
- * changes a constraint, or changes an index, the identifier in this file must
+ * changes a constraint, index or trigger, the identifier in this file must
  * be updated in the same change, otherwise `verifySchema()` fails — which is
  * the intended alarm.
  *
  * `P1_SCHEMA_SQL` is the normalized `sqlite_master.sql` of a freshly migrated
  * database: line comments removed, whitespace collapsed. Comparing that text
  * catches a CHECK, foreign key, column type, UNIQUE flag, or partial-index
- * predicate that a name-only check would miss.
+ * predicate or trigger body that a name-only check would miss.
  */
 
 export const P1_TABLE_COLUMNS = {
@@ -220,6 +220,7 @@ export const P1_TABLE_COLUMNS = {
     'last_coactivated_at',
     'state_version',
   ],
+  memory_graph_revisions: ['generation', 'persona_id', 'revision'],
   activation_states: ['persona_id', 'node_id', 'activation', 'updated_tick'],
   factual_records: [
     'id',
@@ -321,6 +322,32 @@ export const P1_INDEXES = [
  * these strings by hand without re-reading `sqlite_master` after `migrate()`.
  */
 export const P1_SCHEMA_SQL = {
+  initialize_graph_revision:
+    'CREATE TRIGGER initialize_graph_revision AFTER INSERT ON personas BEGIN INSERT INTO memory_graph_revisions (persona_id) VALUES (NEW.id); END',
+  invalidate_graph_on_edge_delete:
+    'CREATE TRIGGER invalidate_graph_on_edge_delete AFTER DELETE ON memory_edges BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = OLD.persona_id; END',
+  invalidate_graph_on_edge_insert:
+    'CREATE TRIGGER invalidate_graph_on_edge_insert AFTER INSERT ON memory_edges BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = NEW.persona_id; END',
+  invalidate_graph_on_edge_move:
+    'CREATE TRIGGER invalidate_graph_on_edge_move BEFORE UPDATE ON memory_edges WHEN OLD.persona_id <> NEW.persona_id OR OLD.id IS NOT NEW.id OR OLD.rowid <> NEW.rowid BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id IN ( SELECT OLD.persona_id UNION ALL SELECT persona_id FROM memory_edges WHERE id = NEW.id OR rowid = NEW.rowid ); END',
+  invalidate_graph_on_edge_replace:
+    'CREATE TRIGGER invalidate_graph_on_edge_replace BEFORE INSERT ON memory_edges WHEN EXISTS ( SELECT 1 FROM memory_edges WHERE (id = NEW.id OR rowid = NEW.rowid) AND persona_id <> NEW.persona_id ) BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id IN (SELECT persona_id FROM memory_edges WHERE id = NEW.id OR rowid = NEW.rowid); END',
+  invalidate_graph_on_edge_update:
+    'CREATE TRIGGER invalidate_graph_on_edge_update AFTER UPDATE ON memory_edges BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = NEW.persona_id; END',
+  invalidate_graph_on_node_delete:
+    'CREATE TRIGGER invalidate_graph_on_node_delete AFTER DELETE ON memory_nodes BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = OLD.persona_id; END',
+  invalidate_graph_on_node_insert:
+    'CREATE TRIGGER invalidate_graph_on_node_insert AFTER INSERT ON memory_nodes BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = NEW.persona_id; END',
+  invalidate_graph_on_node_move:
+    'CREATE TRIGGER invalidate_graph_on_node_move BEFORE UPDATE ON memory_nodes WHEN OLD.persona_id <> NEW.persona_id OR OLD.id IS NOT NEW.id OR OLD.rowid <> NEW.rowid BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id IN ( SELECT OLD.persona_id UNION ALL SELECT persona_id FROM memory_nodes WHERE id = NEW.id OR rowid = NEW.rowid ); END',
+  invalidate_graph_on_node_replace:
+    'CREATE TRIGGER invalidate_graph_on_node_replace BEFORE INSERT ON memory_nodes WHEN EXISTS ( SELECT 1 FROM memory_nodes WHERE (id = NEW.id OR rowid = NEW.rowid) AND persona_id <> NEW.persona_id ) BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id IN (SELECT persona_id FROM memory_nodes WHERE id = NEW.id OR rowid = NEW.rowid); END',
+  invalidate_graph_on_node_update:
+    'CREATE TRIGGER invalidate_graph_on_node_update AFTER UPDATE ON memory_nodes BEGIN UPDATE memory_graph_revisions SET revision = revision + 1 WHERE persona_id = NEW.persona_id; END',
+  memory_graph_revisions:
+    "CREATE TABLE memory_graph_revisions ( generation INTEGER PRIMARY KEY AUTOINCREMENT, persona_id TEXT NOT NULL UNIQUE REFERENCES personas(id) ON DELETE CASCADE, revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision) = 'integer' AND revision >= 0) )",
+  renew_graph_revision:
+    'CREATE TRIGGER renew_graph_revision AFTER UPDATE OF epoch, state, security_mode ON personas WHEN OLD.epoch <> NEW.epoch OR OLD.state <> NEW.state OR OLD.security_mode <> NEW.security_mode BEGIN DELETE FROM memory_graph_revisions WHERE persona_id = OLD.id; INSERT INTO memory_graph_revisions (persona_id) VALUES (NEW.id); END',
   adapter_registry_audits:
     "CREATE TABLE adapter_registry_audits ( id INTEGER PRIMARY KEY AUTOINCREMENT, adapter_id TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('issued','rotated','revoked')), actor TEXT NOT NULL, reason TEXT NOT NULL, operation_id TEXT, happened_at INTEGER NOT NULL )",
   ix_adapter_registry_audits_happened_at:

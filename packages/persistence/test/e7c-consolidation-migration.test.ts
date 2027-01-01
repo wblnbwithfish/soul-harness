@@ -43,7 +43,7 @@ describe('E7C migration 0016', () => {
   it('upgrades a populated 0015 with no invented cycles, then verifies on reopen', () => {
     const db = openAt15();
     const before = db.prepare('SELECT * FROM personas').all();
-    expect(migrate(store).applied).toEqual([16]);
+    expect(migrate(store).applied).toEqual([16, 17]);
     expect(db.prepare('SELECT * FROM personas').all()).toEqual(before);
     expect(db.prepare('SELECT * FROM memory_consolidation_watermarks').all()).toEqual([]);
     const names = db.prepare('PRAGMA table_info(memory_consolidation_watermarks)').all();

@@ -14,6 +14,7 @@ SDK 的仓内依赖只有 `@soul-harness/contracts`。客户端经本机 HTTP �
 | --- | --- | --- |
 | `createAdapterClient(...).send(stimulus)` | `POST /v1/stimuli` | 已登记的适配器、人格及来源。沿用入站能力校验 |
 | `client.read(request)` | `POST /v1/memory/read` | `memory:read`，只取当前人格激活的主观记忆 |
+| `client.associate(input, local)` | `POST /v1/memory/associate` 两次 | S1，单人格 `memory:read`，本地按片段打分，使用限时回执 |
 | `client.propose(proposal)` | `POST /v1/memory/propose` | `memory:propose`，原事件、人格版本与代次必须通过提交器校验 |
 | `client.readFact(query)` | `POST /v1/factual/gate` | `factual:gate`，模式②，单个记录 ID，Daemon 二次授权并审计 |
 | `client.sendSubjective(selection, sink)` | 重新调用 `/v1/memory/read`，再调用显式传入的接收函数 | `memory:read`，同人格、当前文本刺激、显式点选的本次激活片段 |
@@ -68,6 +69,16 @@ async function deliver(draft: StimulusDraft, text: string, capability: string, s
 - `read` 和 `readFact` 返回进程内一次性句柄。调用 `take()` 转交结果，或在放弃时调用 `dispose()`。消费或释放后不能再次取值。禁止记录、持久化、加入检查点或转储结果。不要在缓存中复用上次读取。
 - 刻意检索只可调用 `(await client.readFact({ personaId, recordId })).take()`。返回完整事实，仅供该次本地受限处理。模式①或权限不足时直接失败。SDK 不提供批量事实出境、主观查询回退或将事实编织进主观记忆的接口。
 
+## 可选语义联想
+
+`createAdapterMemoryClient` 返回 `SemanticMemoryClient`，继承原有 `AdapterMemoryClient`。`client.associate({personaId, selection: {seedMode: 'baseline'}, text}, local)` 会将查询和本次允许读取的正文交给调用方明确传入的本地回调。不能将外部网络服务直接用作回调。SDK 和 Daemon 均不下载模型。
+
+`LocalSemanticScorer` 接收查询、只读正文列表、取消信号，按原顺序返回每段的有限强度值数组，范围 [0, 1]。SDK 核对数量、格式和回执，不传查询或向量给 Daemon。每次读取各消耗一次 E6 额度，回调等待 45 秒，超时或非法分数报 `semantic_unavailable`，没有自动重试。并发时同一凭证的新 `prepare` 会替换上一批。
+
+可选的 `acceptAssociationHit(query, passage)` 是 `LocalSemanticScorer` 函数自身的数据属性。使用 [S2 参考实现](../../tools/association-semantic/scorer.mjs)时，将 `localScorer(home)` 返回的函数原样传入。另包一层箭头函数会丢失此属性。完整响应通过 SDK 校验后，回调逐段同步返回布尔值，可能看到仅靠情绪或传播返回、没有打过分的已授权正文。禁止将这些文本交给其他模型、保存、记录或发送。返回 `false` 只会移除本段，结果的 `truncated` 置为 `true`，不会替补、补发请求或改写原有次序。普通打分回调仍可直接使用。
+
+使用 `take()` 取回最多三条候选，或调用 `dispose()` 丢弃。不要将这些候选视为事实或出境许可。见 [使用边界](../../docs/reviews/SH-015-SEMANTIC.md)、[S2 对照与限制](../../docs/reviews/SH-015-DIRECTION.md)和 [SDK 测试](test/association.test.ts)。
+
 ## 已知限制与部署责任
 
 - `sendSubjective` 重新鉴权并校验最新的激活集，拒绝未命中、无正文或重复的片段。仅向接收函数传递 `{ stimulus: string, fragments: readonly string[] }`。不复制其余负载、图结构、身份字段或凭证。最多点选 8 个片段，脱敏前后均检查正文 UTF-8 合计不超过 16 KiB，超限拒绝整次交付。
@@ -82,7 +93,7 @@ async function deliver(draft: StimulusDraft, text: string, capability: string, s
 ```sh
 pnpm run build
 pnpm --filter @soul-harness/adapter-sdk run typecheck
-pnpm exec vitest run packages/adapter-sdk/test apps/soul-daemon/test/e8-adapter-memory.test.ts apps/soul-daemon/test/factual-e4-daemon.test.ts
+pnpm exec vitest run packages/adapter-sdk/test apps/soul-daemon/test/e8-adapter-memory.test.ts apps/soul-daemon/test/sh015-semantic.test.ts apps/soul-daemon/test/factual-e4-daemon.test.ts
 ```
 
 [项目仓库](https://github.com/wblnbwithfish/soul-harness) · [E8 边界与回退](../../docs/SH-013-E8-PLAN.md) · LGPL-3.0-only

@@ -280,6 +280,19 @@ export type {
   StateVersion,
 } from './memory/types.js';
 
+export {
+  SEMANTIC_WINDOW,
+  type AssociationHit,
+  type AssociationReadRequest,
+  type AssociationReadResponse,
+  type PreparedAssociation,
+  type PrepareAssociation,
+  type ResolvedAssociation,
+  type ResolveAssociation,
+  type SemanticFragment,
+  type SemanticSelection,
+} from './memory/association.js';
+
 export { FACTUAL_GATE_AUDIT_RESULTS, FACTUAL_GATE_CALLER_PATTERN } from './factual/types.js';
 export type {
   FactualGateAudit,
@@ -293,6 +306,8 @@ export {
   SCHEMA_IDS,
   ackResponseSchema,
   activeMemorySetSchema,
+  associationReadRequestSchema,
+  associationReadResponseSchema,
   archiveAppendRequestSchema,
   archiveAppendResponseSchema,
   archiveCompareRequestSchema,
