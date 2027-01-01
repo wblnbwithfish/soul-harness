@@ -191,6 +191,113 @@ describe('local semantic adapter', () => {
     }
   });
 
+  it('filters an already validated neighbour locally without rescoring or changing the wire', async () => {
+    const { transport, client } = fixture();
+    const neighbour = {
+      ...hit,
+      semantic: false,
+      text: '逆向经历',
+      nodeId: MISSING,
+      fragmentId: fragment(2),
+    };
+    transport
+      .mockResolvedValueOnce(json(prepared))
+      .mockResolvedValueOnce(json({ ...resolved, hits: [hit, neighbour] }));
+    const acceptAssociationHit = vi.fn((_text: string, body: string) => body === CANARY);
+    const local = Object.assign(vi.fn(score), { acceptAssociationHit });
+    const pending = client.associate(query, local);
+    Object.defineProperty(local, 'acceptAssociationHit', { value: () => true });
+    const handle = await pending;
+    expect(handle.take()).toEqual({ ...resolved, truncated: true });
+    expect(() => handle.take()).toThrow(AdapterSdkError);
+    expect(acceptAssociationHit.mock.calls).toEqual([
+      [query.text, CANARY],
+      [query.text, neighbour.text],
+    ]);
+    expect(local).toHaveBeenCalledExactlyOnceWith(query.text, [CANARY], expect.any(AbortSignal));
+    expect(transport).toHaveBeenCalledTimes(2);
+    for (const [, options] of transport.mock.calls) {
+      for (const secret of [CANARY, neighbour.text, query.text, 'acceptAssociationHit'])
+        expect(String(options?.body)).not.toContain(secret);
+    }
+  });
+
+  it('can suppress an emotional hit even without a scored candidate and never replace it', async () => {
+    const { transport, client } = fixture();
+    const echo = { ...hit, semantic: false, emotion: true };
+    transport
+      .mockResolvedValueOnce(json({ ...prepared, candidates: [] }))
+      .mockResolvedValueOnce(json({ ...resolved, hits: [echo] }));
+    const local = Object.assign(vi.fn(score), { acceptAssociationHit: () => false });
+    const response = (await client.associate({ ...query, emotion: [0, 1, 0] }, local)).take();
+    expect(response).toEqual({ ...resolved, hits: [], truncated: true });
+    expect(local).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores an inherited hook and keeps plain scoring callbacks compatible', async () => {
+    const { transport, client } = fixture();
+    const inherited = vi.fn(() => false);
+    const local = vi.fn(score);
+    const prototype = Object.create(Object.getPrototypeOf(local));
+    Object.defineProperty(prototype, 'acceptAssociationHit', { value: inherited });
+    Object.setPrototypeOf(local, prototype);
+    transport.mockResolvedValueOnce(json(prepared)).mockResolvedValueOnce(json(resolved));
+    const result = (await client.associate(query, local)).take();
+    expect(result).toEqual(resolved);
+    expect(inherited).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('never passes unverified plaintext to the final predicate or reads an accessor', async () => {
+    const { transport, client } = fixture();
+    const getter = vi.fn(() => {
+      throw new Error(CANARY);
+    });
+    const malformed = Object.defineProperty(async () => [1], 'acceptAssociationHit', {
+      get: getter,
+    });
+    await expect(client.associate(query, malformed)).rejects.toMatchObject({
+      code: 'semantic_unavailable',
+    });
+    expect(getter).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    const acceptAssociationHit = vi.fn(() => false);
+    const local = Object.assign(vi.fn(score), { acceptAssociationHit });
+    const invalidHit = { ...hit, nodeId: MISSING, fragmentId: fragment(2) };
+    transport
+      .mockResolvedValueOnce(json(prepared))
+      .mockResolvedValueOnce(json({ ...resolved, hits: [hit, invalidHit] }));
+    await expect(client.associate(query, local)).rejects.toMatchObject(invalid);
+    expect(acceptAssociationHit).not.toHaveBeenCalled();
+  });
+
+  it('refuses failed and non-boolean decisions without leaking text or retrying', async () => {
+    for (const bad of [
+      () => {
+        throw new Error(CANARY);
+      },
+      () => 1,
+      () =>
+        Object.defineProperty({}, 'then', {
+          get() {
+            throw new Error(CANARY);
+          },
+        }),
+      async () => {
+        throw new Error(CANARY);
+      },
+    ]) {
+      const { transport, client } = fixture();
+      const local = Object.defineProperty(vi.fn(score), 'acceptAssociationHit', { value: bad });
+      transport.mockResolvedValueOnce(json(prepared)).mockResolvedValueOnce(json(resolved));
+      const response = client.associate(query, local);
+      await expect(response).rejects.toMatchObject({ code: 'semantic_unavailable' });
+      await expect(response).rejects.not.toThrow(CANARY);
+      expect(transport).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('validates the receipt, version, monotone hits and exact semantic root identity', async () => {
     const { transport, client } = fixture();
     const neighbour = { ...hit, nodeId: MISSING, fragmentId: fragment(2), semantic: false };

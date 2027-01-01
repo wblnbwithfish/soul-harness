@@ -117,18 +117,18 @@ button[aria-pressed='true'] small {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
-  margin: 20px 0;
+  margin: 10px 0 16px;
 }
 .stat {
-  padding: 14px 20px;
+  padding: 8px 16px;
   background: var(--paper);
   border: 1px solid var(--rule);
   border-radius: 13px;
 }
 .stat strong {
-  display: block;
+  margin-right: 9px;
   font:
-    600 2rem/1.25 'Segoe UI',
+    600 1.45rem/1.25 'Segoe UI',
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
@@ -181,7 +181,7 @@ article {
 }
 #rows {
   display: grid;
-  max-height: min(81vh, 840px);
+  max-height: min(89vh, 870px);
   overflow: auto;
   gap: 4px;
   padding: 4px 9px 12px;
@@ -282,12 +282,104 @@ footer {
 footer p {
   margin-top: 6px;
 }
+#highlights {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: #3d665b;
+  border-radius: 14px;
+  margin: 20px 0 9px;
+  overflow: hidden;
+}
+#highlights > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  background: #164c43;
+  color: #ffffff;
+  padding: 13px clamp(12px, 2vw, 26px);
+  gap: 1px 14px;
+  font-variant-numeric: tabular-nums;
+}
+#highlights span {
+  font-size: 0.94rem;
+  grid-column: 1 / -1;
+}
+#highlights strong {
+  font-size: clamp(1.28rem, 2.5vw, 1.88rem);
+  line-height: 1.4;
+}
+#highlights small {
+  color: #c4e8db;
+}
+.caption {
+  max-width: none;
+  font-size: 0.87rem;
+}
+.dataset-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 13px;
+  font-size: 0.93rem;
+}
+#stage {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+#summary,
+#without-after {
+  font-weight: 600;
+}
+.comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.comparison .block {
+  margin-top: 0;
+}
+#omission p {
+  font-size: 0.92rem;
+}
+#omission p + p {
+  margin-top: 4px;
+}
+@media (max-width: 960px) {
+  .comparison {
+    grid-template-columns: 1fr;
+  }
+}
 [hidden] {
   display: none;
 }
 @media (max-width: 760px) {
   main {
     padding: 19px 0;
+  }
+  #sets button {
+    font-size: 0.87rem;
+    padding: 6px 10px;
+  }
+  #highlights {
+    grid-template-columns: 1fr;
+  }
+  #highlights > div {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  #highlights span {
+    grid-column: auto;
+    font-size: 0.84rem;
+  }
+  #highlights strong {
+    font-size: 1.11rem;
+  }
+  #highlights small {
+    font-size: 0.76rem;
   }
   .workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -304,7 +396,7 @@ footer p {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stat strong {
-    font-size: 1.6rem;
+    font-size: 1.23rem;
   }
   #filters button {
     font-size: 0.84rem;

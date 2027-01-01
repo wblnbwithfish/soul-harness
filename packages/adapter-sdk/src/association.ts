@@ -27,11 +27,15 @@ export interface SemanticQuery {
 
 /** Trusted local code only. No third-party egress, logs, persistent caches or retries.
  * Receive only strings. Return one calibrated strength in [0,1] per passage. */
-export type LocalSemanticScorer = (
+export type LocalSemanticScorer = ((
   query: string,
   passages: readonly string[],
   signal: AbortSignal,
-) => Promise<readonly number[]>;
+) => Promise<readonly number[]>) & {
+  /** Optional trusted, synchronous veto on final text, including unscored neighbours.
+   * No network, persistence or inference. Missing on plain scoring callbacks. */
+  readonly acceptAssociationHit?: (query: string, passage: string) => boolean;
+};
 
 const ajv = new Ajv({ strict: true, ownProperties: true, allErrors: false });
 ajv.addKeyword(EPHEMERAL_KEYWORD);
@@ -115,6 +119,41 @@ function unavailable(): never {
   throw new AdapterSdkError('semantic_unavailable', 'local semantic scoring unavailable');
 }
 
+// Snapshot an explicit data property before either request. Do not invoke a
+// getter or an inherited hook with authorized text, even if the scorer changes.
+function hitPredicate(local: LocalSemanticScorer): LocalSemanticScorer['acceptAssociationHit'] {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(local, 'acceptAssociationHit');
+    if (!descriptor) return undefined;
+    if (typeof descriptor.value === 'function') return descriptor.value;
+  } catch {
+    // Keep exceptions at the adapter boundary.
+  }
+  return unavailable();
+}
+
+function accepted(
+  response: ResolvedAssociation,
+  text: string,
+  accept: LocalSemanticScorer['acceptAssociationHit'],
+): ResolvedAssociation {
+  if (!accept) return response;
+  try {
+    const hits = response.hits.filter((hit) => {
+      const keep: unknown = accept(text, hit.text);
+      if (typeof keep !== 'boolean') {
+        // A broken async hook must not leave an unhandled diagnostic behind.
+        void Promise.resolve(keep).catch(() => undefined);
+        return unavailable();
+      }
+      return keep;
+    });
+    return hits.length === response.hits.length ? response : { ...response, hits, truncated: true };
+  } catch {
+    return unavailable();
+  }
+}
+
 async function score(
   local: LocalSemanticScorer,
   query: string,
@@ -155,6 +194,7 @@ export async function associate(
 ): Promise<ResolvedAssociation> {
   const query = validateQuery(input);
   if (typeof local !== 'function') return unavailable();
+  const accept = hitPredicate(local);
   const { selection, emotion } = query;
   async function call(input: AssociationReadRequest) {
     const { request, body } = prepareRequest<AssociationReadRequest>(
@@ -202,7 +242,9 @@ export async function associate(
       )
         return badResponse();
     }
-    return result;
+    // Only validated response text may enter the explicit local veto. It can
+    // remove results, never authorize a replacement or change their order.
+    return accepted(result, query.text, accept);
   } finally {
     scores.fill(0);
   }

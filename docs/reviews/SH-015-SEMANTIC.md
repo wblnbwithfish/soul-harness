@@ -1,4 +1,6 @@
-# SH-015 S1 真实语义联想
+# SH-015 本地语义联想
+
+**当前示例使用 [S2 人物方向与反义检查](SH-015-DIRECTION.md)。** S1 引入按需语义读取。S2 沿用同一套授权、回执和离线编码器，增加打分前后的冲突检查。下文的接入与复跑命令适用于当前代码，S1 旧数据单独标出，便于追溯。
 
 ## 交付范围
 
@@ -42,6 +44,8 @@ export async function recall(capability: string, input: SemanticQuery, local: Lo
 
 回调接收 `(query, passages, signal)`，不含 ID、人格、授权或生命周期。返回 `Promise<readonly number[]>`，每段对应一个 [0, 1] 的有限强度值。回调须保持顺序，不缓存、不记录、不出境。没有候选时跳过回调。超过 45 秒时 SDK 中止等待并发出取消信号。自定义回调须主动处理信号，阻塞主线程的同步代码无法被计时器抢占。失败向调用者返回 `semantic_unavailable`，不会改用另一家供应商或自动重试。
 
+可选的 `acceptAssociationHit(query, passage)` 是 `LocalSemanticScorer` 函数自身的数据属性。使用 [S2 参考实现](../../tools/association-semantic/scorer.mjs)时，将 `localScorer(home)` 返回的函数原样传入。另包一层箭头函数会丢失此属性。完整响应通过 SDK 校验后，回调逐段同步返回布尔值，可能看到仅靠情绪或传播返回、没有打过分的已授权正文。禁止将这些文本交给其他模型、保存、记录或发送。返回 `false` 只会移除本段，结果的 `truncated` 置为 `true`，不会替补、补发请求或改写原有次序。普通打分回调仍可直接使用。
+
 成功句柄只允许 `take()` 一次，不用时调用 `dispose()`。适配器须自行丢弃已取走的内容。不能把句柄当成出境许可。若另有出境需求，仍须经过 [E8 重新授权和筛选](../SH-013-E8-PLAN.md)。在外部代码接收正文后，SDK 无法撤回副本或保证物理擦除。
 
 ## 两次请求和状态检查
@@ -78,18 +82,22 @@ pnpm --dir $env:SH015_ENCODER_HOME install --frozen-lockfile --ignore-scripts
 node tools/association-semantic/try.mjs
 
 # 在仓库根目录复跑真实 HTTP 对照。结果前缀和 HTML 须尚不存在。
-$env:SH015_RESULTS = 'F:\s1-local.json'
+$env:SH015_RESULTS = 'F:\s2-local.json'
 pnpm run verify:sh015:semantic
-node tools/association-semantic/report.mjs $env:SH015_RESULTS F:\s1-local.html
+node tools/association-semantic/report.mjs $env:SH015_RESULTS F:\s2-local.html
 ```
 
-未指定 `SH015_RESULTS` 时只输出统计。指定后写出三组检索与两组情绪对照的合成结果，附加文件名依次为 `.challenge.json`、`.confirmation.json`、`.emotion.whole.json` 和 `.emotion.event.json`。脚本拒绝覆盖现有文件。报告按源代码中的固定题目重新计算并核对各组排序和计数，只渲染合成文字，不渲染输入文件夹带的自由文本。浏览器无需联网、令牌或安装模型。已具备 Chromium 的环境可运行 `node tools/association-semantic/check-browser.mjs F:\s1-local.html`。Windows 也可设置 `$env:PLAYWRIGHT_CHANNEL = 'msedge'`。
+工具默认从第七组开始。输入 `老范从小齐手里借来露营椅。`，再用 `/hide 1` 临时排除第一条，重复问题。输入 `/reset` 恢复，`/list` 查看，`/1` 到 `/7` 换组，`/6` 可试关系与态度，`/q` 退出。试问工具仅运行本地打分，不连接 Daemon。请用虚构内容。
 
-### 示例打分策略
+未指定 `SH015_RESULTS` 时只输出统计。指定后写出原题和八个附加文件，末尾依次追加 `.challenge.json`、`.confirmation.json`、`.contrast.json`、`.unseen.json`、`.relations.json`、`.validation.json`、`.emotion.whole.json` 和 `.emotion.event.json`。为每次运行使用不同的文件名前缀。工具拒绝覆盖文件。S2 检索记录使用 `sh015.s2.local.v1`。旧版 S1 自包含 HTML 仍可直接打开。重建旧报告请使用对应版本的生成器。
 
-[规则](../../tools/association-semantic/strengths.mjs)在外部适配器，其他编码器可自行校准。最高余弦低于 0.50 时放弃。候选分数从 [0.50, 1] 线性映射到 [0.70, 1]，次选须至少达到 0.65 原始相似度。前两名原始分差小于 0.04，或第二名也达到 0.65 且换算后的分差小于 0.05 时，只允许与查询完全相同且最高分的片段打破平局。检测到直接否定冲突时整批语义建议留空，不顺延到弱候选。规则只处理局部否定短语，不能推断逻辑蕴含或人物角色。向量模型不适合单独回答谁欠谁钱、谁把东西给了谁。
+报告只渲染源码内的合成题目，重新核对原始分数对应的排序、移除试验、分组计数和情绪结果，不显示输入文件中夹带的自由文本。浏览器无需联网、令牌或安装模型。已具备 Chromium 的环境可运行 `node tools/association-semantic/check-browser.mjs F:\s2-local.html`。Windows 也可设置 `$env:PLAYWRIGHT_CHANNEL = 'msedge'`。
 
-### 实测与限制
+### S1 历史策略
+
+[S1 对照逻辑](../../tools/association-semantic/previous.mjs)只供回放。S1 打分规则在外部适配器，其他编码器可自行校准。最高余弦低于 0.50 时放弃。候选分数从 [0.50, 1] 线性映射到 [0.70, 1]，次选须至少达到 0.65 原始相似度。前两名原始分差小于 0.04，或第二名也达到 0.65 且换算后的分差小于 0.05 时，只允许与查询完全相同且最高分的片段打破平局。检测到直接否定冲突时整批语义建议留空，不顺延到弱候选。规则只处理局部否定短语，不能推断逻辑蕴含或人物角色。向量模型不适合单独回答谁欠谁钱、谁把东西给了谁。
+
+### S1 历史实测与限制
 
 Windows、Node 24.21.0、pnpm 11.7.0。每组用独立临时库，合成经历经 E5 写入，`memory:read` 两次授权读取，经过 SDK、工作线程和 P4 传播。每次都从磁盘加载模型，未持久化真实记忆或派生向量。检索题没有边和情绪，按第一名判定。含图传播与 E1 组合的验证另列。下面各组均有[可复跑的题目](../../tools/association-semantic/cases.mjs)。
 
@@ -111,7 +119,7 @@ Windows、Node 24.21.0、pnpm 11.7.0。每组用独立临时库，合成经历�
 
 观星场景单独编码后原始最高分约 0.474，低于 0.50。极光反例仍会误联到观星台。这里只比较开头与焦点，不能作为完整 36 节点的人工盲评。两种输入都是明确的可选用法，未在 SDK 里按标点自动改写查询。
 
-## 验证入口与安全检查
+## S1 验证入口与安全检查
 
 | 路径 | 本机验证 |
 | --- | --- |
@@ -133,7 +141,7 @@ Windows、Node 24.21.0、pnpm 11.7.0。每组用独立临时库，合成经历�
 9. 保留现有安全门禁与真实数据测试。独立工具不读取用户私有评分和生产目录。
 10. 不新增模式②或完整事实访问。模式①与模式②都不靠此接口绕过 `factual-record` 的闸门、密钥或审计。
 
-## 影响、协作和回退
+## S1 影响、协作和回退
 
 共享修改涉及 contracts 协议、runtime、模块边界说明、根命令和 CI 的离线检查。仅为原 `memory:read` 增加受限的只读用途，不向 Studio 发新权限。适配器如需限制已有读取凭证可见性，须撤销原凭证。请在部署前复核授权。D1 的本机密钥提供方是独立改动，S1 不引入密钥管理策略。合并顺序需要关注两边的 Daemon 装配和持久层导出。
 

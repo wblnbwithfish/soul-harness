@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { stories, trials, challenge, confirmation } from './cases.mjs';
+import { samples } from './samples.mjs';
 
 const { chromium } = createRequire(new URL('../../apps/soul-studio/package.json', import.meta.url))(
   '@playwright/test',
@@ -25,10 +25,21 @@ try {
   page.on('download', () => errors.push('download'));
   await page.goto(file);
   const get = (id) => page.locator('#' + id);
-  assert.equal(await get('question').textContent(), confirmation.trials[0][1]);
-  for (const [i, sample] of [{ stories, trials }, challenge, confirmation].entries()) {
+  assert.equal(await get('question').textContent(), samples.at(-1).trials[0][1]);
+  const { all } = JSON.parse(await get('dataset').textContent());
+  const stats = await page.locator('#highlights strong').allTextContents();
+  assert.deepEqual(stats, ['46 / 46', '44 / 44', '46 / 46']);
+  assert.equal(await page.locator('#sets button').count(), samples.length);
+  let removed = 0,
+    remaining = 0,
+    changed = 0;
+  for (const [i, sample] of samples.entries()) {
     await page.locator('#sets button').nth(i).click();
     const buttons = page.locator('#rows button');
+    const { rows } = all[i];
+    const describe = (ids) => ids.map((n) => sample.stories[n]).join('　') || '没有返回记忆';
+    assert.equal(await get('subset').inputValue(), 'all');
+    assert.equal(await get('groups').inputValue(), '');
     assert.equal(await buttons.count(), sample.trials.length);
     for (const [j, trial] of sample.trials.entries()) {
       await buttons.nth(j).click();
@@ -37,6 +48,20 @@ try {
         await get('expected').textContent(),
         trial[2] === null ? '应当留空' : sample.stories[trial[2]],
       );
+      const row = rows[j];
+      assert.equal(await get('response').textContent(), describe(row.hits));
+      assert.equal(await get('previous').textContent(), describe(row.before));
+      assert.equal(await get('reason').textContent(), row.reason);
+      assert.equal(await get('omission').isVisible(), trial[2] !== null);
+      if (trial[2] !== null) {
+        assert.equal(
+          await get('without-before').textContent(),
+          'S1　' + describe(row.without.before),
+        );
+        assert.equal(await get('without-after').textContent(), 'S2　' + describe(row.without.hits));
+        assert.equal(await get('without-explain').textContent(), row.without.reason);
+        removed++;
+      }
       assert.equal(await page.locator('#rank meter').count(), 3);
     }
     assert.equal(await get('next').isDisabled(), true);
@@ -49,12 +74,25 @@ try {
     }
     assert.equal(count, sample.trials.length);
     await page.locator('[data-key="all"]').click();
+    await get('subset').selectOption('changed');
+    assert.equal(
+      await buttons.count(),
+      rows.filter((r) => r.before.join() !== r.hits.join()).length,
+    );
+    changed += await buttons.count();
+    await get('subset').selectOption('missing');
+    assert.equal(await buttons.count(), rows.filter((r) => r.without?.hits.length).length);
+    remaining += await buttons.count();
+    await get('subset').selectOption('all');
     await get('groups').selectOption({ label: '方向关系' });
-    assert.equal(await buttons.count(), 2);
+    assert.equal(await buttons.count(), sample.trials.filter((t) => t[0] === 'direction').length);
     await page.locator('[data-key="quiet"]').click();
     assert.equal(await buttons.count(), 0);
     assert.equal(await get('detail').isVisible(), false);
   }
+  assert.equal(removed, 111);
+  assert.ok(changed > 0);
+  assert.ok((await get('total').textContent()).includes('其中 ' + remaining + ' 次'));
   await page.reload();
   await get('contrast').click();
   const pairs = page.locator('#pairs details');
@@ -75,7 +113,7 @@ try {
       ),
     );
     await get('next').click();
-    assert.equal(await get('question').textContent(), confirmation.trials[1][1]);
+    assert.equal(await get('question').textContent(), samples.at(-1).trials[1][1]);
     await get('prev').click();
     if (process.argv[3] && [1280, 390].includes(width))
       await page.screenshot({
@@ -85,7 +123,13 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    'S1 offline report passed 68 queries and 12 emotion pairs, 3 groups, 5 widths. No requests beyond the local file.',
+    'S2 offline report passed 188 queries, ' +
+      changed +
+      ' differences, ' +
+      removed +
+      ' omissions (' +
+      remaining +
+      ' nonempty), 12 emotion pairs, 7 groups and 5 widths. No requests beyond the local file.',
   );
 } finally {
   await browser.close();

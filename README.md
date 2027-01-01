@@ -43,7 +43,7 @@ SH-011 Studio 已实现并验收（E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire s
 | P1 | Monorepo 骨架、Daemon 生命周期、Persistence、最小 API | **Monorepo（SH-005）**、**Persistence（SH-006A–D）**、**Daemon 生命周期（SH-007A）**、**SH-008D 整批验收** 已完成。SH-008E 的 E1–E5、AUDIT-001、E6 已实施/合并，整批等待最终独立验收签署。SH-009 E1–E4、E5.P0、E5A 已通过独立复审，E5B 文档同步已提交，等待独立复审，整批未验收。Daemon 已装配 Persona / Runtime Recovery、Ingress、Scheduler 与本地 HTTP/WS/Health；Scheduler Handler Map 为空，P1 认知循环未运行 |
 | P2 | 内部 Event 状态通知（E1–E6b）；WS v2 服务端（E1–E7）；SH-010 Adapter SDK / 事件接入；SH-011 Studio | 通知：已实现并验收（PR #33–#39；2026-12-05 PASS）。WS v2 服务端：E1–E7 已实现并验收（2026-12-10 PASS）；**CA-OPEN-15 CLOSED（2026-12-14）**。SH-010：E1–E6（PR #58–#65）＋F-01（PR #68）；Owner 验收已签署（2026-12-11 PASS）；**CA-OPEN-16 CLOSED（2026-12-14）**。SH-011 Studio：E1（含 E2）/E3/E4/E5a/E5b＋F-01R（wire scope.terminalItems actual＋出站 schema 校验）已实现并验收（PR #71–#76；各批独立审查 PASS；2026-12-14 PASS；保留项见 Studio 验收记录）。**SH-012 集成验收已签署（2026-12-18 PASS）**；保留项：C6/unavailable 限制、慢读 1013 非目标、running 任务恢复归 SH-008E seeded、轮换默认已决 0（立即失效，2026-12-19；重叠≤24h 可配置，Owner L623）、doc-fix |
 | P3 | 记忆网络（SH-013） | **SH-013：E0 设计已冻结（2026-12-20）；E1–E3 已合并并验收；E4 已合并（2026-12-22，PR #32；P0 安全复核签署见 `docs/SH-013-E4-PLAN.md` §16）；E5–E8 已实现，[SH-014 集成验收](docs/reviews/SH-014-MEMORY-INTEGRATION.md) 已接入工程验证，可运行 `pnpm run test:sh014` 复跑。** |
-| P4 | 持续激活与联想 | [SH-015 工程验证](docs/reviews/SH-015-ASSOCIATION.md)覆盖三类线索、跨步扩散、自然静息与按人格失效。可离线回放合成图并做[跨会话盲评](docs/reviews/SH-015-H15.md)，另可用 [S1 真实语义](docs/reviews/SH-015-SEMANTIC.md)在本地重排授权片段。未启用常驻调度。 |
+| P4 | 持续激活与联想 | [SH-015 工程验证](docs/reviews/SH-015-ASSOCIATION.md)覆盖三类线索、跨步扩散、自然静息与按人格失效。可离线回放合成图并做[跨会话盲评](docs/reviews/SH-015-H15.md)，另可用 [S1 真实语义](docs/reviews/SH-015-SEMANTIC.md)在本地重排授权片段。[S2 人物与反义](docs/reviews/SH-015-DIRECTION.md)检查短句中的人物方向、否定和事件结果。未启用常驻调度。 |
 
 目录和文档存在**不代表**功能完成。任何"已实现"必须以测试与验收记录为凭。
 目前按当时记录交付的是 `packages/contracts`（SH-004）、`packages/persistence` 的 SH-006A–D、
@@ -143,7 +143,7 @@ pnpm run build                   # turbo build
 pnpm run check:consumer          # 按包名导入 ESM + d.ts 的实际验证
 ```
 
-运行 `pnpm run test:sh015` 验证连续联想和按需语义读取。测试使用临时 Daemon，需要本机 18700 空闲。普通启动、常规测试和 CI 不需要模型。复测中文换说法或使用本地试问工具时，请按 [S1 说明](docs/reviews/SH-015-SEMANTIC.md)单独配置可信的编码器。
+运行 `pnpm run test:sh015` 验证连续联想和按需语义读取。测试使用临时 Daemon，需要本机 18700 空闲。普通启动、常规测试和 CI 不需要模型。复测中文换说法或使用本地试问工具时，请按[语义联想说明](docs/reviews/SH-015-SEMANTIC.md)单独配置可信的编码器。已经生成的 [S2 对照报告](docs/reviews/SH-015-DIRECTION.md)可直接离线查看。
 
 运行 `pnpm run replay:sh015 ./harbor.html` 后用浏览器打开新生成的文件。它使用独立临时数据库中的合成数据，无需启动 Daemon、登录 Studio 或提供令牌。文件已存在时请用另一个文件名。
 

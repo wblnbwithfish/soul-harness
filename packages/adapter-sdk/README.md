@@ -75,7 +75,9 @@ async function deliver(draft: StimulusDraft, text: string, capability: string, s
 
 `LocalSemanticScorer` 接收查询、只读正文列表、取消信号，按原顺序返回每段的有限强度值数组，范围 [0, 1]。SDK 核对数量、格式和回执，不传查询或向量给 Daemon。每次读取各消耗一次 E6 额度，回调等待 45 秒，超时或非法分数报 `semantic_unavailable`，没有自动重试。并发时同一凭证的新 `prepare` 会替换上一批。
 
-使用 `take()` 取回最多三条候选，或调用 `dispose()` 丢弃。不要将这些候选视为事实或出境许可。见 [S1 使用边界与实测](../../docs/reviews/SH-015-SEMANTIC.md)和 [SDK 测试](test/association.test.ts)。
+可选的 `acceptAssociationHit(query, passage)` 是 `LocalSemanticScorer` 函数自身的数据属性。使用 [S2 参考实现](../../tools/association-semantic/scorer.mjs)时，将 `localScorer(home)` 返回的函数原样传入。另包一层箭头函数会丢失此属性。完整响应通过 SDK 校验后，回调逐段同步返回布尔值，可能看到仅靠情绪或传播返回、没有打过分的已授权正文。禁止将这些文本交给其他模型、保存、记录或发送。返回 `false` 只会移除本段，结果的 `truncated` 置为 `true`，不会替补、补发请求或改写原有次序。普通打分回调仍可直接使用。
+
+使用 `take()` 取回最多三条候选，或调用 `dispose()` 丢弃。不要将这些候选视为事实或出境许可。见 [使用边界](../../docs/reviews/SH-015-SEMANTIC.md)、[S2 对照与限制](../../docs/reviews/SH-015-DIRECTION.md)和 [SDK 测试](test/association.test.ts)。
 
 ## 已知限制与部署责任
 

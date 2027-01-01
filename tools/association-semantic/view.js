@@ -14,6 +14,44 @@
   const label = (id, value) => {
     el(id).textContent = value;
   };
+  const questions = all.flatMap((s) => s.rows);
+  const direction = questions.filter((r) => r.group === '方向关系');
+  const opposite = questions.filter((r) => r.group === '含义相反');
+  const removed = questions.filter((r) => r.without);
+  const correct = (rows, key) => rows.filter((r) => (r[key][0] ?? null) === r.target).length;
+  const blank = (rows, key) => rows.filter((r) => !r.without[key].length).length;
+  const summary = (rows) =>
+    '符合预设　S1 ' +
+    correct(rows, 'before') +
+    ' → S2 ' +
+    correct(rows, 'hits') +
+    ' / ' +
+    rows.length;
+  function highlight(title, rows, count) {
+    const item = create('div');
+    item.append(
+      create('span', title),
+      create('strong', count(rows, 'hits') + ' / ' + rows.length),
+      create('small', 'S1　' + count(rows, 'before') + ' / ' + rows.length),
+    );
+    el('highlights').append(item);
+  }
+  highlight('方向选对', direction, correct);
+  highlight('反义留空', opposite, correct);
+  highlight('移除方向题目标后留空', direction, blank);
+  label(
+    'total',
+    '全部 ' +
+      questions.length +
+      ' 题' +
+      '　' +
+      summary(questions) +
+      '　·　另有 ' +
+      removed.length +
+      ' 次移除实验，其中 ' +
+      (removed.length - blank(removed, 'hits')) +
+      ' 次仍有其他建议',
+  );
   let set = 0;
   let filter = 'all';
   let current = [];
@@ -39,7 +77,16 @@
     label('group', '第 ' + row.number + ' 题 · ' + row.group);
     label('status', names[row.status]);
     el('status').className = row.status;
-    label('response', row.hits.map((i) => stories[i]).join('　') || '没有返回记忆');
+    const describe = (ids) => ids.map((i) => stories[i]).join('　') || '没有返回记忆';
+    label('previous', describe(row.before));
+    label('response', describe(row.hits));
+    el('omission').hidden = !row.without;
+    if (row.without) {
+      label('without-before', 'S1　' + describe(row.without.before));
+      label('without-after', 'S2　' + describe(row.without.hits));
+      label('without-explain', row.without.reason);
+      el('without-after').className = row.without.hits.length ? 'miss' : 'quiet';
+    }
     label('reason', row.reason);
     label('expected', row.target === null ? '应当留空' : stories[row.target]);
     label(
@@ -82,16 +129,20 @@
   function list() {
     const rows = all[set].rows;
     const group = el('groups').value;
-    current = rows.filter(
-      (r) => (filter === 'all' || r.status === filter) && (!group || group === r.group),
-    );
+    const subset = el('subset').value;
+    current = rows.filter((r) => {
+      if ((filter !== 'all' && r.status !== filter) || (group && group !== r.group)) return false;
+      if (subset === 'changed') return r.before.join() !== r.hits.join();
+      if (subset === 'missing') return Boolean(r.without?.hits.length);
+      return true;
+    });
     for (const b of el('filters').children)
       b.setAttribute('aria-pressed', String(b.dataset.key === filter));
     label(
       'count',
       current.length
         ? '显示 ' + current.length + ' / ' + rows.length + ' 题'
-        : '当前筛选下没有题目，可切换题型或结果。',
+        : '当前筛选下没有题目，可切换对比条件、题型或结果。',
     );
     el('rows').replaceChildren(
       ...current.map((r, i) => {
@@ -113,6 +164,16 @@
     set = next;
     filter = 'all';
     const rows = all[set].rows;
+    el('subset').value = 'all';
+    label('summary', summary(rows));
+    label(
+      'stage',
+      set === all.length - 1
+        ? '第二轮验证题，修正口语后复测'
+        : set === all.length - 2
+          ? '师生、亲属、上下级与态度'
+          : '开发过程中已看过的题目',
+    );
     const groups = ['', ...new Set(rows.map((r) => r.group))];
     el('groups').replaceChildren(
       ...groups.map((g) => {
@@ -146,9 +207,14 @@
     };
     el('filters').append(b);
   }
-  Array.from(el('sets').children).forEach((b, i) => {
+  all.forEach(({ title, rows }, i) => {
+    const b = create('button', title);
+    b.append(create('small', rows.length));
+    b.type = 'button';
     b.onclick = () => activate(i);
+    el('sets').append(b);
   });
+  el('subset').onchange = list;
   el('groups').onchange = list;
   el('prev').onclick = () => choose(index - 1, true);
   el('next').onclick = () => choose(index + 1, true);
@@ -189,5 +255,5 @@
     );
     el('pairs').append(box);
   }
-  activate(2);
+  activate(all.length - 1);
 })();

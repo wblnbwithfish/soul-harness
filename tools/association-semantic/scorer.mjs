@@ -1,7 +1,7 @@
 /** Optional LocalSemanticScorer. Only the caller chooses a trusted encoder installation. */
 import { isAbsolute } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { assess } from './strengths.mjs';
+import { acceptAssociationHit, assess } from './strengths.mjs';
 
 function failed() {
   return new Error('local encoder unavailable');
@@ -60,6 +60,7 @@ export async function cosines(home, query, passages, signal) {
 
 /** @returns {import('@soul-harness/adapter-sdk').LocalSemanticScorer} */
 export function localScorer(home) {
-  return async (query, passages, signal) =>
+  const score = async (query, passages, signal) =>
     assess(query, passages, await cosines(home, query, passages, signal)).scores;
+  return Object.assign(score, { acceptAssociationHit });
 }

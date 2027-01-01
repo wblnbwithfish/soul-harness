@@ -1,7 +1,12 @@
 /** One reference encoder's policy, deliberately outside the shared activation package.
  * This is a ranking strength, not a probability. Tune only on a separate corpus.
  */
+import { clauses, comparePolarity, polarity } from './polarity.mjs';
+import { compareRoles, role } from './roles.mjs';
+
 export const policy = Object.freeze({
+  revision: 's2',
+  maxCorrection: 0.12,
   floor: 0.5,
   margin: 0.04,
   eventMargin: 0.05,
@@ -33,44 +38,63 @@ export function strengths(cosines) {
   });
 }
 
-// A Chinese negator directly followed by a shared phrase is a reason
-// to abstain. This cannot infer entailment, indirect antonyms or speaker roles.
-function denied(text) {
-  const phrases = new Set();
-  const pattern =
-    /(?:没有|没能|不再|并未|从未|未曾|没|未|不)([\p{Script=Han}]{2}|[\p{Script=Han}](?=$|[\p{P}\s]))/gu;
-  for (const match of text.matchAll(pattern)) phrases.add(match[1]);
-  return phrases;
+function read(text) {
+  const parts = clauses(text);
+  return { role: role(parts), polarity: polarity(parts) };
 }
 
-function conflict(a, b) {
-  const left = denied(a),
-    right = denied(b);
-  function affirmed(text, phrase) {
-    if (Array.from(phrase).length > 1) return text.includes(phrase);
-    // Only a Han character can reach this branch, never an arbitrary regex.
-    return new RegExp(phrase + '(?:[了过着]|[\\p{P}\\s]|$)', 'u').test(text);
-  }
-  for (const phrase of left) if (affirmed(b, phrase) && !right.has(phrase)) return true;
-  for (const phrase of right) if (affirmed(a, phrase) && !left.has(phrase)) return true;
-  return false;
+// A role is a constraint, not a new score. The raw maximum still bounds
+// which alternative may win, so rejecting it cannot promote a weak match.
+function compare(query, candidate) {
+  const roles = compareRoles(query.role, candidate.role);
+  if (roles !== 'unknown' && roles !== 'aligned') return { veto: roles };
+  const sign = comparePolarity(
+    query.polarity,
+    candidate.polarity,
+    roles === 'aligned' ? query.role.kind : undefined,
+  );
+  if (sign === 'negation' || sign === 'opposite') return { veto: sign };
+  if (roles === 'aligned') return { support: 'role-match' };
+  if (query.role) return { missing: true };
+  if (sign === 'aligned') return { support: 'state-match' };
+  return {};
 }
 
-// The same guard applies regardless of candidate order. Reject the whole
-// suggestion rather than silently promoting a weaker, unrelated candidate.
+/** A graph neighbour need not describe the same event. Only evidence of a
+ * conflict vetoes final text. Never send additional passages to the encoder. */
+export function acceptAssociationHit(query, passage) {
+  return query === passage || !compare(read(query), read(passage)).veto;
+}
+
 export function assess(query, passages, cosines) {
-  const scores = strengths(cosines);
-  if (passages.length !== scores.length) throw new Error('unexpected batch size');
+  const original = strengths(cosines);
+  if (passages.length !== original.length) throw new Error('unexpected batch size');
   const first = Math.max(...cosines);
-  const abstain = (reason) => ({ reason, scores: scores.map(() => 0) });
-  if (first < policy.floor) return abstain('below');
-  if (!scores.some(Boolean)) {
-    const exact = passages.map((p, i) => (p === query && cosines[i] === first ? 1 : 0));
-    if (exact.some(Boolean)) return { reason: 'retrieved', scores: exact };
-    return abstain('competing');
-  }
-  for (const [i, score] of scores.entries()) {
-    if (score > 0 && conflict(query, passages[i])) return abstain('negation');
+  const skip = (reason) => ({ reason, scores: original.map(() => 0) });
+  if (first < policy.floor) return skip('below');
+  const exact = passages.map((p, i) => (p === query && cosines[i] === first ? 1 : 0));
+  if (exact.some(Boolean)) return { reason: 'retrieved', scores: exact };
+
+  const subject = read(query);
+  const evidence = passages.map((p) => compare(subject, read(p)));
+  const eligible = evidence.map((e, i) => (!e.veto && !e.missing ? cosines[i] : -1));
+  const best = Math.max(...eligible);
+  const excluded = evidence.filter((e, i) => (e.veto || e.missing) && cosines[i] === first);
+  const reason = excluded.map((e) => e.veto ?? 'uncertain').sort()[0] ?? 'competing';
+  if (best < policy.floor) return skip(reason);
+  const winner = evidence[eligible.indexOf(best)];
+  // Explicit direction and agreement on a predicate are the only reasons
+  // to reconsider a blocked or tied leader. Keep unqualified ties silent.
+  const scores = strengths(eligible);
+  if (!scores.some(Boolean)) return skip('competing');
+  const changed = excluded.length > 0 || !original.some(Boolean);
+  if (changed && (!winner.support || best < policy.strong || first - best > policy.maxCorrection))
+    return skip(reason);
+  if (subject.role || changed) {
+    return {
+      reason: winner.support ?? 'retrieved',
+      scores: scores.map((s, i) => (eligible[i] === best ? s : 0)),
+    };
   }
   return { reason: 'retrieved', scores };
 }

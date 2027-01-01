@@ -5,6 +5,7 @@ import { audit, compare, lines } from './diagnostic.mjs';
 import { test } from 'vitest';
 import { files, verify } from './assets.mjs';
 import { trials, stories, challenge, confirmation, overlap } from './cases.mjs';
+import { samples, resultPath } from './samples.mjs';
 import { check, render } from './report.mjs';
 import { localScorer } from './scorer.mjs';
 import { assess, policy, strengths } from './strengths.mjs';
@@ -82,9 +83,13 @@ function empty(set, sample) {
       elapsed: 1,
       reason: 'below',
       raw: sample.stories.map(() => 0),
+      without:
+        target === null
+          ? null
+          : { hits: [], reason: 'below', elapsed: 1, raw: sample.stories.slice(1).map(() => 0) },
     };
   });
-  return { schema: 'sh015.s1.local.v3', set, summary, policy, rows };
+  return { schema: 'sh015.s2.local.v1', set, summary, policy, rows };
 }
 
 test('report rechecks every hit and totals and never trusts additional text from the results file', () => {
@@ -104,7 +109,8 @@ test('report rechecks every hit and totals and never trusts additional text from
     );
   const whole = blank('whole'),
     event = blank('event');
-  const html = render(initial, extra, last, whole, event);
+  const sets = [initial, extra, last, ...samples.slice(3).map((s) => empty(s.set, s))];
+  const html = render(sets, whole, event);
   event.rows[0].correct = true;
   assert.throws(() => compare(whole, event));
   assert.doesNotMatch(html, /not-in-the-report|https?:\/\/|\/\* (?:DATA|CSS|SCRIPT) \*\//);
@@ -115,4 +121,45 @@ test('report rechecks every hit and totals and never trusts additional text from
   assert.throws(() => check('initial', initial));
   last.rows.pop();
   assert.throws(() => check('confirmation', last));
+});
+
+test('locks both views of each question to the exact set, participant and score order', () => {
+  const seen = new Set();
+  let removed = 0,
+    direction = 0,
+    opposite = 0;
+  for (const s of samples) {
+    const data = empty(s.set, s);
+    const row = data.rows.find((r) => r.target !== null);
+    assert.ok(s.stories.length <= 20);
+    assert.equal(s.stories.length, new Set(s.stories).size);
+    for (const [group, text, target] of s.trials) {
+      assert.ok(!seen.has(text));
+      seen.add(text);
+      if (target !== null) {
+        assert.ok(s.stories[target]);
+        removed++;
+      }
+      if (group === 'direction') direction++;
+      if (group === 'opposite') opposite++;
+    }
+    assert.equal(check(s.set, data).rows.length, s.trials.length);
+    row.without.raw[0] = 0.1;
+    assert.throws(() => check(s.set, data));
+    row.without.raw[0] = 0;
+    row.without.hits = [row.target];
+    assert.throws(() => check(s.set, data));
+    row.without.hits = [];
+    row.without.reason = 'retrieved';
+    assert.throws(() => check(s.set, data));
+    row.without.reason = 'below';
+    row.without.elapsed = NaN;
+    assert.throws(() => check(s.set, data));
+    row.without.elapsed = 2;
+    data.set = 'forged';
+    assert.throws(() => check(s.set, data));
+  }
+  assert.deepEqual([seen.size, removed, direction, opposite], [188, 111, 46, 44]);
+  assert.throws(() => resultPath('out', '../other'));
+  assert.throws(() => check('wrong', {}));
 });
